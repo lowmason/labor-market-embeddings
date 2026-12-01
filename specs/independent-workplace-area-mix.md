@@ -1,10 +1,9 @@
 # Independent ACS workplace area-mix judge
 
-**Pending owner review · 2026-12-01.** This consumer spec proposes a
-comparison for each of the two observed workplace panels assigned by
-O20 [^o20]. Both panels await qualified artifacts and an approved prediction
-mapping. The owner has made no consumer method decisions. The defaults below
-are proposals for this review.
+**Owner method review complete · 2026-12-01.** This spec records the owner's
+method decisions for both observed workplace judges assigned by O20 [^o20].
+Each panel awaits qualification of its frozen artifacts, development
+sources and mappings, then the upstream admitting-commit decision.
 
 ## Claim and approaches
 
@@ -18,7 +17,7 @@ relatedness require their own evidence.
 
 | Approach | What the comparison would establish | Trade-off |
 | --- | --- | --- |
-| **Proposed: one judging-only opening per ready panel** | Compare a single frozen candidate and matched reference on all covered workplace PUMAs in that panel. Both are developed independently of the judge. | Preserves coverage and keeps the claim on the evaluated frame. |
+| **Owner selected one judging-only opening per ready panel** | Compare a single frozen candidate and matched reference on all covered workplace PUMAs in that panel. Both are developed independently of the judge. | Preserves coverage and keeps the claim on the evaluated frame. |
 | Workplace PUMA holdout if an unseen-place claim is needed | Freeze a place split before predictor development. Hold all cells of each typed PUMA together. Define geographic blocks and purge overlapping training footprints, including shared county, metro, crosswalk and spatial-neighbor inputs as applicable. Document any held-out place exposure during artifact fitting or feature construction. Report the holdout frame and its own coverage. | Tests transfer under the specified exposure restrictions and costs coverage. Requires independently permitted development data and separate owner approval of the split and target population. |
 
 The two panels may open separately. Each gets one opening for its approved
@@ -64,15 +63,15 @@ measurement. Committed receipt [^receipt] · O20 coverage and roles [^o20]
 
 ## Artifact and prediction admission
 
-| Judge | Starting candidate to investigate | Proposed matched reference | Status |
+| Judge | Approved candidate lead to investigate | Approved reference design | Evidence pending |
 | --- | --- | --- | --- |
 | Industry | Pinned six-digit NAICS 2022 codebook-text representation. The frozen NAICS text-only D9 table is a concrete lead with a reported table hash, encoder revision and text inputs. | Same place features, category main effects and NAICS hierarchy features, with a decoder fit on the same independent development source. | Pending full lineage review, a compatible mapping, and a qualified frozen pair of predictors. [D9 receipt][d9] |
 | Occupation | Frozen detailed SOC 2018 representation from SOC definitions or documented O*NET content. The committed review proposes content-based candidates. | Same place features, category main effects and SOC hierarchy features, with a decoder fit on the same independent development source. | Pending a pinned release, full lineage, a compatible mapping, and a qualified frozen pair of predictors. [Occupation review][occupation] |
 
-**Proposed decoder.** For each panel, fit two versions of a regularized model
-on an independently sourced workplace-by-category training table. Use a
-common development population, outcome, category dictionary and place
-features. A proposed form for the reference ranking score is a category
+**Approved decoder comparison.** Fit two versions of a regularized model
+per panel on an independently sourced workplace-by-category training table.
+Use a common development population, outcome, category dictionary and place
+features. The reference ranking score uses a category
 intercept plus interactions between fixed place covariates and pinned
 nonterminal classification hierarchy indicators. Propose all audited
 ancestors above the leaf, with the observed category intercept as the common
@@ -127,8 +126,8 @@ O20 [^o20] · R8.4 [^r8] · AM4 [^protocol] · [NAICS relatedness design][relate
   one-to-one equivalence to the exact supported NAICS 2022 or SOC 2018
   leaf in the pinned artifact and training vocabulary. Check the equivalence
   against the registry. Candidate lists supply mapping evidence. Allocation
-  weights require separate evidence and a new owner decision. The proposed
-  fallback for an ambiguous, aggregated, partial, special or unmapped key,
+  weights require separate evidence and a new owner decision. The fallback
+  for an ambiguous, aggregated, partial, special or unmapped key,
   unsupported leaf, or non-equivalent mapping collision is exclusion from the
   common pair set, with a reason. A special or aggregate with a verified
   direct observed-category key can use that direct path if both arms support
@@ -136,8 +135,8 @@ O20 [^o20] · R8.4 [^r8] · AM4 [^protocol] · [NAICS relatedness design][relate
   Exclude a category supported only through reference features. Keep
   distinct observed keys and the observed share denominators.
 - **Workplace PUMA.** Match state, area code, definition type and vintage
-  plus workplace role. Prefer exact native coverage in the predictor and
-  reference. The proposed fallback for a missing or mismatched key is
+  plus workplace role. Require exact native coverage in the predictor and
+  reference. The fallback for a missing or mismatched key is
   exclusion for both arms. A county/MSA, residence PUMA, migration role or
   different vintage needs a separately approved, independently sourced
   mapping with explicit direction, vintage, geographic footprint and
@@ -163,7 +162,7 @@ O20 [^o20] · R8.4 [^r8] · AM4 [^protocol] · [NAICS relatedness design][relate
    inconsistency. Halt the affected panel and resolve it before judging.
    Stage 9 replicate contract [^targets]
 2. Treat an exact observed tie at stored precision as having no direction.
-   For a nonzero difference, propose using its sign for the primary score
+   For a nonzero difference, use its sign for the primary score
    only when `abs(D) > 1.96 × SE(D)`. A nonzero difference with zero
    difference SE qualifies if all 80 values have been verified. Count ties
    and unresolved pairs separately. This is a nominal per-pair
@@ -184,24 +183,21 @@ O20 [^o20] · R8.4 [^r8] · AM4 [^protocol] · [NAICS relatedness design][relate
    entire paired contrast 80 times using the sign of each same-numbered
    replicate difference across all contributing areas. Award 0.5 to each
    arm for a replicate share tie. Report the replicate range and how many
-   replicate contrasts exceed the prespecified margin. Interpret this as
+   replicate contrasts exceed zero. Interpret this as
    sensitivity for a rank statistic on fixed support. The range has no
    confidence-level interpretation. It does not measure mapping error or
    extrapolation to other places. Pairs reuse categories, PUMAs may share
    spatial and input footprints, and the two panels share the workplace
    frame, period and overlapping workers. Do not treat pairs, PUMAs or
    panels as independent votes or use an IID pair/PUMA bootstrap.
-5. **Proposed use.** Report each panel separately. A panel with adequate
+5. **Approved use.** Report each panel separately. A panel with adequate
    coverage supports a directional advantage on its scored frame when
-   the point contrast and all replicate contrasts exceed the owner-frozen
-   margin. Propose a zero margin for that directional claim, with a useful
-   minimum gain requiring a separate owner ruling before opening. Otherwise
-   report the measured contrast and whether it is sensitive to the
-   replicate orders. This rule is a conservative reporting convention,
-   with no test size or independent replication claim. Any joint
-   decision would need a predeclared joint estimand, shared PUMA count and
-   dependence-aware decision rule. Use aligned replicates across both
-   panels if sampling sensitivity is to be assessed jointly.
+   the point contrast and all 80 replicate contrasts exceed zero. Otherwise
+   report the measured contrast and whether it is sensitive to the replicate
+   orders. This reporting rule describes the frozen comparison in its scored
+   frame. Any joint decision would need a predeclared joint estimand, shared
+   PUMA count and dependence-aware decision rule. Use aligned replicates
+   across both panels if sampling sensitivity is to be assessed jointly.
 
 ## Coverage and authorized opening
 
@@ -212,11 +208,10 @@ first r5 read for this use. Freeze both arms, the maps, coverage and order
 rules, and the reporting decision before the opening. Report fixture
 checks as software checks. O20 [^o20] · Shared protocol [^protocol]
 
-**Proposed consumer floor.** Require at least 904 of the 1,004 published
+**Approved consumer floor.** Require at least 904 of the 1,004 published
 PUMAs per panel to have a common mapped pair and at least 904 to have a
 resolved, scorable pair. This rounds 90% of the published PUMA denominator up
-and applies to a different event from the Stage 28 product screen. The owner
-can approve another minimum with its corresponding claim before opening.
+and applies to the mapped and resolved comparisons.
 Measure the following as a gated preflight of the authorized opening, after
 freezing the configurations and before computing any artifact agreement.
 
@@ -230,17 +225,17 @@ freezing the configurations and before computing any artifact agreement.
    O20 member pins where listed. Stop on a mismatch. The approved upstream
    entry must name these members for the use. Amend its evidence entry before
    using a different run or additional table. O20 pins [^o20]
-2. Resolve each admitted product ID in `report.json`. Select target and
+2. Resolve each admitted product ID in `report.json`. Select target,
    support and replicate rows only for the admitted panel. Start from
-   every published typed workplace PUMA and its observed targets in that product.
+   every published typed workplace PUMA and its observed targets in that
+   product.
    Join targets one-to-one to defined pooled cell support for the product
    and full typed statistic key, including the view and stratum. Reconcile
    row counts and the adopted screen with the committed aggregates. Join the
    registry on typed unit keys and require exact identity. Apply the frozen
    maps and common prediction availability, then count distinct alternatives
    and pairs per PUMA. Join matched numbered replicates for the order rule and
-   record the number of PUMAs with a resolved pair. If a holdout is approved,
-   record both all-frame counts and counts after applying the frozen split.
+   record the number of PUMAs with a resolved pair.
 3. Report, for each panel, the number of distinct published PUMAs, the numbers
    with at least two screened categories, at least two commonly mapped
    alternatives, and at least one resolved pair. Use 1,004 as the all-frame
@@ -266,25 +261,26 @@ freezing the configurations and before computing any artifact agreement.
    discloses results, its opening is spent. Publish only aggregates and
    cite IPUMS USA. Apply the cross-panel disclosure rule above.
 
-This proposal uses committed aggregates. Actual post-mapping or uncertainty
-coverage needs the named authenticated members and the approved, frozen
-mappings. Each panel can advance when its evidence and read gate are ready.
+The measured coverage in this spec comes from committed aggregates. Measuring
+post-mapping and resolved-pair coverage requires the named authenticated
+members and frozen mappings.
 
 ## Owner review and decision homes
 
-| Decision to record in this spec | Proposed default and evidence needed |
+| Consumer decision | Owner ruling and evidence needed |
 | --- | --- |
-| Artifact and claim for each panel | Approve or supply one eligible candidate, reference and independently frozen decoder pair per panel. Review complete training, feature and selection lineage, overlap and AM4 audit, source fitness, and the incremental contribution the result can support. |
-| Category and workplace mapping | Approve each predictor's mappings and exclusions. Review versioned source keys, equivalence evidence and typed PUMA coverage with the frozen fallback rules. |
-| Pair selection and aggregation | Approve all common unordered within-PUMA pairs, the paired arm comparison, equal pair weight within PUMA and equal PUMA weight across places. |
-| Coverage | Approve the proposed 904-PUMA floors or specify different minima and the claim they support. Review the count procedure now and authenticated per-panel coverage at preflight. A common mapped set or joint decision needs measured shared counts. |
-| Split and dependence | Approve one judging-only opening per ready panel. Specify the exposure restrictions and split map before predictor development if the result must support unseen places. |
-| Ties, uncertainty and use of results | Approve the resolved-order rule, tie credit, matched-replicate sensitivity and margin. Approve separate dependent panel reports, or decide the conditions for a joint analysis before opening. |
+| Artifact and claim for each panel | Investigate the frozen NAICS D9 text representation for industry and a pinned SOC content representation for occupation. Each panel still needs a qualified candidate, independently frozen predictor pair, and complete training, feature and selection lineage, including overlap and AM4 checks. |
+| Category and workplace mapping | Require exact native workplace PUMA matches. Accept direct observed category keys or documented one-to-one equivalents to a supported leaf, with coverage in both arms and an artifact feature in the candidate. Record exclusions and review the pinned mapping evidence for each panel. |
+| Reference and predictor comparison | Use the matched hierarchy reference in each panel and add code-vector interactions in the candidate. Fit both arms on the same independent workplace development evidence with a common fitting and validation procedure. Review each panel's actual sources and frozen arm manifest before admission. |
+| Pair selection and aggregation | Form every unordered pair of distinct screened categories supported by both arms within a workplace PUMA. Score all resolved pairs with equal weight within PUMA, then weight each contributing PUMA equally. |
+| Coverage | Require at least 904 out of 1,004 published PUMAs per panel at both the common mapped-pair and resolved-pair checks. Measure coverage during authenticated preflight. If both panels reach preflight, report their shared counts from the saved eligibility sets. |
+| Split and dependence | Use one judging-only opening per ready panel on the evaluated workplace frame, with cross-panel disclosure controls. A later unseen-place claim requires a separate holdout design. |
+| Ties and uncertainty | Require an absolute share difference above 1.96 times its SE using all 80 matched replicates. Exclude exact observed ties from the directional score. Award half credit for predicted ties and report replicate order sensitivity on fixed pairs. |
+| Use of results | Report each panel separately as dependent evidence. Describe a directional advantage only when the panel passes coverage and its point contrast and all 80 replicate contrasts exceed zero. |
 
-The owner is asked to rule on these rows. Record the approved methods and
-evidence here. Stage 28 owns eligibility. The shared evaluation protocol
-owns assignments, evidence pins, read conditions and the later admitting
-commit. O20 decision homes [^o20]
+Record each panel's evidence here once it qualifies. Stage 28 owns
+eligibility. The shared evaluation protocol owns assignments, evidence pins,
+read conditions and the later admitting commit. O20 decision homes [^o20]
 
 ## Source versions
 
