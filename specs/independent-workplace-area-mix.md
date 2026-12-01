@@ -1,7 +1,7 @@
 # Independent ACS workplace area-mix judge
 
-**Owner method review complete · 2026-12-01.** This spec records the owner's
-method decisions for both observed workplace judges assigned by O20 [^o20].
+**Consumer design approved by the owner · 2026-12-01.** This spec records
+the approved method for both observed workplace judges assigned by O20 [^o20].
 Each panel awaits qualification of its frozen artifacts, development
 sources and mappings, then the upstream admitting-commit decision.
 
