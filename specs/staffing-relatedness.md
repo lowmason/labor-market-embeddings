@@ -1,8 +1,8 @@
 # Observed ACS staffing relatedness
 
-**Status** Proposed for owner review, 2026-12-01. All consumer method choices
-below are recommendations pending owner approval. This is the staffing consumer
-assigned in the O20 ACS target protocol proposal at embedding-data
+**Status** The owner approved the consumer design on 2026-12-01. The
+independent fit evidence, frozen fitted releases and mapping, and upstream
+admission are pending. O20 assigns this staffing consumer at embedding-data
 `03def79cda114d4a661083e91286e8a1ef7e1192`.
 
 ## Question and panel
@@ -28,14 +28,14 @@ at stored precision. Omitted cells stay missing. The Stage 28 histogram has
 **255 of 257 industries (99.22%)** with two or more retained occupations.
 That is pre-mapping coverage. Final usable coverage is unknown.
 
-## Approaches and proposed artifact
+## Artifact and reference
 
-**Recommend D9 with an explicit industry-conditioned readout.** Start from
+**Candidate.** Use D9 with an explicit industry-conditioned readout. Start from
 naics-embedder's D9 industry-only MiniLM text table, the unreduced 384-dimensional
 NAICS 2022 vectors in `checkpoints/plan9_exit/text_only.parquet` with SHA-256
 `f4fb4f574f880c940ee8cf44c7f86615638e59f113b527d0b86973cd45ba32ff`.
 A candidate readout takes the mapped industry vector and returns one finite score
-per supported typed ACS occupation. The proposed readout is regularized and
+per supported typed ACS occupation. The readout is regularized and
 linear, with a scalar output for each occupation. Higher scores
 predict larger shares within that industry. D9 supplies industry features.
 The readout supplies the directional staffing prediction. Any use of occupation
@@ -50,7 +50,7 @@ comparison a single explicit industry representation and a readout fitted to
 the intended relation. Direct cross-domain vector similarity is ruled out by
 the ADR.
 
-**Proposed reference.** Use a matched industry-identifier readout with one-hot
+**Reference.** Use a matched industry-identifier readout with one-hot
 indicators over the same mapped NAICS nodes in place of D9 vectors. Use the same
 independently permitted training evidence, outcome, objective, mapping, and
 development and tuning budget in both arms. The reference can learn
@@ -62,7 +62,7 @@ arms, scores or scoring procedures, and provenance.
 
 The committed artifact records identify D9. The reviewed records supply no
 compatible frozen staffing readout, matched reference, or approved independent
-fit source. These are dependencies for owner review. Before admission, record
+fit source. These are dependencies for admission. Record
 the exact source, vintage, evidence permissions, independence from the judging
 cells and their derivatives, and any feature, calibration, or tuning inputs.
 Give the readout, reference, mapping and any fitted components immutable
@@ -94,8 +94,8 @@ with at least one usable unequal-share pair. Report counts and reasons for
 mapping, unsupported-score and share-tie exclusions, plus pair counts and
 candidate and reference score ties. A score expected on declared support must
 be finite. An unexpected missing or nonfinite score is a run integrity failure.
-The final coverage is the last industry count divided by **257**. The proposed
-decision floor is **90% final coverage (at least 232 industries)**. This is a
+The final coverage is the last industry count divided by **257**. The decision
+floor is **90% final coverage (at least 232 industries)**. This is a
 consumer coverage gate for at least one usable pair, distinct from the adopted
 Stage 28 coverage requirement for at least one retained alternative.
 
@@ -133,11 +133,10 @@ industries can share occupations, so use the coordinated ACS replicates across
 the panel. An incomplete or undefined required replicate blocks a decision.
 The replicate stability rule carries no nominal confidence level.
 
-**Decision.** Propose an improvement of at least 0.02 in the paired mean
+**Decision.** Require an improvement of at least 0.02 in the paired mean
 concordance and a positive difference in all 80 supplied replicates, with
 the final coverage floor met. If any condition fails, report the reason and
-withhold a positive staffing decision. The 0.02 margin and all-replicate
-criterion are choices for owner review.
+withhold a positive staffing decision.
 
 ## Opening conditions and authenticated evidence
 
@@ -174,19 +173,23 @@ area mix from judging an ITA-area-mix-trained artifact in either dimension,
 code view or split. This panel measures staffing. A derived area-mix judge
 would require separate review under AM4.
 
-## Owner review and decision homes
+## Owner decisions and homes
 
-| Approve or revise | Home |
-| --- | --- |
-| D9 and the compatible industry-conditioned readout, the independent evidence permissions and release pins, and the matched industry-identifier reference | Approaches and proposed artifact in this spec |
-| Typed mappings, ambiguity and fit-support exclusions, the unknown mapped coverage, and the final coverage floor | Typed mappings and eligible industries in this spec |
-| The single sealed panel or an explicitly scoped split | Sealed judge, score and decision in this spec |
-| Pairing, share and prediction ties, industry weights, paired uncertainty, and the decision margin and stability rule | Sealed judge, score and decision in this spec |
-| The judge-only admission, named evidence members and admitting consumer commit | The staffing entry in embedding-data's shared evaluation protocol |
+The owner made these decisions in interactive review on 2026-12-01.
 
-Stage 28 eligibility decisions remain in its dated finding. The proposal uses
-committed aggregate evidence and records the consumer choices here for owner
-review.
+| Decision | Owner ruling | Home |
+| --- | --- | --- |
+| Candidate design | Carry D9 and the regularized industry-conditioned readout forward. Require the exact frozen readout and independently permitted fit evidence before admission. | Artifact and reference in this spec |
+| Mapping and coverage | Use verified typed mappings and the common fit-support and ambiguity exclusions. Require at least one usable pair in 232 of all 257 published industries. | Typed mappings and eligible industries in this spec |
+| Split | Use one sealed panel with no split. | Sealed judge, score and decision in this spec |
+| Reference | Use the matched one-hot industry-identifier readout. | Artifact and reference in this spec |
+| Score | Use all usable pairs on common support, exclude observed-share ties, give prediction ties half credit, and weight eligible industries equally. | Sealed judge, score and decision in this spec |
+| Uncertainty and decision | Use matched ACS replicates. Require a gain of at least two percentage points, a positive paired difference in all 80 replicates, and the final coverage floor. | Sealed judge, score and decision in this spec |
+
+The staffing entry in embedding-data's shared evaluation protocol owns the
+judge-only admission, named evidence members and admitting consumer commit.
+Stage 28 eligibility decisions remain in its dated finding. This design uses
+committed aggregate evidence.
 
 ## Source record
 
