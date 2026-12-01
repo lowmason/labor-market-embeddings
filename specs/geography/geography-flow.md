@@ -1,10 +1,10 @@
 # Geography flow judge for ACS commuting shares
 
-**Proposal for owner review, 2026-12-01.** The geography flow method has no
-owner rulings yet. This proposal uses committed aggregates from O20 and
-Stage 28. The owner-approved commuting role is prospective and a scoring
-read requires the upstream commuting entry to name the approved consumer
-and its admitting commit. [O20 owner decisions][o20-owner] · [O20 commuting assignment][o20-flow]
+**Method approved in owner review, 2026-12-01. Admission pending.** The
+owner approved the method and kept the specific evidence and artifact
+package for later review. Coverage figures come from committed O20 and
+Stage 28 aggregates. A scoring read requires the upstream commuting entry
+to name the approved consumer and its admitting commit. [O20 owner decisions][o20-owner] · [O20 commuting assignment][o20-flow]
 
 The upstream source is the O20 worktree of `embedding-data` at
 `03def79cda114d4a661083e91286e8a1ef7e1192`. The links below identify
@@ -31,8 +31,8 @@ The candidate belongs to a versioned geography embedding space.
 
 | Approach | Consequence for this judge |
 | --- | --- |
-| **Recommended for owner review: native PUMA artifact plus a directed predictor** | Resolve residence and workplace endpoints directly to role-compatible place features. Compare a gravity reference with the same gravity score plus a frozen directed geography term. This tests the incremental value of the geography artifact on the covered panel. A compatible artifact and independent calibration evidence still need to be named. |
-| County artifact with a separately validated bridge | Reuse a county artifact only if independent evidence supports a role-specific bridge to both native PUMA definitions and a share prediction over the original eligible destination domain. Mapping assumptions would become part of the tested method. The committed county-first proposal concerns a LODES county ranking benchmark. A county-only artifact triggers owner review of the bridge and coverage gap. |
+| **Owner selected native PUMAs and a directed predictor** | Resolve residence and workplace endpoints directly to role-compatible place features. Compare a distance-and-jobs gravity reference with that same score plus a frozen directed term. This tests what the geography vectors add on the covered panel. |
+| County artifact with a separately validated bridge | Considered during review. The committed county-first proposal concerns a LODES county ranking benchmark. A county bridge would introduce mapping assumptions for both native PUMA definitions and for the original eligible destination domain. It would require a separate owner decision. |
 
 The committed project base `832b0312c69fc3f83f0a3a3c33e997b9558d7a49` supplies
 the domain ADR and a research proposal. No native-PUMA artifact, frozen
@@ -41,11 +41,12 @@ directed prediction package or approved bridge is identified in that base.
 
 ## Artifact, endpoint map and prediction
 
-Freeze and name the artifact ID, version, digest, geography frame, feature
-sources and training lineage. Approve a separate, versioned mapping receipt
-and directed predictor. For each endpoint, match the native type, state,
-area code and definition vintage against independently sourced geography
-metadata. Keep codes as strings. Map `residence_puma` into the origin role
+The owner requires a native-PUMA artifact for this judge. Freeze and name
+its ID, version, digest, geography frame, feature sources and training
+lineage. Submit the versioned endpoint map and directed predictor for
+approval with that specific artifact. Match each endpoint's native type,
+state, area code and definition vintage against independently sourced
+geography metadata. Keep codes as strings. Map `residence_puma` into the origin role
 and `work_migration_puma` into the workplace role. Require the registry's
 `residence` and `workplace` roles respectively and validate the 2020 PUMA
 vintage for each endpoint. Require one unambiguous feature record for
@@ -55,8 +56,9 @@ the frame and mapping without using r5 values, observed pair membership or
 support counts to choose matches or fill features.
 [ACS unit definition][target-units] · [Committed unit registry schema][contract]
 
-Propose a distance-and-size reference. For an origin `o` and a workplace
-destination `d`, use
+The owner approved comparing the distance-and-jobs reference with the same
+reference plus a directed term from the frozen vectors. For an origin `o`
+and a workplace destination `d`, the specified scores are
 
 ```text
 z_ref(o,d) = beta * log(1 + jobs(d)) - alpha * log(1 + distance(o,d) / 1 km)
@@ -72,22 +74,24 @@ one origin. The two `x` terms are frozen artifact vectors in their mapped
 roles. Fit the reference first and use the same coefficients in both
 predictors. The candidate adds an unconstrained bilinear matrix `W` shared
 across endpoints, with no fitted endpoint-ID terms. An unconstrained matrix
-and the ordered roles allow the added score to be asymmetric. Propose fitting
-the reference and then `W` by conditional likelihood on independently
-authorized OD counts in compatible endpoint and choice frames. The owner
-must approve the inputs, calibration source, scope and objective, and
-fitted versions before a read. Freeze those choices, all coefficients,
-feature preprocessing, map, frame and prediction code. The calibration
+and the ordered roles allow the added score to be asymmetric. The proposed
+fit for the evidence package is conditional likelihood, fitting the
+reference before `W`, on independently authorized OD counts in compatible
+endpoint and choice frames. The owner must approve the inputs, calibration
+source, scope, objective and fitted versions before a read. Freeze those
+choices, all coefficients, feature preprocessing, map, frame and prediction
+code. The calibration
 evidence must establish independence from the judge, including overlapping
 evidence used for descriptive checks. [O20 read conditions][o20-read]
 
 ### Original denominator
 
 For each origin, define a common complete eligible destination frame
-`D(o)` independently of r5 target rows. The proposed default is the same
-full domestic registry of compatible 2020 workplace PUMAs for every origin.
-The frame receipt must document how it represents eligible destinations in
-the original at-work, non-home, strict observed target scope.
+`D(o)` independently of r5 target rows. The owner requires both predictors
+to cover the entire frame for every included origin. Use the compatible 2020
+domestic workplace-PUMA registry as the common frame. Submit the exact
+registry and evidence that it represents eligible destinations in the
+original at-work, non-home, strict observed target scope for approval.
 The origin's published share denominator is the pooled weighted mass of
 all eligible workers with an identified workplace. Use the original target
 `value` directly. For each predictor, translate scores into shares on that
@@ -110,12 +114,11 @@ being compared.
 Require predictions from both models for every destination in the frame at
 each included origin. A missing predictor input disqualifies every affected
 origin under the frozen coverage rules. With a common destination frame,
-one missing destination input can disqualify all origins. A separately
-estimated residual mass would need an owner-approved, independently supported
-rule for the entire omitted set before scoring. Audit all original published
-destinations against the frame before filtering cells. A published
-destination missing from the frame is a compatibility failure and stops
-the opening. Verify the two normalizers before computing losses.
+one missing destination input can disqualify all origins. A residual-mass
+rule would require a separate method decision supported by independent
+evidence. Audit all original published destinations against the frame
+before filtering cells. A published destination missing from the frame is
+a compatibility failure and stops the opening. Verify the two normalizers before computing losses.
 [O20 denominator and missing-cell rules][o20-read] · [ACS pooled estimation][target-estimation]
 
 ## Authenticated evidence and coverage
@@ -150,7 +153,7 @@ the evidence entry amendment before using a new member or run for scoring.
 | `targets_observed.parquet` | Published point values, typed ordered endpoints, count and flags for the named stratum. Start from all published cells in it. |
 | `target_support.parquet` | Exact product ID and defined pooled cell records, with `record_kind=cell`, `component_year=0` and `point_status=defined`. Use adopted support counts and original cell and origin masses. |
 | `target_units.parquet` | Native typed identity, state, code, definition vintage and role evidence for both endpoints. Verify membership and compatible roles. |
-| `replicate_estimates.parquet` | Exact product and statistic keys, replicate IDs 1–80, estimate and status for retained points. Required for the proposed uncertainty calculation and must be named in the approved evidence entry. |
+| `replicate_estimates.parquet` | Exact product and statistic keys, replicate IDs 1–80, estimate and status for retained points. Required for the paired uncertainty calculation and must be named in the approved evidence entry. |
 
 Join observed targets and pooled support one-to-one on the full logical
 statistic key (observed view, source, family, measure, both typed endpoints,
@@ -163,8 +166,7 @@ a reconciliation failure. Use aggregate-only evidence under R8.1 and cite
 IPUMS USA when reporting results. [Stage 28 join and support rule][stage28-rule] · [ACS member schemas][contract] · [Source spec R8][r8]
 
 After the admitting gate, verify authenticated post-mapping coverage inside
-the logged, sealed evaluation. The following are **proposed consumer
-minimums** for owner approval:
+the logged, sealed evaluation. Apply the **owner-approved consumer minimums**.
 
 - At least 90% of all 2,462 published origins, or 2,216 origins, with at
   least one shared retained cell and full denominator support.
@@ -190,9 +192,9 @@ support for its changes. The aggregates establish pre-mapping coverage only. [O2
 
 ## Score, uncertainty and decision rule
 
-Propose one sealed panel for judging a fixed artifact on the mapped set.
-The panel gives no validation or selection split. R8.4 bars training,
-curriculum construction, hard-negative mining and model selection for the
+The owner approved one sealed panel for judging a fixed artifact on the
+mapped set. The panel gives no validation or selection split. R8.4 bars
+training, curriculum construction, hard-negative mining and model selection for the
 evaluated embedder. This includes target-derived inputs and any calibration
 or decoder fit on the judging evidence. Keep overlapping descriptive results
 out of candidate and reference decisions. Apply AM4 as stated in O20. This
@@ -208,11 +210,12 @@ roles from training and calibration, including paths through neighboring
 features or graph edges. Specify how to produce predictions for those places
 under the same restrictions.
 Keep the original eligible destination domain and remeasure coverage under
-any split. The current proposal makes a claim for the covered panel.
+any split. The approved method judges agreement on the covered panel.
 
-Use absolute share error per cell. Average over the shared retained cells
-for each origin, then average the origin means equally. For each model
-`m`, with score set `S(o)` for origin `o` and contributing origins `O`:
+The owner approved absolute share error per cell with equal weight per
+origin. Average over the shared retained cells for each origin, then
+average the origin means equally. Let `m` identify the model, `S(o)` the
+scored cells for origin `o` and `O` the contributing origins.
 
 ```text
 L_m = mean_{o in O} [ mean_{d in S(o)} |p_m(o,d) - r5_share(o,d)| ]
@@ -224,42 +227,45 @@ weighting gives a one-cell origin the same influence as an origin with many
 retained destinations. A pooled cell mean would weight each origin by its
 retained cell count.
 
-For uncertainty, hold the maps, score cells, thresholds and predictions
-fixed. Join the original r5 share estimate for each of the 80 replicates to
-the same product and statistic keys, once per replicate. Recompute both
+The owner approved a paired uncertainty calculation using all 80 ACS
+replicates. Hold the maps, score cells, thresholds and predictions fixed.
+Join each original r5 replicate share to the same product and statistic
+keys, once per replicate. Recompute both
 losses and their difference `Delta_r` on the full fixed score set using
 the same replicate index for every cell across all origins. Use the r5
 variance factor `4/80` on the sum of squared deviations of `Delta_r`
 from the full-sample `Delta`. Retain finite signed replicate estimates at
-stored precision. This proposed joint replicate calculation preserves the
+stored precision. The joint replicate calculation preserves the
 published sampling dependence across cell shares and gives a working
 sampling SE conditional on the fixed panel. It omits mapping uncertainty,
 artifact uncertainty and selection of the retained panel. Absolute error
-can be nonsmooth at ties, so the proposed normal interval is approximate.
+can be nonsmooth at ties, so the normal interval is approximate.
 
-Propose a two-sided interval `Delta ± 1.96 * SE` and a zero improvement
-margin. Call the candidate better on this panel if the full interval is
-above zero, the reference better if the full interval is below zero, and
-the result inconclusive otherwise. If any required replicate is
+The owner approved an approximate two-sided 95% interval
+`Delta ± 1.96 * SE` and a zero improvement margin. Call the candidate better
+if the full interval is above zero, the reference better if it is below
+zero, and the result inconclusive otherwise. If any required replicate is
 undefined, report the point contrast and unavailable interval with its
 reason, and treat the result as inconclusive. Missing required member
 bytes or malformed replicate keys stop the read. Avoid dropping cells
-or replicates to obtain an interval. The decision applies to this frozen, judge-only comparison.
+or replicates to obtain an interval. The decision applies to this frozen,
+judge-only comparison.
 [ACS replicate rule and undefined estimates][target-estimation] · [O20 read conditions][o20-read]
 
 ## Owner review and decision homes
 
-| Owner decision requested | Home in this spec |
-| --- | --- |
-| Approve the specific artifact, endpoint mapping, directed predictor and calibration provenance. If only a county artifact is available, decide whether a bridge merits a separate proposal. | [Artifact, endpoint map and prediction](#artifact-endpoint-map-and-prediction) |
-| Approve the reference, common eligible destination frame and denominator compatibility evidence. | [Artifact, endpoint map and prediction](#artifact-endpoint-map-and-prediction) and [Original denominator](#original-denominator) |
-| Approve or revise the origin and cell coverage minima and full-denominator coverage gate. | [Authenticated evidence and coverage](#authenticated-evidence-and-coverage) |
-| Approve the sealed panel, loss, equal-origin aggregation, conditional uncertainty and comparison rule, including the improvement margin. | [Score, uncertainty and decision rule](#score-uncertainty-and-decision-rule) |
+The owner directed that the method decisions be recorded here and that
+admission wait for review of a concrete package.
 
-The approved artifact and predictor receipts, reference sources and
-calibration records, frame and mapping receipts, authenticated member list,
-and owner-recorded method decisions are prerequisites to the consumer's
-admitting commit. The upstream protocol retains the family assignment,
+| Evidence pending owner approval | Home in this spec |
+| --- | --- |
+| Specific native artifact, endpoint map, frozen directed predictor, distance and jobs inputs, and independently authorized calibration data and fitted parameters. | [Artifact, endpoint map and prediction](#artifact-endpoint-map-and-prediction) |
+| Exact eligible workplace-PUMA registry and evidence that both predictors cover the original denominator domain. | [Original denominator](#original-denominator) |
+| Exact r5 member list in the approved upstream commuting entry. Once admitted, use those authenticated members to measure coverage against the approved minima before scoring. | [Authenticated evidence and coverage](#authenticated-evidence-and-coverage) |
+
+Artifact, prediction, reference, calibration, frame and mapping receipts,
+the r5 member list and these owner-recorded method decisions are required
+for admission. The upstream protocol retains the family assignment,
 evidence pins, authorized role and opening conditions. Stage 28 retains the
 eligibility decision. After approval and admission, log the opening with
 the spec and bundle IDs, verified member and predictor digests, frozen rules
