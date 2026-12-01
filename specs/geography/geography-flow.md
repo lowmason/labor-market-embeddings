@@ -1,9 +1,7 @@
 # Geography flow judge for ACS commuting shares
 
-**Method approved in owner review, 2026-12-01. Admission pending.** The
-owner approved the method and kept the specific evidence and artifact
-package for later review. Coverage figures come from committed O20 and
-Stage 28 aggregates. A scoring read requires the upstream commuting entry
+**Spec approved, 2026-12-01. Admission pending.** Coverage figures come
+from committed O20 and Stage 28 aggregates. A scoring read requires the upstream commuting entry
 to name the approved consumer and its admitting commit. [O20 owner decisions][o20-owner] · [O20 commuting assignment][o20-flow]
 
 The upstream source is the O20 worktree of `embedding-data` at
