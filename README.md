@@ -8,7 +8,7 @@ space belongs to one domain. Each use has its own evidence for deciding whether 
 | Domain | Relatedness | Text-to-code retrieval | Economic features |
 | --- | --- | --- | --- |
 | Industry | Find industries related to a given industry in practice. | Rank six-digit NAICS codes for an establishment described in its owner's words. | Represent an industry with a compact vector in an economic model. |
-| Occupation | Find occupations related to a given occupation in practice. | Rank detailed SOC codes from either **05A job description** (an overview of the role) or **05B job duties** (the tasks someone performs). | Represent an occupation with a compact vector in an economic model. |
+| Occupation | Find occupations related to a given occupation in practice. | Rank detailed SOC codes from job text supplied as a description or a list of duties. | Represent an occupation with a compact vector in an economic model. |
 | U.S. geography | Find places related to a given place in practice. | — | Represent a place with a compact vector in an economic model. |
 
 A relatedness result is judged by the relationships it recovers. Retrieval is judged by the rank of
@@ -29,11 +29,9 @@ when it meets the evaluation for each.
   occupation job-change flows at the survey category level. The ACS relationship products and
   CPS flows still need scoring protocols. [ACS build][acs] · [CPS build][cps] · [Evidence roles][roles]
 - **Text retrieval.** The existing NAICS project has scored reference models on employer-written
-  OSHA descriptions. For SOC, the benchmark should report retrieval quality separately on labeled
-  job descriptions (05A) and labeled duties (05B). The upstream source note identifies the
-  Department of Labor's SeasonalJobs `jobDuties` field as a potential source for 05B. A source of
-  labeled role descriptions for 05A remains to be selected.
-  [NAICS reference results][ita] · [SOC source note][duties]
+  OSHA descriptions. SOC retrieval uses one ranking and evaluation protocol for job descriptions
+  and duty lists. SeasonalJobs and O*NET Occupational Code Assignment cases are potential sources
+  of labeled job text. [NAICS reference results][ita] · [Occupation retrieval review][soc-review]
 - **Economic features.** The recorded NAICS employment-growth comparison retained covariates and
   ancestor indicators after evaluating 18 candidates. That finding is specific to its outcome.
   The downstream outcomes and reference encodings for occupation and place features remain open.
@@ -52,5 +50,5 @@ also specifies which validation and sealed reads belong to the existing NAICS pr
 [cps]: https://github.com/lowmason/embedding-data/blob/a86eaf0b1a21e515236f61c14827c253919751aa/specs/naics-evaluation-data-stage-11-findings.md
 [roles]: https://github.com/lowmason/embedding-data/blob/a86eaf0b1a21e515236f61c14827c253919751aa/specs/evaluation-protocol.md
 [ita]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/text-to-code-gap.md
-[duties]: https://github.com/lowmason/embedding-data/blob/a86eaf0b1a21e515236f61c14827c253919751aa/specs/naics-soc-descriptions-sources.md
+[soc-review]: specs/occupation/occupation-retrieval-review-chatgpt.md
 [growth]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/economic-decision.md
