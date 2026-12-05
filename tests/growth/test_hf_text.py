@@ -115,18 +115,37 @@ def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, m
     assert budget == {"resolved_device": resolved, "updates": 3, "examples": 6, "exposure_by_code": {"111311": 3, "111312": 3}}
 
 
-def test_pinned_encoder_contract_and_truncation(monkeypatch):
+def test_pinned_encoder_contract_and_truncation(monkeypatch, tmp_path):
     import sys
     from types import SimpleNamespace
     from labor_market_embeddings.growth.hf_text import SentenceBackend, MODEL, REVISION
 
+    from labor_market_embeddings.growth import run
+    from labor_market_embeddings.growth import hf_text
+
+    snapshot = tmp_path / "models--sentence-transformers--all-MiniLM-L6-v2" / "snapshots" / REVISION
+    snapshot.mkdir(parents=True)
+    downloads, loaded = [], []
+
+    def download(repo_id, revision, allow_patterns):
+        assert repo_id == MODEL and revision == REVISION
+        downloads.append(revision)
+        return str(snapshot)
+
     class Model:
-        def __init__(self, name, revision, device):
-            assert (name, revision, device) == (MODEL, REVISION, "cpu")
+        def __init__(self, name, device, local_files_only):
+            assert name == str(snapshot) and device == "cpu" and local_files_only
+            loaded.append(name)
 
         def __getitem__(self, index):
+            if index == 0:
+                # Locked BertConfig supplies no private commit metadata.
+                return SimpleNamespace(auto_model=SimpleNamespace(config=SimpleNamespace()))
             assert index == 1
             return SimpleNamespace(pooling_mode="mean")
+
+        def get_sentence_embedding_dimension(self):
+            return 384
 
         def float(self):
             pass
@@ -143,12 +162,32 @@ def test_pinned_encoder_contract_and_truncation(monkeypatch):
 
         def encode(self, documents, normalize_embeddings, convert_to_numpy, show_progress_bar):
             assert self.max_seq_length == 256 and normalize_embeddings and convert_to_numpy
-            return np.array([[1, 0], [0, 1]])
+            return np.eye(len(documents), 384)
 
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=Model))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
     adapter = SentenceBackend()
-    _, truncated = adapter.encode(adapter.load_base("cpu"), ["a", "b"])
-    assert truncated == 1
+    provider = HFProvider(sample_corpus(), tmp_path, "cpu", adapter)
+    monkeypatch.setattr(run, "_load", lambda *args: ({"blocked_reason": None}, {"code_text": None, "phrases": None}, "q"))
+    monkeypatch.setattr(hf_text, "make_hf_provider", lambda *args: provider)
+    assert run.real_text(tmp_path / "qualification.json", tmp_path, "cpu").control[1] == 1
+    adapter.load_base("cpu")
+    assert downloads == [REVISION] and loaded == [str(snapshot), str(snapshot)]
+
+
+def test_wrong_snapshot_revision_fails_before_loading(monkeypatch, tmp_path):
+    import sys
+    from types import SimpleNamespace
+    from labor_market_embeddings.growth.hf_text import SentenceBackend
+
+    snapshot = tmp_path / "models--sentence-transformers--all-MiniLM-L6-v2" / "snapshots" / ("a"*40)
+    snapshot.mkdir(parents=True)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        snapshot_download=lambda **kwargs: str(snapshot)))
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(
+        SentenceTransformer=lambda *args, **kw: pytest.fail("unexpected model load")))
+    with pytest.raises(ValueError, match="snapshot"):
+        SentenceBackend().load_base("cpu")
 
 
 @pytest.mark.parametrize("changed", ["frozen", "adapted", "fresh_control"])

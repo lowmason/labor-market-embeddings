@@ -302,8 +302,7 @@ def real_text(qualification, cache_dir, device):
     provider.qualification_sha256 = digest
     model = provider.backend.load_base(device)
     if (
-        model[0].auto_model.config._commit_hash != REVISION
-        or model.max_seq_length != WINDOW
+        model.max_seq_length != WINDOW
         or model.get_sentence_embedding_dimension() != 384
     ):
         raise ValueError(
@@ -315,6 +314,7 @@ def real_text(qualification, cache_dir, device):
     provider.frozen_inference = {
         "model": MODEL,
         "revision": REVISION,
+        "snapshot": str(provider.backend.snapshot),
         "dimensions": 384,
         "token_limit": WINDOW,
         "documents": provider.control[0].height,

@@ -43,14 +43,30 @@ class ScheduledBatches:
 
 
 class SentenceBackend:
+    def __init__(self):
+        self.snapshot = None
+
     @property
     def version(self):
         return version("sentence-transformers")
 
     def load_base(self, device):
+        from huggingface_hub import snapshot_download
         from sentence_transformers import SentenceTransformer
 
-        model = SentenceTransformer(MODEL, revision=REVISION, device=device)
+        if self.snapshot is None:
+            local = snapshot_download(
+                repo_id=MODEL, revision=REVISION,
+                allow_patterns=["config.json", "config_sentence_transformers.json", "modules.json",
+                                "sentence_bert_config.json", "1_Pooling/config.json", "model.safetensors",
+                                "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt"],
+            )
+            snapshot = Path(local).resolve(strict=True)
+            expected = (f"models--{MODEL.replace('/', '--')}", "snapshots", REVISION)
+            if snapshot.parts[-3:] != expected or not snapshot.is_dir():
+                raise ValueError(f"Unexpected pinned MiniLM snapshot: {snapshot}")
+            self.snapshot = snapshot
+        model = SentenceTransformer(str(self.snapshot), local_files_only=True, device=device)
         if model[1].pooling_mode != "mean":
             raise ValueError("Pinned MiniLM checkpoint must use mean pooling")
         model.max_seq_length = WINDOW
