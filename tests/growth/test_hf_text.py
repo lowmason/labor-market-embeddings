@@ -1,0 +1,142 @@
+import numpy as np
+
+from labor_market_embeddings.growth.hf_text import HFProvider, ScheduledBatches
+from test_text import sample_corpus
+
+
+class Backend:
+    version = "fixture"
+
+    def __init__(self):
+        self.models = []
+        self.documents = []
+        self.fail = False
+
+    def load_base(self, device):
+        model = {"trained": False}
+        self.models.append(model)
+        return model
+
+    def encode(self, model, documents):
+        self.documents.append((model["trained"], tuple(documents)))
+        return np.tile([1.0, 0.0], (len(documents), 1)), 0
+
+    def fit(self, model, entries, stage, device):
+        assert not model["trained"]
+        model["trained"] = True
+        if self.fail:
+            raise RuntimeError("fixture failure")
+        (stage / "checkpoint").mkdir()
+        (stage / "checkpoint/model.safetensors").write_bytes(b"fixture weights")
+        return {"examples": len(entries), "updates": 4}
+
+
+def test_exact_cache_and_identical_documents(tmp_path):
+    backend = Backend()
+    provider = HFProvider(sample_corpus(), tmp_path, "cpu", backend)
+    first = provider.vectors(frozenset())
+    assert first.record["status"] == "complete"
+    assert backend.documents[0][1] == backend.documents[1][1]
+    assert backend.documents[0][0] is False and backend.documents[1][0] is True
+    cached = HFProvider(sample_corpus(), tmp_path, "cpu", backend).vectors(frozenset())
+    assert cached.adapted.equals(first.adapted)
+    provider.vectors(frozenset({"1112"}))
+    assert len([m for m in backend.models if m["trained"]]) == 2
+
+
+def test_failed_fit_retains_control_and_can_retry(tmp_path):
+    backend = Backend()
+    provider = HFProvider(sample_corpus(), tmp_path, "cpu", backend)
+    backend.fail = True
+    failed = provider.vectors(frozenset())
+    assert failed.adapted is None and len(failed.frozen) == 4
+    assert failed.record["status"] == "failed" and "fixture failure" in failed.record["error"]
+    backend.fail = False
+    assert provider.vectors(frozenset()).record["status"] == "complete"
+    assert backend.models[0]["trained"] is False
+
+
+def test_singletons_do_not_enter_epoch_or_step_count():
+    batches = ScheduledBatches([[0, 4], [1, 5], [2]], batch_size=32, drop_last=False)
+    assert list(batches) == [[0, 4], [1, 5]] and len(batches) == 2
+
+
+def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import sys
+    from labor_market_embeddings.growth.hf_text import SentenceBackend
+    from labor_market_embeddings.growth.text import adaptation_manifest, training_entries
+
+    entries = training_entries(adaptation_manifest(sample_corpus(), frozenset({"1111", "1112"})))
+    codes = entries["code"].to_list()
+
+    class Trainer:
+        def __init__(self, model, args, train_dataset, loss):
+            assert args.batch_sampler == "no_duplicates" and args.data_seed == 20261205
+            assert args.seed == 20261205 and args.use_cpu and args.num_train_epochs == 1
+            assert args.per_device_train_batch_size == 32 and loss == 20
+            assert set(train_dataset) == {"anchor", "positive"}
+            self.dataset = train_dataset
+
+        def get_batch_sampler(self, dataset, batch_size, drop_last, **kwargs):
+            assert dataset["positive"][0] == dataset["positive"][1]
+            return [[0, 4], [1, 5], [2, 6], [3], [7]]
+
+        def train(self):
+            batches = self.get_batch_sampler(self.dataset, 32, False)
+            assert len(batches) == 3
+            for batch in batches:
+                assert len(batch) == len({codes[i] for i in batch}) == 2
+            self.state = SimpleNamespace(global_step=len(batches))
+
+    modules = {
+        "datasets": {"Dataset": SimpleNamespace(from_dict=dict)},
+        "sentence_transformers": {
+            "SentenceTransformerTrainer": Trainer,
+            "SentenceTransformerTrainingArguments": lambda **kw: SimpleNamespace(**kw, world_size=1, device="cpu"),
+        },
+        "sentence_transformers.base.sampler": {"BatchSamplers": SimpleNamespace(NO_DUPLICATES="no_duplicates")},
+        "sentence_transformers.sentence_transformer.losses": {
+            "MultipleNegativesRankingLoss": lambda model, scale: scale},
+    }
+    for name, members in modules.items():
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(**members))
+    model = SimpleNamespace(save_pretrained=lambda path: path.mkdir())
+    budget = SentenceBackend().fit(model, entries, tmp_path, "cpu")
+    assert budget == {"updates": 3, "examples": 6, "exposure_by_code": {"111311": 3, "111312": 3}}
+
+
+def test_pinned_encoder_contract_and_truncation(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from labor_market_embeddings.growth.hf_text import SentenceBackend, MODEL, REVISION
+
+    class Model:
+        def __init__(self, name, revision, device):
+            assert (name, revision, device) == (MODEL, REVISION, "cpu")
+
+        def __getitem__(self, index):
+            assert index == 1
+            return SimpleNamespace(pooling_mode="mean")
+
+        def float(self):
+            pass
+
+        def requires_grad_(self, enabled):
+            assert not enabled
+
+        def eval(self):
+            pass
+
+        def tokenizer(self, docs, **options):
+            assert not options["truncation"]
+            return {"length": [256, 257]}
+
+        def encode(self, documents, normalize_embeddings, convert_to_numpy, show_progress_bar):
+            assert self.max_seq_length == 256 and normalize_embeddings and convert_to_numpy
+            return np.array([[1, 0], [0, 1]])
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=Model))
+    adapter = SentenceBackend()
+    _, truncated = adapter.encode(adapter.load_base("cpu"), ["a", "b"])
+    assert truncated == 1
