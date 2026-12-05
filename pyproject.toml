@@ -1,0 +1,27 @@
+[project]
+name = "labor-market-embeddings"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastexcel",
+    "numpy",
+    "polars",
+    "scikit-learn",
+    "scipy",
+]
+
+[project.optional-dependencies]
+hf = ["accelerate", "datasets", "sentence-transformers"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[project.scripts]
+naics-growth = "labor_market_embeddings.growth.cli:main"
