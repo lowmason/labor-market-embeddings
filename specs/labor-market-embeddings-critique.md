@@ -1,5 +1,9 @@
 # Review of the labor-market embedding specification
 
+**Status update · December 5, 2026.** This review reflects the December 2 plans. The recommendation
+to continue Plan 22 belongs to the predecessor’s work. The project now calls for a fresh
+implementation in `labor-market-embeddings`. [Repository decision][spec]
+
 **December 2, 2026.** The specification’s strongest decision is to ask what a representation must do before choosing a model. Industry coding needs a useful shortlist for an owner’s description. Commuting needs agreement with a published worker share. A growth model needs a better forecast or a smaller representation with acceptable loss. Each has a different reference, population and test. The accepted domain architecture lets them share tools while keeping the meaning of each score clear. [Consolidated specification][spec] · [Domain decision][adr]
 
 The main weakness is that a reader has to follow several links to tell a research proposal from an approved comparison or a measured result. This matters most for retrieval, where modern methods already appear in the research design, and for commuting, where a narrow evaluation already has owner approval. Project status below refers to the specification’s pinned snapshots of `naics-embedder` at `2b2029c` and `embedding-data` at `f6a7475`. Published studies inform the choice of comparisons. For retrieval, the planned methods merit a local comparison. No cited external benchmark establishes a winner on either project coding task. [NAICS roadmap][naics-roadmap] · [Producer protocol][protocol]
