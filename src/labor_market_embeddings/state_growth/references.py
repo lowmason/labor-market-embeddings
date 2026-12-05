@@ -217,9 +217,11 @@ class ReferenceBuilder:
         model = self.models[arm]
         if arm in ("additive", "separate"):
             return model.predict(_linear(blocks, arm == "separate"))
-        if arm == "bilinear":
-            return predictions["state_sector"] + _interaction(blocks, model)
         parent = "separate" if arm == "state_sector" else "state_sector"
+        if parent not in predictions:
+            raise ValueError(f"missing {parent} parent predictions")
+        if arm == "bilinear":
+            return predictions[parent] + _interaction(blocks, model)
         return predictions[parent] + model.predict(rows)
 
 

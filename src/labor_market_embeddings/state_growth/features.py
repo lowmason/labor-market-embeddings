@@ -1,6 +1,6 @@
 """Fit split-local economic, categorical, state, and industry features."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -15,7 +15,12 @@ from .panel import HIERARCHY
 
 _FROZEN_SHA256 = "63cec1faad95be651630abccba75ab75e502a385c5fc9c847903c91621f4336a"
 _FROZEN_DIMENSIONS = 384
-ECONOMIC_COLUMNS = ("lagged_growth", "log_employment", "log_establishments", "log_wages")
+ECONOMIC_COLUMNS = (
+    "lagged_growth",
+    "log_employment",
+    "log_establishments",
+    "log_wages",
+)
 SHARED_INDICATORS = ("division_code", *HIERARCHY)
 EFFECT_INDICATORS = ("state", "code")
 # Official 2022 NAICS sectors, including combined ranges used by the codebook.
@@ -53,11 +58,36 @@ class FeatureBlocks:
 
 
 @dataclass(frozen=True)
-class FeatureFit:
+class AdditiveFit:
     economic_mean: np.ndarray
     economic_scale: np.ndarray
     shared_encoder: OneHotEncoder
     effects_encoder: OneHotEncoder
+
+    def linear_blocks(self, rows: pl.DataFrame):
+        """Build feature blocks in input row order using the fitted support."""
+        economic = _standardize(
+            _economic_values(rows), self.economic_mean, self.economic_scale
+        )
+        shared = hstack(
+            (
+                csr_array(economic),
+                _encode(self.shared_encoder, rows, SHARED_INDICATORS),
+            ),
+            format="csr",
+        )
+        effects = _encode(self.effects_encoder, rows, EFFECT_INDICATORS)
+        return csr_array(shared), effects
+
+    def transform(self, rows: pl.DataFrame) -> FeatureBlocks:
+        empty = np.empty((rows.height, 0))
+        return FeatureBlocks(
+            *self.linear_blocks(rows), empty, empty, np.zeros(rows.height, dtype=bool)
+        )
+
+
+@dataclass(frozen=True)
+class FeatureFit(AdditiveFit):
     sector_codes: tuple[str, ...]
     state_mean: np.ndarray
     state_scale: np.ndarray
@@ -71,15 +101,7 @@ class FeatureFit:
     industry_coordinates: np.ndarray
 
     def transform(self, rows: pl.DataFrame) -> FeatureBlocks:
-        """Build feature blocks in input row order using the fitted support."""
-        economic = _standardize(
-            _economic_values(rows), self.economic_mean, self.economic_scale
-        )
-        shared = hstack(
-            (csr_array(economic), _encode(self.shared_encoder, rows, SHARED_INDICATORS)),
-            format="csr",
-        )
-        effects = _encode(self.effects_encoder, rows, EFFECT_INDICATORS)
+        shared, effects = self.linear_blocks(rows)
         states, state_supported = _lookup(
             rows["state"], self.state_codes, self.state_coordinates
         )
@@ -107,12 +129,16 @@ def read_frozen_vectors(path: Path) -> pl.DataFrame:
 
 def _validate_frozen_vectors(frame: pl.DataFrame) -> None:
     if frame.schema != {"code": pl.String, "vector": pl.List(pl.Float64)}:
-        raise ValueError("Frozen vectors require code: String and vector: List(Float64)")
+        raise ValueError(
+            "Frozen vectors require code: String and vector: List(Float64)"
+        )
     if frame["code"].null_count() or frame["code"].n_unique() != frame.height:
         raise ValueError("Frozen industry codes must be non-null and unique")
     lengths = frame["vector"].list.len()
     if lengths.null_count() or (lengths != _FROZEN_DIMENSIONS).any():
-        raise ValueError(f"Each frozen vector must have {_FROZEN_DIMENSIONS} dimensions")
+        raise ValueError(
+            f"Each frozen vector must have {_FROZEN_DIMENSIONS} dimensions"
+        )
     if not frame["vector"].explode().is_finite().fill_null(False).all():
         raise ValueError("Frozen vector coordinates must be finite")
 
@@ -158,8 +184,9 @@ def _state_profiles(train: pl.DataFrame) -> tuple[tuple[str, ...], np.ndarray]:
         train.group_by(*state_year, "sector_code")
         .agg(pl.col("employment").cast(pl.Float64).sum())
         .with_columns(
-            (pl.col("employment") / pl.col("employment").sum().over(state_year))
-            .alias("share")
+            (pl.col("employment") / pl.col("employment").sum().over(state_year)).alias(
+                "share"
+            )
         )
     )
     profiles = (
@@ -193,13 +220,7 @@ def _industry_pca(
     return tuple(industries["code"]), pca, pca.transform(raw)
 
 
-def fit_features(train: pl.DataFrame, frozen: pl.DataFrame, width: int) -> FeatureFit:
-    """Fit every feature transform using only the split's permitted rows."""
-    _validate_frozen_vectors(frozen)
-    industry_codes, pca, industry_scores = _industry_pca(train, frozen, width)
-    industry_mean, industry_scale = _scaler(industry_scores)
-    state_codes, profiles = _state_profiles(train)
-    state_mean, state_scale = _scaler(profiles)
+def fit_additive_features(train: pl.DataFrame) -> AdditiveFit:
     economic_mean, economic_scale = _scaler(_economic_values(train))
     shared_encoder = OneHotEncoder(handle_unknown="ignore").fit(
         train.select(SHARED_INDICATORS).to_numpy()
@@ -207,11 +228,19 @@ def fit_features(train: pl.DataFrame, frozen: pl.DataFrame, width: int) -> Featu
     effects_encoder = OneHotEncoder(handle_unknown="ignore").fit(
         train.select(EFFECT_INDICATORS).to_numpy()
     )
+    return AdditiveFit(economic_mean, economic_scale, shared_encoder, effects_encoder)
+
+
+def fit_features(train: pl.DataFrame, frozen: pl.DataFrame, width: int) -> FeatureFit:
+    """Fit every feature transform using only the split's permitted rows."""
+    _validate_frozen_vectors(frozen)
+    industry_codes, pca, industry_scores = _industry_pca(train, frozen, width)
+    industry_mean, industry_scale = _scaler(industry_scores)
+    state_codes, profiles = _state_profiles(train)
+    state_mean, state_scale = _scaler(profiles)
+    additive = fit_additive_features(train)
     return FeatureFit(
-        economic_mean=economic_mean,
-        economic_scale=economic_scale,
-        shared_encoder=shared_encoder,
-        effects_encoder=effects_encoder,
+        **{f.name: getattr(additive, f.name) for f in fields(additive)},
         sector_codes=SECTOR_CODES,
         state_mean=state_mean,
         state_scale=state_scale,
@@ -222,5 +251,7 @@ def fit_features(train: pl.DataFrame, frozen: pl.DataFrame, width: int) -> Featu
         industry_mean=industry_mean,
         industry_scale=industry_scale,
         industry_codes=industry_codes,
-        industry_coordinates=_standardize(industry_scores, industry_mean, industry_scale),
+        industry_coordinates=_standardize(
+            industry_scores, industry_mean, industry_scale
+        ),
     )

@@ -201,3 +201,52 @@ def test_failed_exact_pair_selection_preserves_joint(monkeypatch):
     assert set(result.failures["arm"]) == {"exact_pair"}
     assert {"joint", "bilinear", "state_sector"} <= set(result.predictions["arm"])
     assert "selected_reference" not in result.predictions["arm"]
+
+
+def test_unavailable_width_preserves_additive():
+    p = packet()
+    result = forecast.forecast_split(p, frozen(), 2, include_joint=True)
+    baseline = forecast.forecast_split(p, frozen(), 1, include_joint=False)
+    assert result.predictions.filter(pl.col("arm") == "additive")["prediction"].equals(
+        baseline.predictions.filter(pl.col("arm") == "additive")["prediction"]
+    )
+    assert result.trials.filter(pl.col("arm") == "additive").height == 100
+    assert "vector" in result.failures["arm"]
+
+
+def fail_outer(monkeypatch, arm):
+    fit = forecast.ref.ReferenceBuilder.fit
+
+    def selective(builder, current):
+        if current == arm:
+            raise ValueError("outer arm unavailable")
+        return fit(builder, current)
+
+    monkeypatch.setattr(forecast.ref.ReferenceBuilder, "fit", selective)
+
+
+def test_outer_additive_failure_keeps_supported_forecasts(monkeypatch):
+    fail_outer(monkeypatch, "additive")
+    p = packet()
+    p = replace(
+        p,
+        predict=pl.concat(
+            [p.predict, p.predict.head(1).with_columns(code=pl.lit("absent"))]
+        ),
+    )
+    result = forecast.forecast_split(p, frozen(), 1, include_joint=True)
+    joint = result.predictions.filter(pl.col("arm") == "joint")
+    assert joint.height == p.predict.height - 1
+    assert "absent" not in joint["code"]
+    assert result.failures.filter(pl.col("arm") == "joint").height
+
+
+def test_outer_parent_failure_preserves_joint_trials(monkeypatch):
+    fail_outer(monkeypatch, "state_sector")
+    result = forecast.forecast_split(packet(), frozen(), 1, include_joint=True)
+    trials = result.trials.filter(pl.col("arm") == "joint")
+    assert trials.height == 20
+    assert trials["sse"].null_count() == 0
+    assert {"zero", "persistence", "additive", "separate"} <= set(
+        result.predictions["arm"]
+    )

@@ -7,7 +7,12 @@ import numpy as np
 import polars as pl
 
 from . import references as ref
-from .features import EFFECT_INDICATORS, SHARED_INDICATORS, fit_features
+from .features import (
+    EFFECT_INDICATORS,
+    SHARED_INDICATORS,
+    fit_additive_features,
+    fit_features,
+)
 from .interaction import JointStats
 
 
@@ -193,6 +198,13 @@ def forecast_split(
     preds = []
 
     def predict(arm, values, unsupported=None):
+        keep = np.ones(len(values), dtype=bool)
+        if unsupported is not None and unsupported.any():
+            if additive_prediction is None:
+                keep = ~unsupported
+                fail(arm, "unsupported rows lack additive fallback")
+            else:
+                values = np.where(unsupported, additive_prediction, values)
         reason = (
             [None] * len(values)
             if unsupported is None
@@ -203,7 +215,7 @@ def forecast_split(
                 arm=pl.lit(arm),
                 prediction=pl.Series(values, dtype=pl.Float64),
                 fallback_reason=pl.Series(reason, dtype=pl.String),
-            )
+            ).filter(keep)
         )
 
     def fail(arm, message):
@@ -230,6 +242,14 @@ def forecast_split(
             }
         )
 
+    def transform_for(frame):
+        try:
+            return fit_features(frame, frozen, width)
+        except ERRORS as exc:
+            fail("vector", exc)
+            return fit_additive_features(frame)
+
+    additive_prediction = None
     for arm, values in ref.simple_forecasts(rows).items():
         predict(arm, values)
         record(arm, (), None, None, 0, 0.0)
@@ -240,7 +260,7 @@ def forecast_split(
         try:
             rotations = []
             for inner in packet.inner:
-                transform = fit_features(inner.fit, frozen, width)
+                transform = transform_for(inner.fit)
                 rotations.append(
                     ref.ValidationRotation(
                         inner.fold,
@@ -255,7 +275,11 @@ def forecast_split(
                 for arm in exc.missing_arms:
                     fail(arm, exc)
             trials.extend(choice.trials.to_dicts())
-            transform = fit_features(packet.fit, frozen, width)
+            penalty = None
+            if include_joint and choice.rotations:
+                penalty, score, records = _select_joint(choice)
+                trials.extend(records)
+            transform = transform_for(packet.fit)
             _save_transform(transform, arrays)
             train = _rows(packet.fit, transform)
             blocks = transform.transform(rows) if rows.height else None
@@ -267,6 +291,8 @@ def forecast_split(
                     continue
                 start = perf_counter()
                 try:
+                    if arm != "additive" and not train.blocks.vector_supported.all():
+                        raise ValueError("outer vector transform unavailable")
                     model = builder.fit(arm)
                     if blocks:
                         values[arm] = builder.predict_arm(arm, rows, blocks, values)
@@ -301,10 +327,8 @@ def forecast_split(
                         missing = (
                             ~blocks.vector_supported if arm != "additive" else None
                         )
-                        if missing is not None:
-                            values[arm] = np.where(
-                                missing, values["additive"], values[arm]
-                            )
+                        if arm == "additive":
+                            additive_prediction = values[arm]
                         predict(arm, values[arm], missing)
                 except ERRORS as exc:
                     fail(arm, exc)
@@ -316,10 +340,12 @@ def forecast_split(
                 )
             if include_joint:
                 failure_arm = "joint"
-                if not choice.rotations or "state_sector" not in builder.models:
+                if (
+                    not choice.rotations
+                    or "state_sector" not in builder.models
+                    or (blocks and "state_sector" not in values)
+                ):
                     raise ValueError("joint initialization unavailable")
-                penalty, score, records = _select_joint(choice)
-                trials.extend(records)
                 if penalty is None:
                     raise ValueError("no complete joint trial")
                 start = perf_counter()
@@ -348,11 +374,7 @@ def forecast_split(
                     ).filter(blocks.vector_supported)
                     predict(
                         "joint",
-                        np.where(
-                            blocks.vector_supported,
-                            values["state_sector"] + z.sum(axis=1),
-                            values["additive"],
-                        ),
+                        values["state_sector"] + z.sum(axis=1),
                         ~blocks.vector_supported,
                     )
         except ERRORS as exc:
