@@ -221,7 +221,19 @@ def _trial(state, arm, penalties, selected):
     return state.validation_prediction + model.predict(val.rows), model
 
 
+def _rotation_error(rotations):
+    if len({r.fold for r in rotations}) != len(rotations):
+        return "duplicate validation fold"
+    keys = [r.validation.rows.select(KEYS) for r in rotations]
+    if not keys or any(frame.is_empty() for frame in keys):
+        return "empty validation keys"
+    if pl.concat(keys).is_duplicated().any():
+        return "duplicate validation keys"
+    return None
+
+
 def select_references(rotations):
+    rotation_error = _rotation_error(rotations)
     states = [RotationFit(r) for r in rotations]
     choice = ReferenceChoice({}, {}, None, pl.DataFrame())
     records = []
@@ -240,11 +252,8 @@ def select_references(rotations):
                 reason = None
                 sse = None
                 try:
-                    if (
-                        not val.rows.height
-                        or val.rows.select(KEYS).is_duplicated().any()
-                    ):
-                        raise ValueError("empty or duplicate validation keys")
+                    if rotation_error:
+                        raise ValueError(rotation_error)
                     if arm != "additive" and not val.blocks.vector_supported.all():
                         raise ValueError("unsupported validation vectors")
                     pred, model = _trial(state, arm, penalties, choice.penalties)

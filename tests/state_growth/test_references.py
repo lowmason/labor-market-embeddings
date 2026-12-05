@@ -80,3 +80,21 @@ def test_failed_rotation_invalidates_a_grid_point(monkeypatch):
         ref.select_references((ref.ValidationRotation(0, train, bad),))
     assert error.value.choice.family is None
     assert error.value.choice.trials.height >= 25
+
+
+@pytest.mark.parametrize(
+    ("fold", "state", "reason"),
+    [(1, 9, "duplicate validation fold"), (2, 0, "duplicate validation keys")],
+)
+def test_invalid_rotation_identity_rejects_pooled_selection(fold, state, reason):
+    train = fit_rows()
+    val = fit_rows((state,), (0,), (1.0,))
+    rotations = (
+        ref.ValidationRotation(1, train, train),
+        ref.ValidationRotation(fold, train, val),
+    )
+    with pytest.raises(ref.IncompleteSelection) as error:
+        ref.select_references(rotations)
+    assert error.value.missing_arms == ref.ARMS
+    assert error.value.choice.trials["reason"].unique().to_list() == [reason]
+    assert error.value.choice.trials.height == 50
