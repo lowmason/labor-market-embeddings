@@ -180,26 +180,27 @@ def _state_profiles(train: pl.DataFrame) -> tuple[tuple[str, ...], np.ndarray]:
     if not train["sector_code"].is_in(SECTOR_CODES).fill_null(False).all():
         raise ValueError("State composition requires official 2022 NAICS sector codes")
     state_year = ["state", "feature_year"]
-    sector_shares = (
+    # QCEW employment is an integer count. Sum the counts before dividing,
+    # then reduce floating-point shares in fixed sector and year order.
+    employment = (
         train.group_by(*state_year, "sector_code")
-        .agg(pl.col("employment").cast(pl.Float64).sum())
-        .with_columns(
-            (pl.col("employment") / pl.col("employment").sum().over(state_year)).alias(
-                "share"
-            )
+        .agg(pl.col("employment").sum())
+        .pivot(
+            on="sector_code",
+            on_columns=SECTOR_CODES,
+            index=state_year,
+            values="employment",
         )
+        .sort(state_year)
     )
-    profiles = (
-        sector_shares.group_by(state_year)
-        .agg(
-            pl.col("share").filter(pl.col("sector_code") == sector).sum().alias(sector)
-            for sector in SECTOR_CODES
-        )
-        .group_by("state")
-        .agg(pl.col(SECTOR_CODES).mean().sqrt())
-        .sort("state")
-    )
-    return tuple(profiles["state"]), profiles.select(SECTOR_CODES).to_numpy()
+    state_codes = []
+    profiles = []
+    for state_rows in employment.partition_by("state", maintain_order=True):
+        state_codes.append(state_rows["state"][0])
+        counts = state_rows.select(pl.col(SECTOR_CODES).fill_null(0)).to_numpy()
+        shares = counts / counts.sum(axis=1, keepdims=True)
+        profiles.append(np.sqrt(shares.mean(axis=0)))
+    return tuple(state_codes), np.stack(profiles)
 
 
 def _industry_pca(

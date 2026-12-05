@@ -118,3 +118,25 @@ def test_fit_rejects_rank_deficient_pca():
     third = train.head(1).with_columns(pl.lit("311111").alias("code"))
     with pytest.raises(ValueError, match="nonzero components"):
         features.fit_features(pl.concat([train, third]), _frozen(), width=2)
+
+
+def test_state_profiles_are_bitwise_stable_across_row_orders():
+    keys = [
+        (state, year, sector)
+        for state in ("01", "02", "04", "05")
+        for year in range(2012, 2026)
+        for sector in features.SECTOR_CODES
+    ]
+    profile_rows = pl.DataFrame(
+        keys, schema=("state", "feature_year", "sector_code"), orient="row"
+    ).with_columns(
+        pl.Series(
+            "employment", np.random.default_rng(14).integers(1, 1_000_000, len(keys))
+        )
+    )
+    expected_codes, expected_profiles = features._state_profiles(profile_rows)
+    for seed in range(5):
+        shuffled = profile_rows.sample(fraction=1, shuffle=True, seed=seed)
+        state_codes, profiles = features._state_profiles(shuffled)
+        assert state_codes == expected_codes
+        np.testing.assert_array_equal(profiles, expected_profiles)
