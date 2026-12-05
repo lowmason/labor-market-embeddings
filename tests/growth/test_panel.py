@@ -283,3 +283,22 @@ def test_rounded_detail_can_exceed_aggregate_with_missing_codes(panel_fixture):
     assert row["employment_rounding"] == -1
     assert row["unexplained_employment"] == 0
     assert row["contradictory_sectors"] == ""
+
+
+@pytest.mark.parametrize(("prior_release", "eligible"), [
+    (None, False),
+    (date(2024, 7, 1), False),
+    (date(2024, 6, 30), True),
+])
+def test_prior_employment_must_be_released_by_forecast_origin(panel_fixture, prior_release, eligible):
+    inputs, naics, bridge = panel_fixture
+    dates = {year: inputs.release_date(year) for year in (2022, 2023, 2024)}
+    dates[2022] = prior_release
+    files = {f"qcew_{year}": inputs.file(f"qcew_{year}") for year in dates}
+    delayed = VerifiedInputs(files, dates, inputs.missing_years, inputs.scope_rulings)
+    panels = build_panels(delayed, naics, bridge)
+    for panel in (panels.primary, panels.recent):
+        feature_keys = panel.features.select("code", "feature_year").rows()
+        assert (("111111", 2023) in feature_keys) == eligible
+        assert ("238110", 2024) in feature_keys
+        assert ("238110", 2024) not in panel.targets.select("code", "feature_year").rows()

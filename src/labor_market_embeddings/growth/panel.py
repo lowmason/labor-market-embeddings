@@ -187,7 +187,9 @@ def _panel(
     for (code, year), current in sorted(matched.items()):
         previous = matched.get((code, year - 1))
         origin = inputs.release_date(year)
-        if _reason(current) != "eligible" or previous is None or not previous.employed or origin is None:
+        previous_release = inputs.release_date(year - 1)
+        lag_available = previous_release is not None and origin is not None and previous_release <= origin
+        if _reason(current) != "eligible" or previous is None or not previous.employed or not lag_available:
             continue
         employment = log(current.employment)
         features.append((
