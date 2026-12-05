@@ -1,9 +1,11 @@
 """Authenticated stage boundaries for the retrospective statewide backtest."""
 
 import json
+import math
 import multiprocessing
 import os
 import platform
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
@@ -199,17 +201,21 @@ def qualify(
                     "inner": [],
                 }
 
-                def save_keys(folder, name, keys, labeled=False, targets=panel.targets):
+                def save_keys(folder, name, keys, labeled=False, panel=panel):
                     _write(root, inventory, f"{folder}/{name}_keys.parquet", keys)
+                    subsets = {}
+                    if name != "score":
+                        subsets["features"] = panel.features
                     if labeled:
-                        labels = keys.join(
-                            targets,
-                            on=KEYS,
-                            validate="1:1",
-                            maintain_order="left",
+                        subsets["labels"] = panel.targets
+                    for kind, source in subsets.items():
+                        subset = keys.join(
+                            source, on=KEYS, validate="1:1", maintain_order="left"
                         )
+                        if not subset.select(KEYS).equals(keys):
+                            raise ValueError(f"Missing {kind} rows for {folder}/{name}")
                         _write(
-                            root, inventory, f"{folder}/{name}_labels.parquet", labels
+                            root, inventory, f"{folder}/{name}_{kind}.parquet", subset
                         )
 
                 save_keys(prefix, "fit", s.fit_keys, True)
@@ -248,20 +254,18 @@ def _work_item(args):
         return _read(qroot, tables, name + ".parquet")
 
     prefix = s["prefix"]
-    features = read(s["scope"] + "/features")
 
     def rows(folder, name, labeled):
-        keys = read(f"{folder}/{name}_keys")
-        data = keys.join(features, on=KEYS, validate="1:1", maintain_order="left")
+        base = f"{folder}/{name}"
+        keys = read(base + "_keys")
+        data = read(base + "_features")
+        if not data.select(KEYS).equals(keys):
+            raise ValueError(f"Qualification features do not match {base}")
         if labeled:
-            data = data.join(
-                read(f"{folder}/{name}_labels"),
-                on=KEYS,
-                validate="1:1",
-                maintain_order="left",
-            )
-        if data.height != keys.height:
-            raise ValueError(f"Qualification rows do not match {folder}/{name}")
+            labels = read(base + "_labels")
+            if not labels.select(KEYS).equals(keys):
+                raise ValueError(f"Qualification labels do not match {base}")
+            data = data.hstack(labels.drop(KEYS))
         return data
 
     inner = tuple(
@@ -382,13 +386,53 @@ def freeze_forecasts(
     return out / f"{stage}.json"
 
 
+def _validate_scoring_receipts(qualification, qualification_hash, forecasts):
+    if forecasts.get("qualification_sha256") != qualification_hash:
+        raise ValueError("Forecasts do not match qualification")
+    recipe = _recipe()
+    if qualification.get("recipe") != recipe or forecasts.get("recipe") != recipe:
+        raise ValueError(
+            "Qualification and forecast recipes must match the study recipe"
+        )
+    if forecasts.get("frozen_sha256") != feature_model._FROZEN_SHA256:
+        raise ValueError("Unexpected frozen vector identity")
+    predecessor = forecasts.get("references_sha256")
+    if not isinstance(predecessor, str) or not re.fullmatch(
+        "[0-9a-f]{64}", predecessor
+    ):
+        raise ValueError("Invalid reference receipt identity")
+    for receipt, key in [
+        (qualification, "elapsed_seconds"),
+        (forecasts, "elapsed_seconds"),
+        (forecasts, "reference_elapsed_seconds"),
+    ]:
+        duration = receipt.get(key)
+        if (
+            type(duration) not in (int, float)
+            or not math.isfinite(duration)
+            or duration < 0
+        ):
+            raise ValueError(f"Invalid {key} in {receipt['stage']} receipt")
+    count = forecasts.get("trial_rows")
+    if (
+        type(count) is not int
+        or count < 0
+        or count
+        != sum(
+            r["rows"]
+            for k, r in forecasts["tables"].items()
+            if k.endswith("/trials.parquet")
+        )
+    ):
+        raise ValueError("Invalid trial count in forecast receipt")
+
+
 def score_forecasts(qualification: Path, forecasts: Path, out: Path) -> Path:
     start = monotonic()
     with _publication(out) as root:
         f, fhash = _load(forecasts, "forecasts")
         q, qhash = _load(qualification, "qualification")
-        if f["qualification_sha256"] != qhash:
-            raise ValueError("Forecasts do not match qualification")
+        _validate_scoring_receipts(q, qhash, f)
         _check_forecast_inventory(forecasts.parent, f["tables"], q)
 
         def read(name):

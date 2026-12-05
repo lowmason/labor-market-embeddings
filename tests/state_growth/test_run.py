@@ -139,7 +139,24 @@ def test_forecast_loader_never_opens_outer_targets(
     monkeypatch.setattr(run, "_read", observe)
     run.freeze_forecasts(q, f, tmp_path / "r")
     assert any("fit_labels" in n for n in names)
-    assert all("score_keys" not in n and "targets" not in n for n in names)
+    allowed = {"leaf_codes.parquet"}
+    for split in json.loads(q.read_text())["splits"]:
+        for folder, roles in [
+            (split["prefix"], ("fit", "prediction")),
+            *((i["prefix"], ("fit", "validation")) for i in split["inner"]),
+        ]:
+            for role in roles:
+                allowed.update(
+                    f"{folder}/{role}_{kind}.parquet" for kind in ("features", "keys")
+                )
+                if role != "prediction":
+                    allowed.add(f"{folder}/{role}_labels.parquet")
+    assert set(names) == allowed
+    for name in allowed:
+        if name.endswith("_features.parquet"):
+            rows = pl.read_parquet(q.parent / name).select(run.KEYS)
+            keys = pl.read_parquet(q.parent / name.replace("_features", "_keys"))
+            assert rows.equals(keys.sort(run.KEYS))
 
 
 def test_tampered_forecast_has_no_results_receipt(pipeline, tmp_path, monkeypatch):
@@ -186,3 +203,33 @@ def test_incomplete_forecast_inventory_rejected_before_outcomes(
     monkeypatch.setattr(run, "_read", no_outcomes)
     with pytest.raises(ValueError, match="inventory"):
         run.score_forecasts(q, f, tmp_path / "s")
+
+
+def test_invalid_forecast_metadata_precedes_all_outcome_reads(
+    pipeline, tmp_path, monkeypatch
+):
+    q, f = pipeline
+    original = json.loads(f.read_text())
+
+    def deny_read(*args):
+        pytest.fail("Incomplete forecast receipt reached table loader")
+
+    monkeypatch.setattr(run, "_read", deny_read)
+    for field, value in [
+        ("references_sha256", None),
+        ("references_sha256", "x" * 64),
+        ("recipe", {}),
+        ("frozen_sha256", "1" * 64),
+        ("elapsed_seconds", -2),
+        ("reference_elapsed_seconds", "err"),
+        ("trial_rows", False),
+    ]:
+        receipt = original.copy()
+        if value is None:
+            del receipt[field]
+        else:
+            receipt[field] = value
+        f.write_text(json.dumps(receipt))
+        with pytest.raises(ValueError):
+            run.score_forecasts(q, f, tmp_path / "bad")
+        assert not (tmp_path / "bad").exists()
