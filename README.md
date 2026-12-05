@@ -63,3 +63,23 @@ Training on the 2023 OSHA area mix requires a separate upstream amendment.
 [ita]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/text-to-code-gap.md
 [soc-review]: specs/occupation/occupation-retrieval-review-chatgpt.md
 [growth]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/economic-decision.md
+
+## National NAICS employment growth study
+
+Run the four stages from the repository root with Python 3.12 and uv. Qualification
+records the retrospective common NAICS 2022 panel, release dates, coverage,
+reconciliation and pre-fit resolution. Review `qualification.json` before forecasting.
+
+```sh
+base=artifacts/naics-growth
+uv run --locked naics-growth fetch --catalog config/naics_growth_sources.toml --out "$base/inputs"
+uv run --locked naics-growth qualify --inputs "$base/inputs/inputs.json" --out "$base/qualified"
+uv run --locked --extra hf naics-growth forecast --qualification "$base/qualified/qualification.json" --out "$base/forecast" --device cpu
+uv run --locked naics-growth score --qualification "$base/qualified/qualification.json" --forecasts "$base/forecast/forecasts.json" --out "$base/scored"
+```
+
+Each command prints its artifact paths and finishes with its receipt path. Forecasting uses CPU by default and keeps
+checkpoints beside the forecast directory. Scoring checks the qualification and
+forecast identities before joining outcomes. The results receipt indexes paired
+contrasts, standalone coverage, origin losses, strata and sensitivity tables.
+Choose a fresh qualification, forecast or score directory for each new run.
