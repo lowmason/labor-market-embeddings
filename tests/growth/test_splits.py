@@ -106,6 +106,25 @@ def test_inner_transfer_requires_every_rotation_and_falls_back(panel):
         assert not any(code[:4] in inner.excluded_groups for code, _ in inner.train_keys.rows())
 
 
+def test_outer_transfer_uses_only_its_heldout_group_for_forecasts(panel):
+    outer = _outer(panel, 2019, 0)
+    assert outer.reason is None
+    assert {code[:4] for code, _ in outer.train_keys.rows()} == {
+        "1112", "1113", "1114", "1115",
+    }
+    assert outer.forecast_keys.rows() == [("111111", 2019), ("111112", 2019)]
+
+
+def test_missing_outer_transfer_targets_do_not_change_forecast_keys(panel):
+    original = _outer(panel, 2019, 0)
+    targets = panel.targets.filter(
+        (pl.col("feature_year") != 2019) | ~pl.col("code").is_in(["111111", "111112"])
+    )
+    without_targets = _outer(replace(panel, targets=targets), 2019, 0)
+    assert without_targets.reason is None
+    assert original.forecast_keys.equals(without_targets.forecast_keys)
+
+
 def test_missing_outer_target_does_not_change_forecast_keys(panel):
     original = _outer(panel, 2018)
     targets = panel.targets.with_columns(
