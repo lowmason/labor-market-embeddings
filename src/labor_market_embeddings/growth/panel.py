@@ -85,7 +85,10 @@ class _Observation:
 
     @property
     def employed(self) -> bool:
-        return not self.suppressed and self.employment is not None and self.employment > 0
+        return (
+            not self.suppressed and self.employment is not None and self.employment > 0
+            and (self.level != _PARENT or self.disclosed)
+        )
 
 
 _Cells = dict[tuple[int, str], _Observation]
@@ -131,10 +134,7 @@ def _trade_parent(
         return None
     if not all((_DETAIL, parent + suffix) in cells for suffix in ("1", "2")):
         return None
-    row = cells.get((_PARENT, parent))
-    if row is not None and row.disclosed and row.employed:
-        return row
-    return None
+    return cells.get((_PARENT, parent))
 
 
 def _annual_observations(
@@ -197,20 +197,67 @@ def _panel(
     )
 
 
-def _raw_detail(cells: _Cells, leaves: dict[str, str | None]) -> dict[str, _Observation]:
+def _raw_detail(
+    cells: _Cells, leaves: dict[str, str | None],
+) -> tuple[dict[str, _Observation], set[str]]:
     detail = {code: cell for (level, code), cell in cells.items() if level == _DETAIL}
+    contradictions = set()
     for parent in _TRADE_GROUPS:
         direct_code = parent + "0"
         split_codes = (parent + "1", parent + "2")
         # A synthetic suffix is a distinct BLS cell only if Census does not assign it here.
         if any(code in leaves for code in split_codes):
             continue
-        if all(code in detail for code in split_codes):
+        direct = detail.get(direct_code)
+        split = [detail[code] for code in split_codes if code in detail]
+        split_complete = len(split) == 2 and all(row.disclosed for row in split)
+        direct_complete = direct is not None and direct.disclosed
+        if split_complete or (not direct_complete and len(split) == 2):
             detail.pop(direct_code, None)
-        elif direct_code in detail and detail[direct_code].disclosed:
+            if direct_complete:
+                employment_gap = direct.employment - sum(row.employment for row in split)
+                wage_gap = direct.wages - sum(row.wages for row in split)
+                if abs(employment_gap) > 0.5 * (len(split) + 1) or wage_gap != 0:
+                    contradictions.add(direct_code)
+        elif direct_complete:
             for code in split_codes:
                 detail.pop(code, None)
-    return detail
+        elif split:
+            detail.pop(direct_code, None)
+    return detail, contradictions
+
+
+def _sector_for_code(code: str, sectors: dict[str, str]) -> str:
+    if code in sectors:
+        return sectors[code]
+    prefix = code[:2]
+    return {
+        "31": "31-33", "32": "31-33", "33": "31-33",
+        "44": "44-45", "45": "44-45", "48": "48-49", "49": "48-49",
+    }.get(prefix, prefix)
+
+
+def _contradictory_sectors(
+    cells: _Cells, disclosed: dict[str, _Observation], missing: set[str], sectors: dict[str, str],
+) -> set[str]:
+    detail_by_sector = defaultdict(list)
+    for code, row in disclosed.items():
+        detail_by_sector[_sector_for_code(code, sectors)].append(row)
+    partial_sectors = {_sector_for_code(code, sectors) for code in missing}
+    contradictions = set()
+    for (level, sector), total in cells.items():
+        if level != _SECTOR or not total.disclosed:
+            continue
+        detail = detail_by_sector[sector]
+        employment_gap = total.employment - sum(row.employment for row in detail)
+        wage_gap = total.wages - sum(row.wages for row in detail)
+        if sector in partial_sectors:
+            contradiction = employment_gap < 0 or wage_gap < 0
+        else:
+            contradiction = abs(employment_gap) > 0.5 * (len(detail) + 1) or wage_gap != 0
+        if contradiction:
+            contradictions.add(sector)
+    return contradictions
 
 
 def _reconcile(
@@ -219,9 +266,10 @@ def _reconcile(
     observations: _Observations,
     leaves: dict[str, str | None],
     primary: dict[str, str],
+    sectors: dict[str, str],
 ) -> dict:
     total = (cells or {}).get((_TOTAL, "10"))
-    detail = _raw_detail(cells or {}, leaves)
+    detail, contradictory_trades = _raw_detail(cells or {}, leaves)
     disclosed = {code: row for code, row in detail.items() if row.disclosed}
     covered = {
         row.code: row for code, row in observations.items()
@@ -244,6 +292,7 @@ def _reconcile(
             ) and code == code[:5] + "0":
                 continue
             missing.add(code)
+    contradictory_sectors = _contradictory_sectors(cells or {}, disclosed, missing, sectors)
     raw_employment = sum(row.employment for row in disclosed.values())
     raw_wages = sum(row.wages for row in disclosed.values())
     usable_total = total is not None and total.disclosed
@@ -259,6 +308,7 @@ def _reconcile(
     unexplained_wages = wage_gap - missing_wages if usable_total else None
     failed = cells is not None and (
         not usable_total or unexplained_employment != 0 or unexplained_wages != 0
+        or bool(contradictory_trades) or bool(contradictory_sectors)
         or any(row.employment < 0 or row.wages < 0 for row in disclosed.values())
     )
     status = "reconciled"
@@ -294,6 +344,8 @@ def _reconcile(
         "missing_codes": "|".join(sorted(missing)),
         "excluded_codes": "|".join(sorted(row.code for row in excluded)),
         "raw_codes": "|".join(sorted(detail)),
+        "contradictory_sectors": "|".join(sorted(contradictory_sectors)),
+        "contradictory_trade_codes": "|".join(sorted(contradictory_trades)),
     }
 
 
@@ -385,7 +437,10 @@ def build_panels(inputs: VerifiedInputs, naics: NaicsData, bridge: BridgeResult)
     cells = {year: _read_year(inputs, year) for year in _YEARS}
     observations = {year: _annual_observations(year, cells[year] or {}, leaves) for year in _YEARS}
     reconciliation = [
-        _reconcile(year, cells[year], observations[year], leaves[_vintage(year)], primary_mapping[_vintage(year)])
+        _reconcile(
+            year, cells[year], observations[year], leaves[_vintage(year)], primary_mapping[_vintage(year)],
+            {code: leaf_sectors[_vintage(year), code] for code in observations[year]},
+        )
         for year in _YEARS
     ]
     recent_mapping = {2022: {code: code for code in ancestors}}

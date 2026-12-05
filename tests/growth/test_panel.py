@@ -153,3 +153,74 @@ def test_five_digit_scope_requires_the_released_bls_split_identity(panel_fixture
         pl.read_csv(path).filter(~pl.col("industry_code").is_in([238111, 238112])).write_csv(path)
     panels = build_panels(*panel_fixture)
     assert "238110" not in panels.recent.features["code"]
+
+
+def _replace_year(inputs, year, rows):
+    pl.DataFrame(rows).with_columns(pl.lit(year).alias("year")).write_csv(inputs.file(f"qcew_{year}"))
+
+
+def test_disclosed_sector_contradiction_blocks_partial_national_comparison(panel_fixture):
+    inputs, naics, bridge = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 200, level=11),
+        _row("11", 100, level=14),
+        _row("23", 100, level=14),
+        _row("111111", 110),
+        _row("238121", 80),
+        _row("238123", 0, disclosure="N"),
+    ])
+    naics = NaicsData(naics.nodes.filter(pl.col("code").is_in(["111111", "238121", "238123"])),
+                     naics.links, naics.code_text, naics.phrases)
+    bridge = BridgeResult(bridge.accepted.filter(pl.col("source_code").is_in(["111111", "238123"])),
+                          bridge.excluded)
+    panels = build_panels(inputs, naics, bridge)
+    row = panels.reconciliation.filter(pl.col("year") == 2022).row(0, named=True)
+    assert row["reconciliation_failed"]
+    assert row["contradictory_sectors"] == "11"
+
+
+def test_complete_trade_direct_replaces_incomplete_split_in_raw_reconciliation(panel_fixture):
+    inputs, *_ = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 50, level=11),
+        _row("238110", 50),
+        _row("238111", 20),
+        _row("238112", 0, disclosure="N"),
+    ])
+    panels = build_panels(*panel_fixture)
+    row = panels.reconciliation.filter(pl.col("year") == 2022).row(0, named=True)
+    assert row["raw_disclosed_employment"] == 50
+    assert row["raw_codes"] == "238110"
+
+
+def test_fully_disclosed_trade_partitions_must_agree(panel_fixture):
+    inputs, *_ = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 50, level=11),
+        _row("238110", 50),
+        _row("238111", 20),
+        _row("238112", 30) | {"total_annual_wages": 301},
+    ])
+    panels = build_panels(*panel_fixture)
+    row = panels.reconciliation.filter(pl.col("year") == 2022).row(0, named=True)
+    assert row["reconciliation_failed"]
+    assert row["contradictory_trade_codes"] == "238110"
+
+
+@pytest.mark.parametrize(("disclosure", "reason"), [("", "observed_zero"), ("N", "suppressed")])
+def test_unusable_verified_parent_retains_its_observation_reason(panel_fixture, disclosure, reason):
+    inputs, *_ = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 0, level=11),
+        _row("23811", 0, level=17, disclosure=disclosure),
+        _row("238111", 0, disclosure=disclosure),
+        _row("238112", 0, disclosure=disclosure),
+    ])
+    panels = build_panels(*panel_fixture)
+    observations = panels.observations.filter(
+        (pl.col("panel") == "recent") & (pl.col("year") == 2022)
+        & (pl.col("native_code") == "238110")
+    )
+    assert observations.select("source_code", "source_level", "reason", "feature_eligible").rows() == [
+        ("23811", 17, reason, False)
+    ]
