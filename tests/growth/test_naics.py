@@ -5,7 +5,12 @@ import fastexcel
 import polars as pl
 import pytest
 
-from labor_market_embeddings.growth.naics import build_stable_bridge, read_naics
+from labor_market_embeddings.growth.naics import (
+    _read_descriptions,
+    _read_index,
+    build_stable_bridge,
+    read_naics,
+)
 from labor_market_embeddings.growth.sources import ScopeRuling, VerifiedInputs
 
 
@@ -100,11 +105,20 @@ def test_unchanged_spelling_with_partial_inflow_is_excluded(codebook):
     assert bridge.excluded.filter(pl.col("source_code") == "311119").height == 3
 
 
-@pytest.mark.parametrize("marked_code", ["pt. 311112", "311112 (part)"])
-def test_full_ruling_cannot_override_partial_qualifier(codebook, marked_code):
+@pytest.mark.parametrize(
+    ("marked_code", "title"),
+    [
+        ("pt. 311112", "Pet Food"),
+        ("311112 (part)", "Pet Food"),
+        ("311112 * (part)", "Pet Food"),
+        ("311112", "Pet Food (part)"),
+        ("311112", "Pet Food (pt.)"),
+    ],
+)
+def test_full_ruling_cannot_override_partial_evidence(codebook, marked_code, title):
     ruling = ScopeRuling(2017, "311112", 2022, "311113", "full", "BLS revision row")
     naics = codebook(
-        extra=[(marked_code, "Pet Food", "311113", "Pet Food")], rulings=(ruling,)
+        extra=[(marked_code, title, "311113", "Pet Food")], rulings=(ruling,)
     )
     bridge = build_stable_bridge(naics)
     assert "311113" not in bridge.accepted["canonical_code"].to_list()
@@ -152,3 +166,16 @@ def test_merged_sector_uses_explicit_parent(codebook):
     assert naics.nodes.filter((pl.col("vintage") == 2022) & (pl.col("code") == "311")).item(
         0, "parent_code"
     ) == "31-33"
+
+
+def test_text_readers_use_official_xlsx_headers_and_row_numbers():
+    fixtures = Path(__file__).parent / "fixtures" / "naics"
+    leaves = {"311113"}
+    definitions, examples = _read_descriptions(fixtures / "descriptions.xlsx", leaves)
+    assert definitions == {"311113": "Manufacturing ration mixtures."}
+    assert examples == [
+        ("311113", "Making dry kibble", "example", "descriptions.xlsx:2022_NAICS_Descriptions!4")
+    ]
+    assert _read_index(fixtures / "index.xlsx", leaves) == [
+        ("311113", "Making wet pet food", "index", "index.xlsx:2022NAICS!2")
+    ]

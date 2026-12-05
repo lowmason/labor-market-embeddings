@@ -48,6 +48,7 @@ _DETAILED = re.compile(r"[0-9]{6}")
 _STRUCTURE_CODE = re.compile(r"(?:[0-9]{2,6}|[0-9]{2}-[0-9]{2})")
 _CONCORDANCE_CODE = re.compile(r"(.*?)([0-9]{6})([^0-9]*)")
 _PARTIAL = re.compile(r"^(?:\(\s*)?(?:part\b|pt\b|partial\b)", re.IGNORECASE)
+_PARTIAL_SUFFIX = re.compile(r"\(\s*(?:part|pt\.?|partial)\s*\)$", re.IGNORECASE)
 _DESCRIPTION_HEADING = re.compile(
     r"^\s*(Illustrative Examples|Cross[- ]References|Exclusions|Index Entries)\s*:\s*",
     re.IGNORECASE,
@@ -156,9 +157,13 @@ def _scope(
     ruling: ScopeRuling | None,
 ) -> str:
     if (
-        any(qualifier and (qualifier == "*" or _PARTIAL.match(qualifier)) for qualifier in qualifiers)
-        or _PARTIAL.match(from_title)
-        or _PARTIAL.match(to_title)
+        any(
+            qualifier and (
+                "*" in qualifier.split() or _PARTIAL.match(qualifier) or _PARTIAL_SUFFIX.search(qualifier)
+            )
+            for qualifier in qualifiers
+        )
+        or any(_PARTIAL.match(title) or _PARTIAL_SUFFIX.search(title) for title in (from_title, to_title))
         or (source_code == target_code and target["change_indicator"] == "***")
         or (ruling is not None and ruling.coverage == "partial")
     ):
