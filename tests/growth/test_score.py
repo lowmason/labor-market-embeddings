@@ -204,3 +204,20 @@ def test_undefined_relative_gain_and_empty_population_reasons():
     )
     scored = score_study(**args)
     assert set(scored.summary["reason"]) == {"empty_score_population"}
+
+
+def test_tercile_membership_survives_missing_smallest_industry_target():
+    # Only industry 2 has positive selected loss; it starts the middle tercile.
+    args = study([[(jobs, 3 if jobs == 3 else 0, 1, 2) for jobs in range(1, 7)]])
+    panel = args["panels"].primary
+    args["panels"] = replace(
+        args["panels"],
+        primary=replace(panel, targets=panel.targets.filter(pl.col("code") != "0")),
+    )
+    scored = score_study(**args)
+    sizes = scored.strata.filter(dimension="employment_tercile", arm="selected").sort(
+        "level"
+    )
+    assert sizes["mse"].to_list() == [0, 4.5, 0]
+    assert sizes["eligible_count"].to_list() == [2, 2, 2]
+    assert sizes["scored_count"].to_list() == [1, 2, 2]

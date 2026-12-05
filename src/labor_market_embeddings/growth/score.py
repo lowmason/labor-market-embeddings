@@ -69,15 +69,11 @@ def _panel_index(panel: Panel):
     keys = ["feature_year", "code"]
     for frame in (panel.features, panel.targets):
         _unique(frame, keys)
-    observed = panel.features.join(panel.targets, on=keys)
-    return {
-        (r["feature_year"], r["code"]): r
-        for r in observed.iter_rows(named=True)
-        if r["growth"] is not None and isfinite(r["growth"])
-    }
+    indexed = panel.features.join(panel.targets, on=keys, how="left")
+    return {(r["feature_year"], r["code"]): r for r in indexed.iter_rows(named=True)}
 
 
-def _validated_origins(result, population, observed, failures, losses):
+def _validated_origins(result, population, indexed, failures, losses):
     expected, predictions = result.expected_keys, result.predictions
     _unique(expected, ["regime", "origin_year", "code"])
     _unique(predictions, [*EXPECTED, "arm"])
@@ -120,8 +116,8 @@ def _validated_origins(result, population, observed, failures, losses):
         complete = len(valid) == len(ARMS) and len(arms) == len(ARMS)
         rows = []
         for code in sorted(codes):
-            data = observed.get((year, code))
-            if data:
+            data = indexed[year, code]
+            if data["growth"] is not None and isfinite(data["growth"]):
                 rows.append(
                     dict(
                         **ident,
@@ -196,15 +192,19 @@ def _loss_rows(ident, scope, rows, count, arms):
             )
 
 
-def _strata(ident, rows):
+def _strata(ident, rows, codes, indexed):
+    scored = {row["code"]: row for row in rows}
     groups = defaultdict(list)
-    for rank, row in enumerate(
-        sorted(rows, key=lambda r: (r["employment_t"], r["code"]))
-    ):
-        groups["employment_tercile", str(1 + 3 * rank // len(rows))].append(row)
-        groups["sector", row["sector_code"]].append(row)
+    year = ident["origin_year"]
+    ordered = sorted(
+        codes, key=lambda code: (indexed[year, code]["employment_t"], code)
+    )
+    for rank, code in enumerate(ordered):
+        groups["employment_tercile", str(1 + 3 * rank // len(ordered))].append(code)
+        groups["sector", indexed[year, code]["sector_code"]].append(code)
     for (dimension, level), members in groups.items():
-        for loss in _loss_rows(ident, "stratum", members, len(members), ARMS):
+        visible = [scored[code] for code in members if code in scored]
+        for loss in _loss_rows(ident, "stratum", visible, len(members), ARMS):
             if loss["weighting"] == "equal":
                 yield dict(**loss, dimension=dimension, level=level)
 
@@ -363,23 +363,24 @@ def score_study(
         ("primary", primary, panels.primary),
         ("recent", recent, panels.recent),
     ):
+        indexed = _panel_index(panel)
         for ident, rows, codes in _validated_origins(
-            result, population, _panel_index(panel), failures, losses
+            result, population, indexed, failures, losses
         ):
-            populations = [(population, rows, len(codes))]
+            populations = [(population, rows, codes)]
             if population == "recent":
                 populations.append(
                     (
                         "recent_stable",
                         [r for r in rows if r["code"] in stable_codes],
-                        len(codes & stable_codes),
+                        codes & stable_codes,
                     )
                 )
-            for name, members, count in populations:
+            for name, members, eligible in populations:
                 group = {**ident, "population": name}
                 paired.extend({**row, "population": name} for row in members)
-                losses.extend(_loss_rows(group, "paired", members, count, ARMS))
-                strata.extend(_strata(group, members))
+                losses.extend(_loss_rows(group, "paired", members, len(eligible), ARMS))
+                strata.extend(_strata(group, members, eligible, indexed))
     summary, sensitivity, contrasts = _aggregate(losses)
     return StudyScores(
         pl.DataFrame(paired, schema=PAIRED),
