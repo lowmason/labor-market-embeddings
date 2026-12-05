@@ -19,12 +19,13 @@ unbalanced. Eligibility is evaluated at each origin, and full-span disclosure is
 · [Stage 1 bridge](labor-market-embeddings-stage-1-findings.md#qualification-and-resolution)
 
 The qualification distinguishes suppressed observations, absent rows and disclosed zeros. It
-uses directly published six-digit rows and leaves out five-digit proxies. A forecast candidate
-needs disclosed positive employment in years (t-1), (t) and (t+1), with positive
-establishment counts and wages in feature year (t). The outcome is the next-year log employment
-change. Apply the Stage 1 release schedule to the lag and to the labels available for training.
-The inputs are retrospective archive extracts. Historical copies of the exact bytes available at
-each origin are unverified. [BLS annual file layout](https://www.bls.gov/cew/about-data/downloadable-file-layouts/annual/naics-based-annual-layout.htm)
+uses directly published six-digit rows and leaves out five-digit proxies. Forecasts require released,
+disclosed positive employment in years t−1 and t, positive establishments and wages in year t, and
+training support for the applicable regime. Scoring separately requires disclosed positive employment
+in year t+1 to calculate the next-year log employment change. The Stage 1 release schedule governs
+the lag and training labels. The target year is already underway at the forecast cutoff. The inputs
+are retrospective archive extracts. Historical copies of the exact bytes available at each origin
+are unverified. [BLS annual file layout](https://www.bls.gov/cew/about-data/downloadable-file-layouts/annual/naics-based-annual-layout.htm)
 
 ## Disclosure and evaluation support
 
@@ -249,8 +250,8 @@ the last bits of fitted coordinates, affecting the separate ridge fit and downst
 Replaying the affected outer split with only the saved coordinates restored all 224,520
 reference predictions exactly. Commit `9394967` retained the formula and fixed accumulation
 order. Fresh references and combined forecasts used the original qualification, thresholds
-and numerical environment. The earlier reference took 1,787.53 s and its combined attempt
-stopped after 71.12 s wall time. The table above reports the successful study.
+and numerical environment. The earlier reference receipt recorded 1,787.53 s, and its combined
+attempt stopped after 71.12 s wall time. The table above reports the successful study.
 
 | Input or local evidence | SHA-256 |
 | --- | --- |
