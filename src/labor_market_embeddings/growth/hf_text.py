@@ -123,19 +123,31 @@ class HFProvider:
             raise ValueError("Expected one finite unit-length vector per document")
         return documents.select("code").with_columns(pl.Series("vector", values.tolist())), truncated
 
+    def _read_cache(self, entry, identity):
+        record = json.loads((entry / "record.json").read_bytes())
+        if (record.get("cache_key") != entry.name or record.get("status") != "complete"
+                or any(record.get(k) != v for k, v in identity.items())):
+            raise ValueError("Cache receipt identity mismatch")
+        tables = {}
+        for arm in ("frozen", "adapted"):
+            data = (entry / f"{arm}.parquet").read_bytes()
+            if sha256(data).hexdigest() != record.get(f"{arm}_sha256"):
+                raise ValueError(f"Cache table hash mismatch for {arm}")
+            tables[arm] = pl.read_parquet(data)
+        frozen, truncated = self.control
+        if not frozen.equals(tables["frozen"]) or truncated != record.get("frozen_truncated"):
+            raise ValueError("Cache frozen vectors disagree with current pinned inference")
+        return TextVectors(frozen, tables["adapted"], record)
+
     def vectors(self, excluded_groups: frozenset[str]) -> TextVectors:
         manifest = adaptation_manifest(self.corpus, excluded_groups)
-        # Older entries did not verify or record the selected accelerator index.
-        identity = dict(cache_format=2, excluded_groups=sorted(excluded_groups), corpus_hash=self.corpus.digest,
+        # Earlier entries lack hashes for the frozen and adapted tables.
+        identity = dict(cache_format=3, excluded_groups=sorted(excluded_groups), corpus_hash=self.corpus.digest,
                         manifest_hash=sha256(manifest.write_json().encode()).hexdigest(),
                         model=MODEL, revision=REVISION, recipe_hash=_hash(RECIPE),
                         device=self.device, version=self.backend.version)
         key = _hash(identity)
         entry = self.cache_dir / key
-        if entry.exists():
-            return TextVectors(pl.read_parquet(entry / "frozen.parquet"),
-                               pl.read_parquet(entry / "adapted.parquet"),
-                               json.loads((entry / "record.json").read_text()))
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         if self.control is None:
             self.control = self._encode(self.backend.load_base(self.device))
@@ -150,6 +162,8 @@ class HFProvider:
                       codes_with_fewer_than_four_phrases=sparse_codes,
                       audit_counts=dict(Counter(self.corpus.audit["reason"])))
         try:
+            if entry.exists():
+                return self._read_cache(entry, identity)
             with TemporaryDirectory(dir=self.cache_dir) as staging:
                 stage = Path(staging) / "entry"
                 stage.mkdir()
@@ -167,8 +181,11 @@ class HFProvider:
                 self.corpus.audit.write_parquet(stage / "corpus-audit.parquet")
                 self.corpus.documents.write_parquet(stage / "documents.parquet")
                 manifest.write_parquet(stage / "manifest.parquet")
-                frozen.write_parquet(stage / "frozen.parquet")
-                adapted.write_parquet(stage / "adapted.parquet")
+                for arm, table in (("frozen", frozen), ("adapted", adapted)):
+                    path = stage / f"{arm}.parquet"
+                    table.write_parquet(path)
+                    with path.open("rb") as saved:
+                        record[f"{arm}_sha256"] = file_digest(saved, "sha256").hexdigest()
                 (stage / "record.json").write_text(json.dumps(record, sort_keys=True))
                 try:
                     stage.rename(entry)

@@ -149,3 +149,23 @@ def test_pinned_encoder_contract_and_truncation(monkeypatch):
     adapter = SentenceBackend()
     _, truncated = adapter.encode(adapter.load_base("cpu"), ["a", "b"])
     assert truncated == 1
+
+
+@pytest.mark.parametrize("changed", ["frozen", "adapted", "fresh_control"])
+def test_cache_hit_requires_both_original_tables_and_current_control(tmp_path, changed):
+    import polars as pl
+
+    backend = Backend()
+    provider = HFProvider(sample_corpus(), tmp_path, "cpu", backend)
+    original = provider.vectors(frozenset())
+    altered = original.frozen.with_columns(pl.col("vector").list.reverse())
+    current = HFProvider(sample_corpus(), tmp_path, "cpu", backend)
+    if changed == "fresh_control":
+        current.control = (altered, 0)
+    else:
+        altered.write_parquet(tmp_path / original.record["cache_key"] / f"{changed}.parquet")
+    result = current.vectors(frozenset())
+    assert result.adapted is None
+    assert result.frozen.equals(current.control[0])
+    assert result.record["status"] == "failed" and "cache" in result.record["error"].lower()
+    assert len([m for m in backend.models if m["trained"]]) == 1
