@@ -209,10 +209,17 @@ def test_common_widths_overlap_and_qualification_counts():
     preds = pl.concat([known[0], held[0]])
     support = pl.concat([known[3], held[3]])
     result = score_study(
-        pl.concat([preds, preds.with_columns(width=pl.lit(32, dtype=pl.Int64))]),
+        pl.concat(
+            [preds.with_columns(width=pl.lit(w, dtype=pl.Int64)) for w in (16, 32, 64)]
+        ),
         (*known[1], *held[1]),
         known[2],
-        pl.concat([support, support.with_columns(width=pl.lit(32, dtype=pl.Int64))]),
+        pl.concat(
+            [
+                support.with_columns(width=pl.lit(w, dtype=pl.Int64))
+                for w in (16, 32, 64)
+            ]
+        ),
         pl.DataFrame(),
     )
     c = result.coverage.filter(regime="known_pair", width=16).row(0, named=True)
@@ -269,3 +276,64 @@ def test_empty_outputs_have_named_columns():
     result = score_study(*sample([[1]]))
     assert {"arm", "fit_years", "reason", "count"} <= set(result.failures.columns)
     assert {"arm", "mse", "weighted_mse"} <= set(result.overlap.columns)
+
+
+def test_width_checks_require_all_planned_widths():
+    args = sample([[1] * 5], held=True)
+    for i in (0, 3):
+        args[i] = pl.concat(
+            [args[i], args[i].with_columns(width=pl.lit(63, dtype=pl.Int64))]
+        )
+    result = score_study(*args)
+    assert result.width_checks.is_empty()
+    assert set(result.coverage["width"]) == {16, 32, 64}
+    assert set(result.failures.filter(reason="missing_width")["width"]) == {32, 64}
+    assert 63 in result.failures.filter(reason="unexpected_identity")["width"]
+    assert result.decisions["width"].item() == 16
+
+
+def test_duplicate_fold_pairs_excluded_from_pooled_matched():
+    args = sample([[1] * 5], held=True)
+    first, second, third, *remaining = args[1]
+    keys = pl.concat(
+        [first.prediction_keys, second.prediction_keys, third.prediction_keys]
+    )
+    args[1] = (
+        replace(first, prediction_keys=keys, score_keys=keys),
+        second,
+        third,
+        *remaining,
+    )
+    for i in (0, 3):
+        copies = (
+            args[i]
+            .filter(pl.col("fold").is_in([1, 2]))
+            .with_columns(fold=pl.lit(0, dtype=pl.Int64))
+        )
+        args[i] = pl.concat([args[i], copies])
+    result = score_study(*args)
+    assert (
+        result.failures.filter(reason="duplicate_across_folds", width=16)[
+            "count"
+        ].item()
+        == 2
+    )
+    losses = result.origin_losses.filter(width=16, arm="joint")
+    assert (
+        losses.filter(pl.col("fold").is_null(), population="partial_matched")[
+            "rows"
+        ].item()
+        == 3
+    )
+    assert losses.filter(fold=0, population="partial_raw")["rows"].item() == 3
+
+
+def test_injected_fixture_recipe_uses_first_width_for_decision():
+    args = sample([[1] * 5])
+    for i in (0, 3):
+        args[i] = pl.concat(
+            [args[i].with_columns(width=pl.lit(w, dtype=pl.Int64)) for w in (2, 3)]
+        )
+    result = score_study(*args, _primary_widths=(2, 3))
+    assert set(result.width_checks["width"]) == {2, 3}
+    assert result.decisions["width"].item() == 2

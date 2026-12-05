@@ -23,6 +23,7 @@ ARMS = (
     "joint",
 )
 IDENTITY = ["scope", "regime", "origin_year", "width"]
+PRIMARY_WIDTHS = (16, 32, 64)
 STRATA = ["state", "sector_code", "employment_band", "pair_history"]
 
 
@@ -302,6 +303,8 @@ def _score_origin(identity, group, pred, sup, failed, panel, output):
             dict(**identity, fold=fold, arm=arm, reason=reason, count=count)
         )
 
+    if pred.is_empty() and sup.is_empty() and failed.is_empty():
+        issue(-1, "split", "missing_width", 1)
     for fold in sorted(folds - {s.fold for s in group}):
         issue(fold, "split", "missing_fold", 1)
     for fold in sorted({s.fold for s in group} - folds):
@@ -354,8 +357,10 @@ def _score_origin(identity, group, pred, sup, failed, panel, output):
             report("support", "missing_support", missing_support)
         chunks.append(rows.with_columns(fold=pl.lit(fold)))
     rows = pl.concat(chunks).sort(PAIR)
-    if rows.select(PAIR).is_duplicated().any():
-        issue(-1, "split", "duplicate_across_folds", 1)
+    pairs = rows.select(PAIR)
+    ambiguous = pairs.filter(pairs.is_duplicated()).unique()
+    if ambiguous.height:
+        issue(-1, "split", "duplicate_across_folds", ambiguous.height)
     scored = rows.filter("scoreable")
     if scored.is_empty():
         issue(-1, "split", "no_score_keys", 0)
@@ -368,7 +373,10 @@ def _score_origin(identity, group, pred, sup, failed, panel, output):
         if complete
         else [("partial_raw", scored), ("partial_matched", matched)]
     ):
-        populations = [(None, collection)]
+        pooled = collection
+        if population == "partial_matched" and ambiguous.height:
+            pooled = pooled.join(ambiguous, on=PAIR, how="anti", maintain_order="left")
+        populations = [(None, pooled)]
         if not complete:
             populations.extend(
                 (fold, sub)
@@ -444,6 +452,8 @@ def score_study(
     panels: dict[str, StudyPanel],
     support: pl.DataFrame,
     failures: pl.DataFrame,
+    *,
+    _primary_widths: tuple[int, ...] = PRIMARY_WIDTHS,
 ) -> StudyScores:
     """Use the split manifest for completeness before pooling any outer outcomes."""
     output = defaultdict(list)
@@ -452,23 +462,28 @@ def score_study(
         groups[split.scope, split.origin_year, split.regime].append(split)
     if failures.height:
         output["failures"].extend(failures.to_dicts())
-    widths = sorted(
-        {
-            16,
-            *predictions.select("scope", "width")
-            .filter(scope="primary")["width"]
-            .unique(),
-            *support.select("scope", "width").filter(scope="primary")["width"].unique(),
-        }
-    )
-    if failures.height:
-        widths = sorted(set(widths) | set(failures.filter(scope="primary")["width"]))
+    widths = _primary_widths
+    if not widths or min(widths) < 1 or len(set(widths)) != len(widths):
+        raise ValueError("Primary widths must be distinct positive integers")
+    main_width = widths[0]
     valid_ids = {
         (s.scope, s.regime, s.origin_year, s.fold, w)
         for s in splits
         for w in (widths if s.scope == "primary" else [0])
     }
     idcols = ["scope", "regime", "origin_year", "fold", "width"]
+    for packet, arm in [(support, "support"), (failures, "failure")]:
+        if packet.height:
+            for row in packet.select(idcols).unique().iter_rows():
+                if row not in valid_ids:
+                    output["failures"].append(
+                        dict(
+                            zip(idcols, row),
+                            arm=arm,
+                            reason="unexpected_identity",
+                            count=1,
+                        )
+                    )
     for row in predictions.select(*idcols, "arm").unique().iter_rows():
         if tuple(row[:-1]) not in valid_ids or row[-1] not in (
             SIMPLE if row[0] == "recent" else ARMS
@@ -507,7 +522,12 @@ def score_study(
                     complete[regime, width] = frame
         if scope == "primary":
             overlap = []
-            _common(complete, [("known_pair", 16), ("heldout_pair", 16)], ARMS, overlap)
+            _common(
+                complete,
+                [("known_pair", main_width), ("heldout_pair", main_width)],
+                ARMS,
+                overlap,
+            )
             output["overlap"].extend(dict(origin_year=year, **r) for r in overlap)
             for regime in ("known_pair", "heldout_pair"):
                 if len(widths) > 1:
@@ -544,7 +564,7 @@ def score_study(
                             gain_pct=_gain(joint, metric["rmse"]),
                         )
                     )
-        if scope == "primary" and width == 16:
+        if scope == "primary" and width == main_width:
             output["decisions"].append(
                 _decision(ident, losses, metrics, output["sensitivities"])
             )
