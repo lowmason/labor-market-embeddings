@@ -1,5 +1,6 @@
 """Qualify national private QCEW observations on the common NAICS 2022 frame."""
 
+import csv
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import log
@@ -19,6 +20,8 @@ _TRADE_GROUPS = frozenset("""
     23811 23812 23813 23814 23815 23816 23817 23819 23821 23822 23829
     23831 23832 23833 23834 23835 23839 23891 23899
 """.split())
+_ESTABLISHMENT_COUNT = "annual_avg_estabs_count"
+_LEGACY_ESTABLISHMENT_COUNT = "annual_avg_estabs"
 _SOURCE_FIELDS = {
     "area_fips": pl.String,
     "own_code": pl.Int64,
@@ -29,7 +32,6 @@ _SOURCE_FIELDS = {
     "qtr": pl.String,
     "disclosure_code": pl.String,
     "annual_avg_emplvl": pl.Int64,
-    "annual_avg_estabs": pl.Int64,
     "total_annual_wages": pl.Int64,
 }
 _KEY = {"code": pl.String, "feature_year": pl.Int64}
@@ -108,7 +110,13 @@ def _read_year(inputs: VerifiedInputs, year: int) -> _Cells | None:
         path = inputs.file(f"qcew_{year}")
     except KeyError:
         return None
-    raw = pl.read_csv(path, columns=list(_SOURCE_FIELDS), schema_overrides=_SOURCE_FIELDS)
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        header = next(csv.reader(source), ())
+    establishment_count = _ESTABLISHMENT_COUNT
+    if establishment_count not in header and _LEGACY_ESTABLISHMENT_COUNT in header:
+        establishment_count = _LEGACY_ESTABLISHMENT_COUNT
+    fields = _SOURCE_FIELDS | {establishment_count: pl.Int64}
+    raw = pl.read_csv(path, columns=list(fields), schema_overrides=fields)
     rows = raw.filter(
         (pl.col("area_fips") == "US000") & (pl.col("own_code") == 5) & (pl.col("size_code") == 0)
         & pl.col("agglvl_code").is_between(_TOTAL, _DETAIL)
@@ -122,7 +130,7 @@ def _read_year(inputs: VerifiedInputs, year: int) -> _Cells | None:
             raise ValueError(f"Duplicate QCEW source cell: {year}, {code}, level {level}")
         cells[level, code] = _Observation(
             code, level, bool(row["disclosure_code"]), row["annual_avg_emplvl"],
-            row["annual_avg_estabs"], row["total_annual_wages"],
+            row[establishment_count], row["total_annual_wages"],
         )
     return cells
 
@@ -252,10 +260,11 @@ def _contradictory_sectors(
         detail = detail_by_sector[sector]
         employment_gap = total.employment - sum(row.employment for row in detail)
         wage_gap = total.wages - sum(row.wages for row in detail)
+        allowance = 0.5 * (len(detail) + 1)
         if sector in partial_sectors:
-            contradiction = employment_gap < 0 or wage_gap < 0
+            contradiction = employment_gap < -allowance or wage_gap < 0
         else:
-            contradiction = abs(employment_gap) > 0.5 * (len(detail) + 1) or wage_gap != 0
+            contradiction = abs(employment_gap) > allowance or wage_gap != 0
         if contradiction:
             contradictions.add(sector)
     return contradictions
@@ -297,13 +306,14 @@ def _reconcile(
     raw_employment = sum(row.employment for row in disclosed.values())
     raw_wages = sum(row.wages for row in disclosed.values())
     usable_total = total is not None and total.disclosed
-    allowance = 0.5 * (len(disclosed) + 1) if usable_total and not missing else None
+    allowance = 0.5 * (len(disclosed) + 1) if usable_total else None
     employment_gap = total.employment - raw_employment if usable_total else None
     wage_gap = total.wages - raw_wages if usable_total else None
     missing_employment = max(0, employment_gap) if usable_total and missing else 0
     missing_wages = max(0, wage_gap) if usable_total and missing else 0
     employment_rounding = (
-        employment_gap if allowance is not None and usable_total and abs(employment_gap) <= allowance else 0
+        employment_gap if allowance is not None and abs(employment_gap) <= allowance
+        and (not missing or employment_gap < 0) else 0
     )
     unexplained_employment = employment_gap - missing_employment - employment_rounding if usable_total else None
     unexplained_wages = wage_gap - missing_wages if usable_total else None

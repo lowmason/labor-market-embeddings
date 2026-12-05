@@ -248,3 +248,38 @@ def test_verified_trade_parent_must_agree_with_disclosed_split(
     assert row["contradictory_trade_codes"] == ("238110" if contradiction else "")
     assert row["reconciliation_failed"] == contradiction
     assert panels.scoring_blocked == contradiction
+
+
+def test_official_qcew_establishment_count_header(panel_fixture):
+    inputs, *_ = panel_fixture
+    for year in (2022, 2023, 2024):
+        path = inputs.file(f"qcew_{year}")
+        pl.read_csv(path, schema_overrides={"industry_code": pl.String}).rename(
+            {"annual_avg_estabs": "annual_avg_estabs_count"}
+        ).with_columns(pl.lit(7).alias("annual_avg_estabs_count")).write_csv(path)
+    panels = build_panels(*panel_fixture)
+    feature = panels.primary.features.filter(
+        (pl.col("code") == "111111") & (pl.col("feature_year") == 2023)
+    )
+    assert feature["log_establishments"].item() == pytest.approx(log(7))
+
+
+def test_rounded_detail_can_exceed_aggregate_with_missing_codes(panel_fixture):
+    inputs, naics, bridge = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 100, level=11) | {"total_annual_wages": 1010},
+        _row("11", 100, level=14) | {"total_annual_wages": 1010},
+        _row("111111", 101),
+        _row("111112", 0, disclosure="N"),
+    ])
+    naics = NaicsData(naics.nodes.filter(pl.col("code").is_in(["111111", "111112"])),
+                     naics.links, naics.code_text, naics.phrases)
+    bridge = BridgeResult(bridge.accepted.filter(pl.col("source_code").is_in(["111111", "111112"])),
+                          bridge.excluded)
+    panels = build_panels(inputs, naics, bridge)
+    row = panels.reconciliation.filter(pl.col("year") == 2022).row(0, named=True)
+    assert row["status"] == "partial"
+    assert row["missing_codes"] == "111112"
+    assert row["employment_rounding"] == -1
+    assert row["unexplained_employment"] == 0
+    assert row["contradictory_sectors"] == ""
