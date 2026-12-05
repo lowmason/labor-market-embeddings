@@ -89,6 +89,7 @@ def _select_joint(choice):
             start = perf_counter()
             val = rotation.rotation.validation
             reason = sse = None
+            model = None
             try:
                 if fold not in summaries:
                     train = rotation.rotation.train
@@ -125,6 +126,9 @@ def _select_joint(choice):
                     "sse": sse,
                     "reason": reason,
                     "elapsed_seconds": perf_counter() - start,
+                    "objectives": model.objectives if model is not None else None,
+                    "sweeps": len(model.objectives) - 1 if model is not None else None,
+                    "stop_reason": model.stop_reason if model is not None else None,
                 }
             )
         if complete and n and np.sqrt(total / n) < best:
@@ -390,6 +394,9 @@ def forecast_split(
         "validation_year": pl.Int64,
     }
     trial_schema = {
+        "objectives": pl.List(pl.Float64),
+        "sweeps": pl.Int64,
+        "stop_reason": pl.String,
         "arm": pl.String,
         "penalties": pl.List(pl.Float64),
         "fold": pl.Int64,

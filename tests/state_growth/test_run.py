@@ -115,6 +115,22 @@ def test_offline_receipt_round_trip(pipeline, tmp_path, monkeypatch):
     )
     assert "selected_reference" in pred["arm"]
     assert tables(f, "choices")["selected_family"].drop_nulls().len()
+    trials = tables(f, "trials")
+    joint = trials.filter(pl.col("arm") == "joint")
+    assert joint.height > 0
+    assert joint.select(
+        (pl.col("objectives").list.len() == pl.col("sweeps") + 1).all()
+    ).item()
+    assert joint["stop_reason"].is_in(["converged", "budget_limit"]).all()
+    assert (
+        trials.filter(pl.col("arm") != "joint")
+        .select(
+            pl.all_horizontal(
+                pl.col("objectives", "sweeps", "stop_reason").is_null()
+            ).all()
+        )
+        .item()
+    )
     for d in ["s1", "s2"]:
         command(monkeypatch, "score", qualification=q, forecasts=f, out=tmp_path / d)
     for p in (tmp_path / "s1").glob("*.parquet"):

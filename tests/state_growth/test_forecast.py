@@ -138,7 +138,11 @@ def test_failed_joint_keeps_fitted_predictions(monkeypatch):
         *forecast.ref.ARMS,
     }
     assert result.failures.select("arm", "validation_year").rows() == [("joint", 2017)]
-    assert result.trials.filter(pl.col("arm") == "joint").height == 20
+    trials = result.trials.filter(pl.col("arm") == "joint")
+    assert trials.height == 20
+    assert trials.select(
+        pl.all_horizontal(pl.col("objectives", "sweeps", "stop_reason").is_null()).all()
+    ).item()
 
 
 def test_partial_selection_keeps_additive():
@@ -250,3 +254,27 @@ def test_outer_parent_failure_preserves_joint_trials(monkeypatch):
     assert {"zero", "persistence", "additive", "separate"} <= set(
         result.predictions["arm"]
     )
+
+
+def test_joint_trials_record_actual_solver_diagnostics(monkeypatch):
+    fitted = []
+    fit = forecast.JointStats.fit
+
+    def capture(*args):
+        model = fit(*args)
+        fitted.append(model)
+        return model
+
+    monkeypatch.setattr(forecast.JointStats, "fit", capture)
+    result = forecast.forecast_split(packet(), frozen(), 1, include_joint=True)
+    joint = result.trials.filter(pl.col("arm") == "joint")
+    assert joint.height == len(fitted) - 1 == 20
+    for row, model in zip(joint.to_dicts(), fitted[:-1], strict=True):
+        np.testing.assert_array_equal(row["objectives"], model.objectives)
+        assert np.isfinite(row["objectives"]).all()
+        assert (
+            np.diff(row["objectives"])
+            <= 1e-12 * np.maximum(1, np.abs(model.objectives[:-1]))
+        ).all()
+        assert row["sweeps"] == len(model.objectives) - 1
+        assert row["stop_reason"] == model.stop_reason
