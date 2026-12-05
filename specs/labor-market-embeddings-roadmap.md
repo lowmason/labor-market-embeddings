@@ -49,7 +49,7 @@ about sparse and unseen combinations.
   - **Objective** Test whether one vector per industry–place pair adds value to a local employment-growth model.
   - **Outcomes** O2.
   - **Track** B.
-  - **Consumes** Stage 1’s findings, disclosed QCEW industry-by-place series, and a qualified geography frame and industry vintage.
+  - **Consumes** [Stage 1 findings](labor-market-embeddings-stage-1-findings.md), disclosed QCEW industry-by-place series, and a qualified geography frame and industry vintage. The national pilot was inconclusive. Stage 2 starts with its own coverage qualification and local reference comparison. [Plan 1 handoff](plans/completed/1-national-naics-employment-growth.md#handoff-to-later-stages), reconciled December 5, 2026.
   - **Produces** A coverage finding, an eligible local comparison and `specs/labor-market-embeddings-stage-2-findings.md`.
   - **Exit** Record observed coverage and chosen grain, paired forecast errors and elapsed run time on qualified data. Distinguish future observations of known pairs from held-out combinations. If the data cannot support a comparison, report the measured coverage and the specific evidence needed to proceed.
   - **Leaves out** Versioned releases and automated reruns go to O3 and O4 after both pilots.
