@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from labor_market_embeddings.growth.hf_text import HFProvider, ScheduledBatches
 from test_text import sample_corpus
@@ -61,7 +62,9 @@ def test_singletons_do_not_enter_epoch_or_step_count():
     assert list(batches) == [[0, 4], [1, 5]] and len(batches) == 2
 
 
-def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("requested", "resolved"), [("cpu", "cpu"), ("cuda", "cuda:0"),
+                                                    ("cuda:1", "cuda:1"), ("cuda:1", "cuda:0")])
+def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, monkeypatch, requested, resolved):
     from types import SimpleNamespace
     import sys
     from labor_market_embeddings.growth.hf_text import SentenceBackend
@@ -72,8 +75,9 @@ def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, m
 
     class Trainer:
         def __init__(self, model, args, train_dataset, loss):
+            assert (requested, resolved) != ("cuda:1", "cuda:0"), "mismatch reached trainer"
             assert args.batch_sampler == "no_duplicates" and args.data_seed == 20261205
-            assert args.seed == 20261205 and args.use_cpu and args.num_train_epochs == 1
+            assert args.seed == 20261205 and args.use_cpu == (requested == "cpu") and args.num_train_epochs == 1
             assert args.per_device_train_batch_size == 32 and loss == 20
             assert set(train_dataset) == {"anchor", "positive"}
             self.dataset = train_dataset
@@ -93,7 +97,7 @@ def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, m
         "datasets": {"Dataset": SimpleNamespace(from_dict=dict)},
         "sentence_transformers": {
             "SentenceTransformerTrainer": Trainer,
-            "SentenceTransformerTrainingArguments": lambda **kw: SimpleNamespace(**kw, world_size=1, device="cpu"),
+            "SentenceTransformerTrainingArguments": lambda **kw: SimpleNamespace(**kw, world_size=1, device=resolved),
         },
         "sentence_transformers.base.sampler": {"BatchSamplers": SimpleNamespace(NO_DUPLICATES="no_duplicates")},
         "sentence_transformers.sentence_transformer.losses": {
@@ -102,8 +106,13 @@ def test_trainer_consumes_distinct_code_batches_and_reports_exposure(tmp_path, m
     for name, members in modules.items():
         monkeypatch.setitem(sys.modules, name, SimpleNamespace(**members))
     model = SimpleNamespace(save_pretrained=lambda path: path.mkdir())
-    budget = SentenceBackend().fit(model, entries, tmp_path, "cpu")
-    assert budget == {"updates": 3, "examples": 6, "exposure_by_code": {"111311": 3, "111312": 3}}
+    if requested == "cuda:1" and resolved == "cuda:0":
+        with pytest.raises(ValueError, match="trainer selected cuda:0"):
+            SentenceBackend().fit(model, entries, tmp_path, requested)
+        assert not (tmp_path / "checkpoint").exists()
+        return
+    budget = SentenceBackend().fit(model, entries, tmp_path, requested)
+    assert budget == {"resolved_device": resolved, "updates": 3, "examples": 6, "exposure_by_code": {"111311": 3, "111312": 3}}
 
 
 def test_pinned_encoder_contract_and_truncation(monkeypatch):

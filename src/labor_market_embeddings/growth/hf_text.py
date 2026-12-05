@@ -87,7 +87,10 @@ class SentenceBackend:
         args = SentenceTransformerTrainingArguments(
             output_dir=str(stage / "trainer"), batch_sampler=BatchSamplers.NO_DUPLICATES,
             report_to="none", use_cpu=device == "cpu", **TRAINING)
-        if args.world_size != 1 or str(args.device).split(":")[0] != device.split(":")[0]:
+        resolved_device = str(args.device)
+        requested_device_matches = (device == resolved_device if ":" in device
+                                    else device == resolved_device.partition(":")[0])
+        if args.world_size != 1 or not requested_device_matches:
             raise ValueError(f"Requested one {device} device, trainer selected {args.device}")
         trainer = Trainer(model=model, args=args, train_dataset=dataset,
                           loss=MultipleNegativesRankingLoss(model, scale=RECIPE["scale"]))
@@ -96,7 +99,7 @@ class SentenceBackend:
             raise ValueError("Trainer stopped before the final scheduled update")
         exposure = Counter(entries["code"][i] for batch in scheduled for i in batch)
         model.save_pretrained(stage / "checkpoint")
-        return {"updates": trainer.state.global_step, "examples": sum(exposure.values()),
+        return {"resolved_device": resolved_device, "updates": trainer.state.global_step, "examples": sum(exposure.values()),
                 "exposure_by_code": dict(exposure)}
 
 
@@ -122,7 +125,8 @@ class HFProvider:
 
     def vectors(self, excluded_groups: frozenset[str]) -> TextVectors:
         manifest = adaptation_manifest(self.corpus, excluded_groups)
-        identity = dict(excluded_groups=sorted(excluded_groups), corpus_hash=self.corpus.digest,
+        # Older entries did not verify or record the selected accelerator index.
+        identity = dict(cache_format=2, excluded_groups=sorted(excluded_groups), corpus_hash=self.corpus.digest,
                         manifest_hash=sha256(manifest.write_json().encode()).hexdigest(),
                         model=MODEL, revision=REVISION, recipe_hash=_hash(RECIPE),
                         device=self.device, version=self.backend.version)
