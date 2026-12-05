@@ -1,21 +1,25 @@
 # Stage 1 design for national NAICS employment growth
 
 **Status · December 5, 2026.** Design for owner review. The owner selected the longer stable-industry
-panel as the primary test and the 2022–2025 NAICS 2022 window as a coverage check.
+panel as the primary test and the 2022–2025 NAICS 2022 window as a coverage check. The primary
+challenger is a fresh NAICS code-text adaptation, with frozen MiniLM as the text control.
 
 ## 1. Question and scope
 
-Do compact, frozen NAICS text vectors improve forecasts of next-reference-year national
-private-sector employment growth when added to a model with lagged growth, economic covariates,
-and the NAICS hierarchy? The predecessor retained the hierarchy reference after testing 18
-embedding replacements. This study measures the incremental value of adding one text embedding
-to an otherwise comparable model. [Earlier decision][prior] · [Project specification][project]
+Do compact vectors adapted to NAICS code text improve forecasts of next-reference-year national
+private-sector employment growth? The predecessor retained the hierarchy reference after testing
+18 embedding replacements. This study adds vectors alongside lagged growth, economic covariates,
+and the NAICS hierarchy. It measures the challenger’s gain over the model with those inputs and
+its incremental gain over the same model with frozen MiniLM vectors. [Earlier decision][prior] ·
+[Project specification][project]
 
 Implement the study from scratch in `labor-market-embeddings`. Limit PyTorch to Hugging Face
 integration. The study uses official code text for representation inputs and public QCEW annual
 records for the economic panel. The results concern the eligible national industries and the
-evaluation periods. Industry–place pairs, supervised embeddings, model releases and scheduled
-reruns belong to later work. [Roadmap][roadmap]
+evaluation periods. Industry–place pairs, adaptation on employment outcomes, model releases and
+scheduled reruns belong to later work. A graph challenger can enter a separate comparison once
+its edges represent a named economic relationship backed by a qualified source, NAICS mapping,
+coverage, release timing and permitted fitting role. [Roadmap][roadmap] · [Evidence roles][roles]
 
 ## 2. Approaches considered
 
@@ -25,8 +29,9 @@ reruns belong to later work. [Roadmap][roadmap]
 | Broader panel within NAICS 2022 | More detailed industries under the current classification and a simpler panel construction rule. | Four annual observations give at most three growth transitions and two forecast rows per industry after adding a lagged-growth feature. |
 
 The owner chose the longer panel for the primary comparison and the broader recent panel for the
-coverage check. The design choices below fix the pilot’s reference, candidate and decision rule
-before scoring.
+coverage check. The owner also chose to test NAICS code-text adaptation against frozen MiniLM.
+Both text arms use the same inference input and downstream model. This comparison isolates the
+effect of the code-text adaptation procedure at its planned training budget.
 
 ## 3. QCEW panel
 
@@ -79,10 +84,11 @@ industries outside the stable cohort. Report counts and employment coverage for 
 and the overlap with the primary panel. Use the 2023-feature row, with 2024 growth observed, to
 fit and the 2024-feature row to forecast 2025. Score industries with both rows, reporting the full
 recent sample and its stable-cohort subset using the same predictions. Use the reference family
-and each arm’s penalties already selected by the primary study’s 2024 inner validation. Refit
-preprocessing and coefficients using only the recent training rows. If those choices or rows are
-unavailable, report coverage alone. Keep this check descriptive and separate from primary tuning
-and the decision rule.
+and each arm’s penalties already selected by the primary study’s 2024 inner validation. Use the
+same two encoder checkpoints as the primary known-industry comparison. Refit PCA, scaling and
+coefficients using only the recent training rows. If those choices or rows are unavailable,
+report coverage alone. Keep this check descriptive and separate from primary tuning and the
+decision rule.
 
 ### Release timing and panel qualification
 
@@ -96,15 +102,16 @@ as a retrospective backtest on a common NAICS 2022 frame. An as-of claim require
 codebook, mappings and releases to have been available by the origin. [BLS publication rules][timing]
 
 Before any forecast scores are read, freeze the input inventory, bridge, forecast schedule and
-group assignment. Check unique source and panel keys, source vintage and ownership, positivity,
-disclosure, exact year offsets, joins and eligible counts. Reconcile disclosed cells to published
-national private aggregates with rounding allowances and explicit residuals for suppressed,
-excluded or unclassified detail. Write exclusions and qualified years before fitting. Report
-insufficient evidence when the qualified years cannot sustain the splits below.
+group assignment. Freeze the adaptation corpus and training recipe on the same schedule. Check
+unique source and panel keys, source vintage and ownership, positivity, disclosure, exact year
+offsets, joins and eligible counts. Reconcile disclosed cells to published national private
+aggregates with rounding allowances and explicit residuals for suppressed, excluded or
+unclassified detail. Write exclusions and qualified years before fitting. Report insufficient
+evidence when the qualified years cannot sustain the splits below.
 
 ## 4. Reference and augmented models
 
-Use the same economic feature block for both fitted models, consisting of
+Use the same economic feature block for the ridge models, consisting of
 $100[\log E_{i,t}-\log E_{i,t-1}]$, $\log E_{i,t}$, log establishment count and log nominal
 total wages. Include an intercept and binary indicators for official two- through five-digit
 NAICS 2022 ancestors. Call this **hierarchy ridge**. Compare it in inner validation with
@@ -114,16 +121,52 @@ favor of hierarchy ridge. Report both fitted references and the zero-growth and 
 lagged-growth benchmarks. For held-out industries, unavailable dummy effects contribute zero
 and any estimated ancestor effects contribute normally.
 
-Generate one frozen semantic vector per industry from its official 2022 title and definition.
-Normalize each field’s whitespace and join title then definition with a newline. Use the
-title alone when the source has an empty definition. The pilot encoder is
-`sentence-transformers/all-MiniLM-L6-v2` at `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, with a
-256-token limit, attention-mask mean pooling, and L2 normalization. Run the encoder in inference
-mode. Record truncation and check finite, unique-keyed vectors. Fit 16-component PCA on one vector
-per training industry, then transform validation and evaluation vectors using those loadings.
-If a fold lacks 16 components with nonzero variance, mark it unscorable for the comparison.
-Append the transformed coordinates as a separately penalized block to the reference family
-selected for that split. [Census NAICS 2022 manual][manual] · [Pinned encoder][encoder]
+### Text control and primary challenger
+
+| Arm | Features | Role |
+| --- | --- | --- |
+| Selected reference | Economic covariates and hierarchy, with six-digit effects if selected | Baseline for the primary economic claim |
+| Frozen MiniLM control | Selected reference plus general-purpose MiniLM vectors of official NAICS code text | Measures the value of adding generic text features |
+| NAICS-adapted challenger | Selected reference plus vectors from the same MiniLM checkpoint after fresh adaptation on official NAICS code–text pairs | Tests the primary claim and measures the incremental value of adaptation against frozen MiniLM |
+
+Initialize both text encoders from `sentence-transformers/all-MiniLM-L6-v2` at
+`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. In the challenger, adapt a shared text encoder through
+Hugging Face integration on pairs of an official activity phrase and the official title and
+definition of its exact six-digit 2022 code. Build the phrase pool from the Census NAICS 2022
+coding index and affirmative illustrative examples with explicit code assignments. Normalize
+whitespace and deduplicate case-insensitively. Use the full official codebook once to identify
+and drop phrases shared across detailed codes, then freeze that ambiguity filter before group
+splitting. Drop copies of the target title, definition or combined text, along with exclusions,
+ambiguous assignments and non-leaf labels. Use different exact codes as contrastive negatives,
+masking other positives for the same code. Balance exposure across represented codes. Record
+source editions, hashes, pair counts, excluded pairs and codes with few or zero examples. Use only
+the official codebook corpus for this pilot. QCEW records enter the ridge panel. Benchmark text
+and predecessor training artifacts are excluded from the adaptation corpus. [Census codebook][manual] ·
+[Census reference downloads][census-references] · [Pinned encoder][encoder]
+
+Use one prespecified recipe and seed for every fresh adaptation fit. The implementation plan
+records the optimizer, update budget, batch construction and device before any forecast scores
+are read. Keep the final scheduled checkpoint and record training examples, updates and elapsed
+time. Use one checkpoint trained on all eligible official code text for the known-industry and
+recent coverage comparisons. For transfer, initialize each fit from the original MiniLM
+checkpoint. Exclude the outer holdout from each outer adaptation fit and exclude both the outer
+holdout and the current inner holdout from each inner adaptation fit. Apply these exclusions to
+positive pairs and negatives, including official descendants outside the QCEW stable cohort.
+Reuse a fit across forecast years only when the permitted training groups, corpus hash and
+recipe hash match. A failed adaptation fit makes its fold unavailable for the paired comparison.
+Record the failure and any reference or control scores for that fold separately.
+
+At inference, use each code’s official title and definition for both text arms, including when
+encoding a held-out code. Normalize each field’s whitespace and join title then definition with a
+newline. Use the title alone for an empty definition. Use the same 256-token limit, attention-mask
+mean pooling and L2 normalization in both arms. Freeze the encoder for downstream fitting and
+check finite, unique-keyed vectors and truncation. Fit 16-component PCA separately for each text
+arm, on one vector per industry with a ridge training row. Apply the learned transform to
+validation and evaluation vectors. A fold needs 16 components with nonzero variance in both arms
+to enter the paired comparison. Append each arm’s components as a separately penalized block to
+the same reference family selected for that split.
+
+### Fit and tune the ridge models
 
 Fit ridge using mean squared error plus a separate squared-coefficient penalty for each active
 block. Use one penalty for the economic and ancestor terms together, one for six-digit effects
@@ -131,10 +174,11 @@ where present, and one for the embedding where present. Fit numerical scaling on
 training rows, including the transformed component scores. Keep indicators at 0 or 1, set
 constant scaled columns to zero, and leave the intercept unpenalized. For each active penalty,
 use `0.0001, 0.001, 0.01, 0.1, 1`. Tune using the same inner split and grid for common blocks in
-both arms. Resolve grid ties in favor of the larger penalties, comparing base, industry and
-embedding penalties in that order. Fit preprocessing and coefficients again on the outer
-training set with the selected parameters. Forecast with both arms before opening the outer
-labels for scoring. Use the same fitting rule and candidate at every origin.
+all arms. Use identical rows and penalty search budgets for the two text arms. Resolve grid ties
+in favor of the larger penalties, comparing base, industry and embedding penalties in that order.
+Fit preprocessing and coefficients again on the outer training set with the selected parameters.
+Forecast with all arms before opening the outer labels for scoring. Use the same fitting rule
+and prespecified adaptation procedure at every origin.
 
 ## 5. Evaluation and decision
 
@@ -160,12 +204,14 @@ from the other three folds and pool all four sets of predictions to select the m
 penalties. Try an earlier inner validation year if the latest fails these checks. Mark an
 outer fold unscorable when none qualifies. The held-out groups’ own disclosed
 lagged inputs may enter their forecasts. This measures transfer across groups excluded from model
-fitting and preprocessing, for industries whose lagged QCEW data are available. Report it
-separately from the known-industry result.
+fitting, fresh NAICS-specific adaptation and fitted preprocessing, for industries whose lagged
+QCEW data are available. Both text arms share upstream MiniLM pretraining. The fixed codebook
+ambiguity check and the title and definition at inference use publicly available held-out code
+metadata. Report transfer separately from the known-industry result.
 
 ### Pre-fit check of support and resolution
 
-Count qualified primary origins before fitting the embedding arm. Fewer than five origins
+Count qualified primary origins before fitting the challenger. Fewer than five origins
 permit a descriptive comparison only. Using feature years 2013–2017, compute paired differences in
 annual mean squared error between zero growth and carried-forward growth on common eligible
 rows. Compare the sample standard deviation of those annual differences with the MSE change
@@ -182,45 +228,56 @@ origin means equally and take the square root. This is the primary equal-industr
 the secondary RMSE the same way with origin-year employment weights normalized within each
 origin. In the transfer test, pool held-out predictions once per industry and origin before
 computing the same scores. Require a complete set of five group-fold predictions for a pooled
-origin, and report partial folds separately. Report reference minus augmented loss by origin,
-overall relative RMSE improvement, eligibility and coverage, and equal-industry losses by sector
-and by origin employment size. Base size strata on the origin’s measured employment alone.
+origin, and report partial folds separately. Report paired loss differences and relative RMSE
+improvement for the adapted challenger against the selected reference and against frozen MiniLM.
+Also report frozen MiniLM against the selected reference. Use identical industry-year keys,
+labels and weights for those contrasts. Include origin-level losses, eligibility and coverage,
+and equal-industry losses by sector and by origin employment size. Base size strata on the
+origin’s measured employment alone.
 
 Use the origin as the unit for time variation. Report the full sequence of paired origin losses
 and the range of the aggregate improvement when each origin is omitted in turn. Also omit the
 2020 and 2021 outcome years together when both are scored. These are sensitivity ranges. The
 study treats a small number of annual origins as limited evidence even with many industry rows.
 
-Set a **2% relative reduction in primary RMSE** as the proposed minimum useful gain for the
-pilot. A result qualifies for follow-up when it meets all of the following conditions:
+Set a **2% relative reduction in primary RMSE** against the selected reference as the proposed
+minimum useful gain for the adapted challenger. The primary contrast qualifies for follow-up
+when it meets all of the following conditions:
 
-- At least five primary origins are scored, and the augmented model clears the 2% threshold
+- At least five primary origins are scored, and the adapted challenger clears the 2% threshold
   against the selected reference and has lower primary RMSE than both simple benchmarks.
 - The gain stays positive under each leave-one-origin-out comparison and the joint 2020–2021
   exclusion when applicable.
 - Employment-weighted RMSE rises by no more than 2% relative to the selected reference.
 
-If support is insufficient or sensitivity checks reverse the direction, report the result as
-inconclusive. If the threshold or secondary guard fails with adequate support and a stable
-direction, retain the reference for the tested use. A transfer gain supports a separate transfer
-finding. It cannot change the known-industry decision. A favorable pilot result warrants a
-follow-up comparison on additional periods.
+If support is insufficient or sensitivity checks reverse the direction, report the primary
+contrast as inconclusive. If the threshold or secondary guard fails with adequate support and
+a stable direction, retain the selected reference as the benchmark for the tested use. Attribute
+a gain to NAICS adaptation only if the challenger also improves on frozen MiniLM and that
+increment stays positive in the specified origin sensitivity checks. Report a gain from frozen
+MiniLM separately when it occurs. A transfer gain supports a separate transfer finding.
+A favorable pilot result warrants confirmation on additional periods.
 
 ## 6. Deliverables and verification
 
 Produce the qualified panel, paired forecasts and eligibility records, and
 `specs/labor-market-embeddings-stage-1-findings.md`. Record release timing, reference and candidate
-inputs, the selected penalties by split, row counts and coverage, all evaluation results and
-elapsed data preparation and fit time. Carry the findings and the limits of the national panel to
-Stage 2. Where a comparison cannot run, record the specific missing input or minimum support and
-preserve the verified coverage result.
+inputs, checkpoint and corpus identities, planned and actual adaptation exposure and device time,
+the selected penalties by split, row counts and coverage, all evaluation results and elapsed data
+preparation and fit time. This pilot evaluates point forecasts from a prespecified adaptation
+recipe and seed. Carry the findings and the limits of the national panel to Stage 2. Where a
+comparison cannot run, record the specific missing input or minimum support and preserve the
+verified coverage result.
 
 Verify on fixtures that vintage bridges, suppression and zero handling, the specialty trade
-exception, and row eligibility follow §3. Verify that changing outer labels leaves fitted
-coefficients and preprocessing unchanged. For transfer, also check that changing excluded-group
-rows in training years leaves both unchanged. Verify origin weighting and scoring on hand-computed
-predictions. Reconcile a real national input to the official aggregates before reporting model
-results. The implementation plan can choose the package layout, solver, and local artifact paths.
+exception, and row eligibility follow §3. Verify code-text deduplication, the fixed full-codebook
+ambiguity filter and the outer and inner holdout exclusions in adaptation manifests. Verify that
+changing outer labels leaves fitted coefficients and preprocessing unchanged. For transfer, also
+check that changing excluded-group rows in training years leaves both unchanged. Verify paired
+row identity, origin weighting and scoring on hand-computed predictions. Reconcile a real
+national input to the official aggregates before reporting model results. The implementation plan
+can choose the package layout, training configuration within the specified budget policy, solver
+and local artifact paths.
 
 ## Rollout note
 
@@ -229,6 +286,7 @@ stage and re-validate later stages against what shipped.
 
 [roadmap]: labor-market-embeddings-roadmap.md#stages
 [project]: labor-market-embeddings.md#3-supply-industry-features-for-economic-prediction
+[roles]: labor-market-embeddings.md#data-supplied-by-embedding-data
 [prior]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/economic-decision.md
 [coverage]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/employment-statistics-coverage.md
 [references]: https://github.com/lowmason/embedding-data/blob/f6a74753dc7408f633f53e4043082afe6de3f3ec/specs/findings/v11-ita-naics-mapping.md
@@ -239,4 +297,5 @@ stage and re-validate later stages against what shipped.
 [differences]: https://www.bls.gov/cew/additional-resources/bls-and-qcew-naics-differences.htm
 [timing]: https://www.bls.gov/opub/hom/cew/presentation.htm#publications
 [manual]: https://www.census.gov/naics/reference_files_tools/2022_NAICS_Manual.pdf
+[census-references]: https://www.census.gov/naics/?input=alterations&year=2022
 [encoder]: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41
