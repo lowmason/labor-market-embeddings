@@ -43,14 +43,16 @@ about sparse and unseen combinations.
   - **ROUTING** brainstorming.
 
   > Stage 1: COMPLETE (2026-12-05) — implemented by plan 1 (specs/plans/completed/1-national-naics-employment-growth.md). Its Handoff section names what Stage 2 consumes.
-  > Next: resume the roadmap.
+
+  - **Known-industry follow-ups** At 16 PCA components, training on all 20,788 pairs improved RMSE by 0.0161% over the four-pair recipe, with a sign reversal when one origin was omitted. In the width sweep, four-pair adaptation at 32 components had the lowest embedding-arm RMSE (8.23345), 1.05% below one-hot ridge and above zero growth (8.22891). The Stage 1 decision remains inconclusive. [Follow-up findings](labor-market-embeddings-stage-1-findings.md#known-industry-follow-ups)
 
 - [ ] Stage 2 — Industry–place features for local growth
   - **Objective** Test whether one vector per industry–place pair adds value to a local employment-growth model.
   - **Outcomes** O2.
   - **Track** B.
-  - **Consumes** [Stage 1 findings](labor-market-embeddings-stage-1-findings.md), disclosed QCEW industry-by-place series, and a qualified geography frame and industry vintage. The national pilot was inconclusive. Stage 2 starts with its own coverage qualification and local reference comparison. [Plan 1 handoff](plans/completed/1-national-naics-employment-growth.md#handoff-to-later-stages), reconciled December 5, 2026.
+  - **Consumes** [Stage 1 findings and follow-ups](labor-market-embeddings-stage-1-findings.md), disclosed QCEW industry-by-place series, and a qualified geography frame and industry vintage. Stage 2 starts with local coverage qualification and a local reference comparison. Use the national width results as sensitivity settings if industry vectors are reused. [Plan 1 handoff](plans/completed/1-national-naics-employment-growth.md#handoff-to-later-stages), reconciled December 5, 2026.
   - **Produces** A coverage finding, an eligible local comparison and `specs/labor-market-embeddings-stage-2-findings.md`.
+  - **Coverage checkpoint** The owner selected state × six-digit NAICS. The 2012–2025 stable-industry QCEW panel supports 30,647 distinct known pairs and 31,142 distinct held-out combinations across seven origins. The broader 2022–2025 window supports one descriptive origin. [Stage 2 coverage finding](labor-market-embeddings-stage-2-findings.md)
   - **Exit** Record observed coverage and chosen grain, paired forecast errors and elapsed run time on qualified data. Distinguish future observations of known pairs from held-out combinations. If the data cannot support a comparison, report the measured coverage and the specific evidence needed to proceed.
   - **Leaves out** Versioned releases and automated reruns go to O3 and O4 after both pilots.
   - **ROUTING** brainstorming.

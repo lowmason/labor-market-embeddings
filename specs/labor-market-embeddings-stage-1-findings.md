@@ -91,6 +91,54 @@ The recent descriptive forecast uses feature year 2024 and outcome year 2025. It
 
 Across known-industry origins, adapted versus selected RMSE improved 0.111% in the smallest employment tercile and 0.091% in the middle tercile, and worsened 0.102% in the largest. Sector comparisons ranged from a 1.601% deterioration in construction (23) to a 1.172% improvement in health care and social assistance (62). Size strata are ranked within each origin. These descriptive comparisons do not alter the primary decision.
 
+## Known-industry follow-ups
+
+Both follow-ups reused the original seven origins and 6,216 scored industry-year keys, the archived
+frozen MiniLM vectors, and the original one-hot ridge and zero-growth forecasts. The one-hot
+reference includes the economic and hierarchy terms plus a regularized six-digit industry effect.
+Each text arm adds features to that reference. These are retrospective sensitivity checks on the
+original evaluation years.
+
+### All-pairs adaptation
+
+One epoch over all 20,788 eligible code-text pairs took 650 updates and 747.44 seconds on CPU.
+Compared with the four-pair recipe, the run varied phrase coverage, exposure by industry and
+the number of updates together. At 16 components, RMSE was 8.31617 against 8.31751 for the
+four-pair fit, an improvement of 0.0161%. The leave-one-origin-out improvement ranged from
+−0.0088% to +0.0282%. The sign reversed on omitting the 2019 feature-year origin. The run used
+one seed and evaluated known industries only.
+
+### Embedding width
+
+The width sweep reused the saved vectors from all three encoders. It fit PCA on distinct training
+industries within each split and retuned the text-arm ridge penalties on the original inner keys at
+each width. The 384-dimensional arm used the raw coordinates with training-row standardization.
+Its penalty search used a direct Cholesky solve of the same ridge objective. At the selected
+penalties, validation predictions agreed with the original solver within 6.67 × 10⁻⁷ across all
+21 inner fits. The outer fits used the original solver.
+
+| Features | Frozen MiniLM RMSE | Four-pair RMSE | All-pairs RMSE |
+| --- | ---: | ---: | ---: |
+| 16 PCA components | 8.32010 | 8.31751 | 8.31617 |
+| 32 PCA components | 8.32424 | 8.23345 | 8.31683 |
+| 64 PCA components | 8.33702 | 8.24070 | 8.23944 |
+| 128 PCA components | 8.34433 | 8.28222 | 8.28184 |
+| 384 coordinates without PCA | 8.36848 | 8.29429 | 8.30629 |
+
+Four-pair adaptation at 32 components had the lowest embedding-arm RMSE, 1.0493% below one-hot
+ridge (8.32076). Its improvement ranged from +0.086% to +1.957% when omitting one origin. The best
+all-pairs arm used 64 components, with a 0.9773% overall gain and a +0.009% to +1.813% omission
+range. The best frozen arm used 16 components. Every embedding arm trailed zero growth (8.22891)
+overall, and every gain over one-hot ridge fell below the original 2% threshold. The sweep
+identifies widths worth testing on fresh data. The Stage 1 decision remains inconclusive.
+
+| Evidence | Path within ignored local `artifacts/` | SHA-256 |
+| --- | --- | --- |
+| All-pairs training receipt | `naics-growth-all-pairs/training.json` | `fd87246cd41385935b3f90d3f22118b209aadc0a043471f9e2eb1cbf4e76d385` |
+| All-pairs origin omissions | `naics-growth-all-pairs/leave_one_origin_out.csv` | `b18910584861a7f38c2817734f24499aeb826c98641fc97eaee228c42ed42012` |
+| Width sweep RMSE | `naics-growth-width-sweep/rmse.csv` | `13ca2e63b971aa4fef4d3c391eeee21af725c0262a069e423e4fb732e294579b` |
+| Width sweep origin omissions | `naics-growth-width-sweep/leave_one_origin_out.csv` | `8bf5dbc5ef99216e18e1f6d5359c60f555ffa9c2cf4bdd489e094d196d20d70e` |
+
 ## Run identity and Stage 2 use
 
 The full-codebook frozen inference took 4.09 seconds. Qualification took 1.24 seconds, the forecast stage took 1,584.47 seconds (26.41 minutes), and scoring took 0.26 seconds. The forecast receipt times downstream work starting after the initial frozen canary. The run used a single CPU device with sentence-transformers 6.3.0, Transformers 5.26.0 and PyTorch 2.15.0 for the Hugging Face integration. Forecast fitting used scikit-learn 1.9.1. Downstream PCA, scaling and ridge fitting used each fold’s training rows. Evaluation used held-out keys. The public input acquisition encountered a Census access error, and the production parser, reconciliation and snapshot-identity checks required repairs before this run.
@@ -104,4 +152,10 @@ The full-codebook frozen inference took 4.09 seconds. Qualification took 1.24 se
 
 The qualification receipt identifies the stable bridge by `e6d035d3c7b70ce5ce0cdf535ac4df966004f432fde33c8e35dcf83c02749e3b` and the split inventory by `7d1aa3bc8fdea733a15b5cfbb5b5fe343a441bb824289a75fdadece575c51500`. Repeating scoring from the frozen inputs produced byte-identical paired, origin, summary, sensitivity, strata and failure tables.
 
-Stage 2 can reuse the qualified bridge, disclosure rules, release-aware splits and paired reference comparisons. The seven-origin national pilot supplies limited resolution and no stable practically useful known-industry gain. The single recent origin and the withheld-group comparison support descriptive follow-up within their own populations. The experiment did not evaluate a graph representation, geographic transfer or a prospective release-vintage forecast.
+Stage 2 can reuse the qualification methods and paired reference comparisons. Establish geographic
+and industry scope continuity, disclosed coverage and forecast support on the local panel before
+fitting a joint representation. Treat the national widths as sensitivity settings for any reused
+industry vectors. The national results provide no basis for choosing a local encoder or width.
+The single recent origin and the withheld-group comparison support descriptive follow-up within
+their own populations. The experiment did not evaluate a graph representation, geographic
+transfer or a prospective release-vintage forecast.
