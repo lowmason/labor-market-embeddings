@@ -90,6 +90,11 @@ def _select_joint(choice):
                     summaries[fold] = _joint_stats(
                         train, train.growth - rotation.train_prediction
                     )
+                if rotation.stats is None:
+                    train = rotation.rotation.train
+                    rotation.stats = ref.bilinear_stats(
+                        train, train.growth - rotation.train_prediction
+                    )
                 model = summaries[fold].fit(rotation.stats.fit(p), p)
                 error = (
                     rotation.validation_prediction
@@ -255,64 +260,35 @@ def forecast_split(
             train = _rows(packet.fit, transform)
             blocks = transform.transform(rows) if rows.height else None
             p = choice.penalties
-            models = {}
+            builder = ref.ReferenceBuilder(train, choice)
             values = {}
             for arm in ref.ARMS:
                 if arm not in p:
                     continue
                 start = perf_counter()
                 try:
+                    model = builder.fit(arm)
+                    if blocks:
+                        values[arm] = builder.predict_arm(arm, rows, blocks, values)
                     if arm in ("additive", "separate"):
-                        sep = arm == "separate"
-                        model = ref.fit_block_ridge(
-                            ref._linear(train.blocks, sep),
-                            train.growth,
-                            p["additive"] + (p["separate"] if sep else ()),
-                        )
                         arrays[arm + "_coef"] = model.estimator.coef_
                         arrays[arm + "_intercept"] = np.asarray(
                             model.estimator.intercept_
                         )
-                        if blocks:
-                            values[arm] = model.predict(ref._linear(blocks, sep))
-                        if sep:
-                            residual = train.growth - model.predict(
-                                ref._linear(train.blocks, True)
-                            )
                         count = model.estimator.coef_.size + 1
                     elif arm in ("state_sector", "exact_pair"):
-                        if (
-                            "separate" if arm == "state_sector" else "state_sector"
-                        ) not in models:
-                            raise ValueError("missing fitted parent")
-                        col = "sector_code" if arm == "state_sector" else "code"
-                        model = ref._indicator(train, residual, col, *p[arm])
+                        col = model.column
                         model.adjustments = model.adjustments.sort("state", col)
                         for key in ("state", col, "adjustment"):
                             arr = model.adjustments[key].to_numpy()
                             arrays[arm + "_" + key] = (
                                 arr.astype(str) if key != "adjustment" else arr
                             )
-                        if blocks:
-                            values[arm] = values[
-                                "separate" if arm == "state_sector" else "state_sector"
-                            ] + model.predict(rows)
-                        if arm == "state_sector":
-                            residual = residual - model.predict(train.rows)
                         count = model.adjustments.height
                     else:
-                        if "state_sector" not in models:
-                            raise ValueError("missing fitted parent")
-                        stats = ref.bilinear_stats(train, residual)
-                        model = stats.fit(*p[arm])
                         arrays["bilinear"] = model
-                        if blocks:
-                            values[arm] = values["state_sector"] + ref._interaction(
-                                blocks, model
-                            )
                         count = model.size
                     elapsed = perf_counter() - start
-                    models[arm] = model
                     record(
                         arm,
                         p[arm],
@@ -332,12 +308,6 @@ def forecast_split(
                         predict(arm, values[arm], missing)
                 except ERRORS as exc:
                     fail(arm, exc)
-            if all(arm in models for arm in ref.ARMS):
-                references = ref.ReferenceFits(
-                    **models, family=choice.family, stats=stats
-                )
-                residual = references.residuals(train)
-                stats = references.stats
             if choice.family in values:
                 predict(
                     "selected_reference",
@@ -346,14 +316,16 @@ def forecast_split(
                 )
             if include_joint:
                 failure_arm = "joint"
-                if not choice.rotations or "bilinear" not in models:
+                if not choice.rotations or "state_sector" not in builder.models:
                     raise ValueError("joint initialization unavailable")
                 penalty, score, records = _select_joint(choice)
                 trials.extend(records)
                 if penalty is None:
                     raise ValueError("no complete joint trial")
                 start = perf_counter()
-                joint = _joint_stats(train, residual).fit(stats.fit(penalty), penalty)
+                joint = _joint_stats(train, builder.residuals).fit(
+                    builder.bilinear_stats().fit(penalty), penalty
+                )
                 arrays.update(
                     joint_u=joint.u,
                     joint_v=joint.v,

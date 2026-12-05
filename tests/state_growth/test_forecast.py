@@ -186,3 +186,18 @@ def test_frozen_reference_predictions_match_reference_api():
             rtol=1e-10,
             atol=1e-10,
         )
+
+
+def test_failed_exact_pair_selection_preserves_joint(monkeypatch):
+    trial = forecast.ref._trial
+
+    def failed_exact(state, arm, penalties, selected):
+        if arm == "exact_pair":
+            raise ValueError("forced exact-pair failure")
+        return trial(state, arm, penalties, selected)
+
+    monkeypatch.setattr(forecast.ref, "_trial", failed_exact)
+    result = forecast.forecast_split(packet(), frozen(), 1, include_joint=True)
+    assert set(result.failures["arm"]) == {"exact_pair"}
+    assert {"joint", "bilinear", "state_sector"} <= set(result.predictions["arm"])
+    assert "selected_reference" not in result.predictions["arm"]

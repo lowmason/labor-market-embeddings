@@ -174,25 +174,60 @@ class ReferenceFits:
         return forecasts
 
 
+@dataclass
+class ReferenceBuilder:
+    """Refit selected blocks once, retaining the common residuals for both challengers."""
+
+    train: FitRows
+    choice: ReferenceChoice
+    models: dict = field(default_factory=dict)
+    residuals: np.ndarray | None = None
+    stats: BilinearStats | None = None
+
+    def fit(self, arm):
+        train, p = self.train, self.choice.penalties
+        if arm in ("additive", "separate"):
+            separate = arm == "separate"
+            design = _linear(train.blocks, separate)
+            model = fit_block_ridge(
+                design, train.growth, p["additive"] + (p[arm] if separate else ())
+            )
+            if separate:
+                self.residuals = train.growth - model.predict(design)
+        else:
+            parent = "separate" if arm == "state_sector" else "state_sector"
+            if parent not in self.models:
+                raise ValueError("missing fitted parent")
+            if arm == "bilinear":
+                model = self.bilinear_stats().fit(*p[arm])
+            else:
+                column = "sector_code" if arm == "state_sector" else "code"
+                model = _indicator(train, self.residuals, column, *p[arm])
+                if arm == "state_sector":
+                    self.residuals = self.residuals - model.predict(train.rows)
+        self.models[arm] = model
+        return model
+
+    def bilinear_stats(self):
+        if self.stats is None:
+            self.stats = bilinear_stats(self.train, self.residuals)
+        return self.stats
+
+    def predict_arm(self, arm, rows, blocks, predictions):
+        model = self.models[arm]
+        if arm in ("additive", "separate"):
+            return model.predict(_linear(blocks, arm == "separate"))
+        if arm == "bilinear":
+            return predictions["state_sector"] + _interaction(blocks, model)
+        parent = "separate" if arm == "state_sector" else "state_sector"
+        return predictions[parent] + model.predict(rows)
+
+
 def fit_references(train, choice):
-    p = choice.penalties
-    base = _linear(train.blocks)
-    combined = _linear(train.blocks, True)
-    additive = fit_block_ridge(base, train.growth, p["additive"])
-    separate = fit_block_ridge(combined, train.growth, p["additive"] + p["separate"])
-    residuals = train.growth - separate.predict(combined)
-    sector = _indicator(train, residuals, "sector_code", *p["state_sector"])
-    residuals = residuals - sector.predict(train.rows)
-    stats = bilinear_stats(train, residuals)
-    return ReferenceFits(
-        additive,
-        separate,
-        sector,
-        _indicator(train, residuals, "code", *p["exact_pair"]),
-        stats.fit(*p["bilinear"]),
-        choice.family,
-        stats,
-    )
+    builder = ReferenceBuilder(train, choice)
+    for arm in ARMS:
+        builder.fit(arm)
+    return ReferenceFits(**builder.models, family=choice.family, stats=builder.stats)
 
 
 @dataclass
@@ -313,8 +348,9 @@ def select_references(rotations):
         },
     )
     missing = [arm for arm in ARMS if arm not in choice.penalties]
+    if "state_sector" in choice.penalties:
+        choice.rotations.update((s.rotation.fold, s) for s in states)
     if missing:
         raise IncompleteSelection(choice, missing)
     choice.family = min(ARMS, key=choice.inner_rmse.__getitem__)
-    choice.rotations.update((s.rotation.fold, s) for s in states)
     return choice
