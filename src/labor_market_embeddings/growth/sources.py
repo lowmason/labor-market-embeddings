@@ -129,14 +129,23 @@ def _verify_national_rows(path: Path, year: int) -> None:
             raise ValueError(f"No annual national rows in {path.name}")
 
 
+def _is_national_member(member: str, year: int) -> bool:
+    return bool(
+        re.fullmatch(
+            rf"{year}\.annual US000(?: .+)?\.csv",
+            PurePosixPath(member).name,
+            re.IGNORECASE,
+        )
+    )
+
+
 def project_national_csv(archive: Path, year: int, destination: Path) -> str:
     """Publish the archive's single validated national annual CSV byte for byte."""
-    member_pattern = re.compile(rf"{year}\.annual US000(?: .+)?\.csv", re.IGNORECASE)
     with ZipFile(archive) as zipped:
         members = [
             member
             for member in zipped.infolist()
-            if member_pattern.fullmatch(PurePosixPath(member.filename).name)
+            if _is_national_member(member.filename, year)
             and not member.is_dir()
         ]
         if len(members) != 1:
@@ -152,14 +161,23 @@ def project_national_csv(archive: Path, year: int, destination: Path) -> str:
     return member.filename
 
 
+def _source_metadata(source: Source) -> dict:
+    metadata = asdict(source)
+    del metadata["path"]
+    metadata["released_on"] = source.released_on.isoformat() if source.released_on else None
+    return metadata
+
+
+def _stored_path(source: Source, digest: str) -> Path:
+    return Path("files") / digest / _relative_path(source.path)
+
+
 def _fetch_source(source: Source, staging: Path, root: Path) -> dict:
-    entry = asdict(source)
-    entry.update(
-        released_on=source.released_on.isoformat() if source.released_on else None,
-        retrieved_at=datetime.now(UTC).isoformat(),
-        path=None,
-        sha256=None,
-    )
+    entry = _source_metadata(source) | {
+        "retrieved_at": datetime.now(UTC).isoformat(),
+        "path": None,
+        "sha256": None,
+    }
     download = staging / "download"
     try:
         with urlopen(source.url, timeout=60) as response, download.open("wb") as output:
@@ -179,11 +197,33 @@ def _fetch_source(source: Source, staging: Path, root: Path) -> dict:
         entry["archive_sha256"] = _sha256(download)
         entry["archive_member"] = project_national_csv(download, source.requested_year, content)
     digest = _sha256(content)
-    relative_path = Path("files") / digest / _relative_path(source.path)
+    relative_path = _stored_path(source, digest)
     destination = root / relative_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     content.replace(destination)
     return entry | {"status": "available", "path": relative_path.as_posix(), "sha256": digest}
+
+
+def _matches_catalog(payload: dict, catalog: SourceCatalog) -> bool:
+    if (
+        payload["catalog_sha256"] != catalog.catalog_sha256
+        or payload["scope_rulings"] != [asdict(ruling) for ruling in catalog.scope_rulings]
+    ):
+        return False
+
+    entries = {entry["source_id"]: entry for entry in payload["entries"]}
+    if len(entries) != len(catalog.sources):
+        return False
+    for source in catalog.sources:
+        entry = entries[source.source_id]
+        if any(entry[key] != value for key, value in _source_metadata(source).items()):
+            return False
+        if entry["status"] == "available":
+            if not _is_sha256(entry["sha256"]):
+                return False
+            if entry["path"] != _stored_path(source, entry["sha256"]).as_posix():
+                return False
+    return True
 
 
 def acquire_inputs(catalog: SourceCatalog, root: Path) -> Path:
@@ -192,9 +232,7 @@ def acquire_inputs(catalog: SourceCatalog, root: Path) -> Path:
     receipt = root / "inputs.json"
     try:
         current = json.loads(receipt.read_bytes())
-        current_ids = {entry["source_id"] for entry in current["entries"]}
-        expected_ids = {source.source_id for source in catalog.sources}
-        if current["catalog_sha256"] == catalog.catalog_sha256 and current_ids == expected_ids:
+        if _matches_catalog(current, catalog):
             _verify_receipt(current, root)
             return receipt
     except (OSError, ValueError, KeyError, TypeError):
@@ -225,7 +263,13 @@ def verify_inputs(receipt_path: Path) -> VerifiedInputs:
     return _verify_receipt(payload, receipt_path.parent)
 
 
+def _is_sha256(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
 def _verify_receipt(payload: dict, root: Path) -> VerifiedInputs:
+    if not _is_sha256(payload.get("catalog_sha256")):
+        raise ValueError("Missing or invalid catalog_sha256 in receipt")
     root = root.resolve()
     files = {}
     release_dates = {}
@@ -243,11 +287,20 @@ def _verify_receipt(payload: dict, root: Path) -> VerifiedInputs:
             release_dates[year] = _release_date(entry["released_on"])
 
         if entry["status"] == "unavailable" and not entry.get("path"):
+            reason = entry.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"Missing unavailable reason for source {source_id!r}")
             if year is not None:
                 missing_years.append(year)
             continue
         if entry["status"] != "available" or not entry.get("path"):
             raise ValueError(f"Invalid receipt status or path for source {source_id!r}")
+        if year is not None:
+            if not _is_sha256(entry.get("archive_sha256")):
+                raise ValueError(f"Missing or invalid archive_sha256 for source {source_id!r}")
+            member = entry.get("archive_member")
+            if not isinstance(member, str) or not _is_national_member(member, year):
+                raise ValueError(f"Missing or invalid archive_member for source {source_id!r}")
         file_path = (root / _relative_path(entry["path"])).resolve()
         if not file_path.is_relative_to(root):
             raise ValueError(f"Source {source_id!r} resolves outside the receipt directory")

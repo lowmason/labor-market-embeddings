@@ -151,3 +151,82 @@ def test_incomplete_receipt_is_rebuilt_on_retry(tmp_path, annual_archive):
     repaired = acquire_inputs(catalog, receipt.parent)
 
     assert verify_inputs(repaired).file("qcew_2012").read_bytes() == NATIONAL_BYTES
+
+
+@pytest.mark.parametrize(
+    ("field", "modified"),
+    [
+        ("released_on", "2013-09-01"),
+        ("release_evidence", "https://www.example.com/edited"),
+        ("revision_status", "preliminary"),
+        ("url", "https://www.example.com/edited"),
+        ("requested_year", 2013),
+        ("scope_rulings", []),
+    ],
+)
+def test_retry_rebuilds_receipt_with_changed_catalog_metadata(
+    tmp_path, annual_archive, field, modified
+):
+    catalog_path = catalog_for(tmp_path, annual_archive.as_uri())
+    with catalog_path.open("a") as catalog_file:
+        catalog_file.write(
+            '''
+[[scope_rulings]]
+from_vintage = 2012
+from_code = "111110"
+to_vintage = 2017
+to_code = "111110"
+coverage = "full"
+source_locator = "https://www.census.gov/example/"
+'''
+        )
+    catalog = read_catalog(catalog_path)
+    receipt = acquire_inputs(catalog, tmp_path / "inputs")
+    original = json.loads(receipt.read_bytes())
+    edited = json.loads(receipt.read_bytes())
+    section = edited if field == "scope_rulings" else edited["entries"][0]
+    section[field] = modified
+    receipt.write_text(json.dumps(edited))
+
+    restored = json.loads(acquire_inputs(catalog, receipt.parent).read_bytes())
+
+    section = restored if field == "scope_rulings" else restored["entries"][0]
+    expected = original if field == "scope_rulings" else original["entries"][0]
+    assert section[field] == expected[field]
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("receipt", "catalog_sha256", None),
+        ("receipt", "catalog_sha256", "bad"),
+        ("entry", "archive_sha256", None),
+        ("entry", "archive_sha256", "bad"),
+        ("entry", "archive_member", None),
+        ("entry", "archive_member", "2013.annual US000 U.S. TOTAL.csv"),
+    ],
+)
+def test_verify_rejects_bad_provenance(tmp_path, annual_archive, section, field, value):
+    catalog = read_catalog(catalog_for(tmp_path, annual_archive.as_uri()))
+    receipt = acquire_inputs(catalog, tmp_path / "inputs")
+    payload = json.loads(receipt.read_bytes())
+    metadata = payload if section == "receipt" else payload["entries"][0]
+    if value is None:
+        del metadata[field]
+    else:
+        metadata[field] = value
+    receipt.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match=field):
+        verify_inputs(receipt)
+
+
+def test_verify_requires_unavailable_reason(tmp_path):
+    catalog = read_catalog(catalog_for(tmp_path, (tmp_path / "missing.zip").as_uri()))
+    receipt = acquire_inputs(catalog, tmp_path / "inputs")
+    payload = json.loads(receipt.read_bytes())
+    del payload["entries"][0]["reason"]
+    receipt.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="reason"):
+        verify_inputs(receipt)
