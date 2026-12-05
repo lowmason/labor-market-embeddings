@@ -224,3 +224,27 @@ def test_unusable_verified_parent_retains_its_observation_reason(panel_fixture, 
     assert observations.select("source_code", "source_level", "reason", "feature_eligible").rows() == [
         ("23811", 17, reason, False)
     ]
+
+
+@pytest.mark.parametrize(("parent_employment", "parent_wages", "contradiction"), [
+    (60, 500, True),
+    (50, 501, True),
+    (51, 500, False),
+])
+def test_verified_trade_parent_must_agree_with_disclosed_split(
+    panel_fixture, parent_employment, parent_wages, contradiction,
+):
+    inputs, *_ = panel_fixture
+    _replace_year(inputs, 2022, [
+        _row("10", 50, level=11),
+        _row("23", 50, level=14),
+        _row("23811", parent_employment, level=17) | {"total_annual_wages": parent_wages},
+        _row("238111", 20),
+        _row("238112", 30),
+    ])
+    panels = build_panels(*panel_fixture)
+    row = panels.reconciliation.filter(pl.col("year") == 2022).row(0, named=True)
+    assert row["raw_disclosed_employment"] == 50
+    assert row["contradictory_trade_codes"] == ("238110" if contradiction else "")
+    assert row["reconciliation_failed"] == contradiction
+    assert panels.scoring_blocked == contradiction

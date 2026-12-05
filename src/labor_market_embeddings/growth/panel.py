@@ -198,7 +198,7 @@ def _panel(
 
 
 def _raw_detail(
-    cells: _Cells, leaves: dict[str, str | None],
+    cells: _Cells, leaves: dict[str, str | None], observations: _Observations,
 ) -> tuple[dict[str, _Observation], set[str]]:
     detail = {code: cell for (level, code), cell in cells.items() if level == _DETAIL}
     contradictions = set()
@@ -214,9 +214,10 @@ def _raw_detail(
         direct_complete = direct is not None and direct.disclosed
         if split_complete or (not direct_complete and len(split) == 2):
             detail.pop(direct_code, None)
-            if direct_complete:
-                employment_gap = direct.employment - sum(row.employment for row in split)
-                wage_gap = direct.wages - sum(row.wages for row in split)
+            comparison = direct if direct_complete else observations.get(direct_code)
+            if split_complete and comparison is not None and comparison.disclosed:
+                employment_gap = comparison.employment - sum(row.employment for row in split)
+                wage_gap = comparison.wages - sum(row.wages for row in split)
                 if abs(employment_gap) > 0.5 * (len(split) + 1) or wage_gap != 0:
                     contradictions.add(direct_code)
         elif direct_complete:
@@ -269,7 +270,7 @@ def _reconcile(
     sectors: dict[str, str],
 ) -> dict:
     total = (cells or {}).get((_TOTAL, "10"))
-    detail, contradictory_trades = _raw_detail(cells or {}, leaves)
+    detail, contradictory_trades = _raw_detail(cells or {}, leaves, observations)
     disclosed = {code: row for code, row in detail.items() if row.disclosed}
     covered = {
         row.code: row for code, row in observations.items()
