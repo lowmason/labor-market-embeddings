@@ -5,112 +5,126 @@ source_id = "qcew_2012"
 url = "https://data.bls.gov/cew/data/files/2012/csv/2012_annual_by_area.zip"
 path = "qcew/2012.annual US000 U.S. TOTAL.csv"
 requested_year = 2012
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2013-09-26"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2013"
 url = "https://data.bls.gov/cew/data/files/2013/csv/2013_annual_by_area.zip"
 path = "qcew/2013.annual US000 U.S. TOTAL.csv"
 requested_year = 2013
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2014-09-18"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2014"
 url = "https://data.bls.gov/cew/data/files/2014/csv/2014_annual_by_area.zip"
 path = "qcew/2014.annual US000 U.S. TOTAL.csv"
 requested_year = 2014
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2015-09-17"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2015"
 url = "https://data.bls.gov/cew/data/files/2015/csv/2015_annual_by_area.zip"
 path = "qcew/2015.annual US000 U.S. TOTAL.csv"
 requested_year = 2015
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2016-09-07"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2016"
 url = "https://data.bls.gov/cew/data/files/2016/csv/2016_annual_by_area.zip"
 path = "qcew/2016.annual US000 U.S. TOTAL.csv"
 requested_year = 2016
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2017-09-06"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2017"
 url = "https://data.bls.gov/cew/data/files/2017/csv/2017_annual_by_area.zip"
 path = "qcew/2017.annual US000 U.S. TOTAL.csv"
 requested_year = 2017
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2018-09-05"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2018"
 url = "https://data.bls.gov/cew/data/files/2018/csv/2018_annual_by_area.zip"
 path = "qcew/2018.annual US000 U.S. TOTAL.csv"
 requested_year = 2018
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2019-09-04"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2019"
 url = "https://data.bls.gov/cew/data/files/2019/csv/2019_annual_by_area.zip"
 path = "qcew/2019.annual US000 U.S. TOTAL.csv"
 requested_year = 2019
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2020-09-02"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2020"
 url = "https://data.bls.gov/cew/data/files/2020/csv/2020_annual_by_area.zip"
 path = "qcew/2020.annual US000 U.S. TOTAL.csv"
 requested_year = 2020
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2021-09-01"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2021"
 url = "https://data.bls.gov/cew/data/files/2021/csv/2021_annual_by_area.zip"
 path = "qcew/2021.annual US000 U.S. TOTAL.csv"
 requested_year = 2021
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2022-09-07"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2022"
 url = "https://data.bls.gov/cew/data/files/2022/csv/2022_annual_by_area.zip"
 path = "qcew/2022.annual US000 U.S. TOTAL.csv"
 requested_year = 2022
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2023-09-06"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2023"
 url = "https://data.bls.gov/cew/data/files/2023/csv/2023_annual_by_area.zip"
 path = "qcew/2023.annual US000 U.S. TOTAL.csv"
 requested_year = 2023
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2024-09-04"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2024"
 url = "https://data.bls.gov/cew/data/files/2024/csv/2024_annual_by_area.zip"
 path = "qcew/2024.annual US000 U.S. TOTAL.csv"
 requested_year = 2024
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2025-09-09"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "qcew_2025"
 url = "https://data.bls.gov/cew/data/files/2025/csv/2025_annual_by_area.zip"
 path = "qcew/2025.annual US000 U.S. TOTAL.csv"
 requested_year = 2025
-released_on = "unknown"
-revision_status = "unknown"
+released_on = "2026-08-28"
+release_evidence = "https://www.bls.gov/cew/release-calendar.htm"
+revision_status = "final annual schedule; origin-vintage bytes unverified"
 
 [[sources]]
 source_id = "structure_2012"
@@ -146,3 +160,59 @@ path = "census/2022_NAICS_Descriptions.xlsx"
 source_id = "index_2022"
 url = "https://www.census.gov/naics/2022NAICS/2022_NAICS_Index_File.xlsx"
 path = "census/2022_NAICS_Index_File.xlsx"
+
+[[scope_rulings]]
+from_vintage = 2017
+from_code = "515112"
+to_vintage = 2022
+to_code = "516110"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2017_to_2022_NAICS.xlsx, sheet '2017 to 2022 NAICS U.S.', row 796 and legend row 2. Both codes occur once, with whole industry titles and neither a split (italic source) nor a merger (bold destination)."
+
+[[scope_rulings]]
+from_vintage = 2012
+from_code = "315220"
+to_vintage = 2017
+to_code = "315220"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2012_to_2017_NAICS.xlsx, full concordance row 208. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in apostrophe typography."
+
+[[scope_rulings]]
+from_vintage = 2012
+from_code = "315240"
+to_vintage = 2017
+to_code = "315240"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2012_to_2017_NAICS.xlsx, full concordance row 209. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in apostrophe typography."
+
+[[scope_rulings]]
+from_vintage = 2012
+from_code = "323120"
+to_vintage = 2017
+to_code = "323120"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2012_to_2017_NAICS.xlsx, full concordance row 244. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in Activites spelling."
+
+[[scope_rulings]]
+from_vintage = 2012
+from_code = "531120"
+to_vintage = 2017
+to_code = "531120"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2012_to_2017_NAICS.xlsx, full concordance row 779. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in excpet spelling."
+
+[[scope_rulings]]
+from_vintage = 2017
+from_code = "323120"
+to_vintage = 2022
+to_code = "323120"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2017_to_2022_NAICS.xlsx, full concordance row 243. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in Activites spelling."
+
+[[scope_rulings]]
+from_vintage = 2017
+from_code = "531120"
+to_vintage = 2022
+to_code = "531120"
+coverage = "full"
+source_locator = "https://www.census.gov/naics/concordances/2017_to_2022_NAICS.xlsx, full concordance row 861. One-to-one unchanged code and unqualified identical titles on both sides. The official structure files have identical titles and the destination has no change indicator. The concordance differs from both structures only in excpet spelling."
