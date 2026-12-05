@@ -1,6 +1,6 @@
 # Stage 1 design for national NAICS employment growth
 
-**Status · December 5, 2026.** Design for owner review. The owner selected the longer stable-industry
+**Status · December 5, 2026.** Complete. [Recorded findings](../labor-market-embeddings-stage-1-findings.md). The owner selected the longer stable-industry
 panel as the primary test and the 2022–2025 NAICS 2022 window as a coverage check. The primary
 challenger is a fresh NAICS code-text adaptation, with frozen MiniLM as the text control.
 
@@ -284,9 +284,9 @@ and local artifact paths.
 Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 1 — on plan completion, tick the
 stage and re-validate later stages against what shipped.
 
-[roadmap]: labor-market-embeddings-roadmap.md#stages
-[project]: labor-market-embeddings.md#3-supply-industry-features-for-economic-prediction
-[roles]: labor-market-embeddings.md#data-supplied-by-embedding-data
+[roadmap]: ../labor-market-embeddings-roadmap.md#stages
+[project]: ../labor-market-embeddings.md#3-supply-industry-features-for-economic-prediction
+[roles]: ../labor-market-embeddings.md#data-supplied-by-embedding-data
 [prior]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/economic-decision.md
 [coverage]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/employment-statistics-coverage.md
 [references]: https://github.com/lowmason/embedding-data/blob/f6a74753dc7408f633f53e4043082afe6de3f3ec/specs/findings/v11-ita-naics-mapping.md

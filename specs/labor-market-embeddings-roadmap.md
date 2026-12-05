@@ -32,7 +32,7 @@ about sparse and unseen combinations.
 
 ## Stages
 
-- [ ] Stage 1 — NAICS features for national growth
+- [x] Stage 1 — NAICS features for national growth
   - **Objective** Measure whether compact NAICS features add forecast value to the hierarchy reference.
   - **Outcomes** O1.
   - **Track** A.
@@ -41,6 +41,9 @@ about sparse and unseen combinations.
   - **Exit** A real-data comparison records eligible years and industries, reference and augmented errors on common rows, forward-time and industry-group results to the extent supported, and elapsed run time. Record an inconclusive result when the panel cannot distinguish a practically useful gain.
   - **Leaves out** Industry–place pairs go to Stage 2. Versioned releases and automated reruns go to O3 and O4 after both pilots.
   - **ROUTING** brainstorming.
+
+  > Stage 1: COMPLETE (2026-12-05) — implemented by plan 1 (specs/plans/completed/1-national-naics-employment-growth.md). Its Handoff section names what Stage 2 consumes.
+  > Next: resume the roadmap.
 
 - [ ] Stage 2 — Industry–place features for local growth
   - **Objective** Test whether one vector per industry–place pair adds value to a local employment-growth model.

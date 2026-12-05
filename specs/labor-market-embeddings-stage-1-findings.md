@@ -8,6 +8,8 @@ The primary population comprises U.S. six-digit industries with a verified one-t
 
 The comparisons are retrospective on a common NAICS 2022 frame. The 14 annual data files came from the December 2026 archive. Each source record identifies the original ZIP, national member, projected CSV digest, final annual release date and download time. The records establish the release schedule. Historical copies of the exact bytes available at each origin were unavailable.
 
+Post-run review added an explicit release-date check for lagged employment. Requalification produced all 13 original pilot tables byte for byte, so the original forecasts and scores remain the reported run.
+
 ## Source verification
 
 All 14 national QCEW projections and seven official Census workbooks passed the input hash checks. The Census server returned HTTP 403 to the standard fetcher during the first acquisition. The recovery used five workbooks authenticated against the local classification-codes source manifest, a direct Census download of the descriptions and a hash-verified copy of the official index. The receipt records the recovery path for each workbook. SHA-256 of the input receipt is `eca04cbda2519f78a7c1b8c47be6bb32d439c92b57d32b5f6c22a22c6953dae3`. The catalog digest is `e3ac1479fec3c61bcc8693f093ff817bcf900b03593a0e4912b8fd2e1bbf38c5`.
