@@ -320,6 +320,7 @@ def predict_primary(
             selection = _select(panel, split, load_vectors, identity, out)
             if selection is None:
                 raise ValueError("no qualified inner year")
+            out.selections.append(selection)
             _forecast(
                 panel,
                 split.train_keys,
@@ -330,7 +331,6 @@ def predict_primary(
                 identity,
                 out,
             )
-            out.selections.append(selection)
         except ValueError as exc:
             out.failures.append((*identity, "all", str(exc)))
     return out.result()

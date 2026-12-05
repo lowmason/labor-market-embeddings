@@ -220,3 +220,22 @@ def test_checkpoint_failure_is_shared_across_years(pilot):
 
     f.predict_primary(panel, (splits[None],), FailedAdaptation())
     assert attempts == [frozenset()]
+
+
+def test_recent_inherits_selection_after_failed_primary_outer_forecast(pilot):
+    panel, splits, text = pilot
+    broken_primary = replace(
+        panel,
+        features=panel.features.with_columns(
+            pl.when(pl.col("feature_year") == 2024)
+            .then(float("nan"))
+            .otherwise(pl.col("log_wages"))
+            .alias("log_wages")
+        ),
+    )
+    primary = f.predict_primary(broken_primary, (splits[None],), text)
+    assert primary.predictions.is_empty()
+    assert "nonfinite numerical features" in primary.failures["reason"].to_list()
+    assert primary.expected_keys.height == 35
+    recent = f.predict_recent(panel, primary.final_known, text)
+    assert recent.predictions.height == 35 * 7
