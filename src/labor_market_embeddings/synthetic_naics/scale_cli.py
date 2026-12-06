@@ -11,6 +11,7 @@ from .cli import _hash, _json, _publish, _verified, screening_directory
 from .inputs import load_eligible_inputs
 from .scale_design import build_manifest, pilot_design
 from .scale_ledger import ScaleLedger
+from .scale_review import export_review, lock_pass, qualify, review_state
 
 _CONFIG_DIR = Path(__file__).resolve().parents[3] / "config"
 PILOT_CONFIG = _CONFIG_DIR / "synthetic_naics_pilot.json"
@@ -152,7 +153,7 @@ def load_prepared(
 
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
-    return ScaleLedger(run, load_prepared(run))
+    return ScaleLedger(run, load_prepared(run), review_state)
 
 
 def _requests(args):
@@ -175,6 +176,35 @@ def _screen(args):
     open_ledger(args.run_dir).screen(args.wave, args.round, args.tranche)
 
 
+def _review(args):
+    export_review(open_ledger(args.run_dir), args.wave, args.round, args.tranche)
+
+
+def _lock_pass(args):
+    lock_pass(
+        open_ledger(args.run_dir),
+        args.wave,
+        args.round,
+        args.tranche,
+        args.phase,
+        args.judgments,
+    )
+
+
+def _qualify(args):
+    print(
+        qualify(
+            open_ledger(args.run_dir),
+            args.wave,
+            args.round,
+            args.tranche,
+            args.judgments,
+            args.resolutions,
+            args.activities,
+        )
+    )
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -187,7 +217,19 @@ def main(argv=None) -> None:
     requests.set_defaults(handler=_requests)
     screen = commands.add_parser("screen")
     screen.set_defaults(handler=_screen)
-    for command in (requests, screen):
+    review = commands.add_parser("review")
+    review.set_defaults(handler=_review)
+    lock = commands.add_parser("lock-pass")
+    lock.set_defaults(handler=_lock_pass)
+    lock.add_argument(
+        "--pass", dest="phase", choices=["primary", "secondary"], required=True
+    )
+    lock.add_argument("--judgments", type=Path, required=True)
+    qualification = commands.add_parser("qualify")
+    qualification.set_defaults(handler=_qualify)
+    for name in ("judgments", "resolutions", "activities"):
+        qualification.add_argument(f"--{name}", type=Path)
+    for command in (requests, screen, review, lock, qualification):
         command.add_argument("--wave", type=int, required=True)
         command.add_argument("--round", type=int, required=True)
         command.add_argument("--tranche", default="initial")
@@ -197,7 +239,7 @@ def main(argv=None) -> None:
     ingest.add_argument("--responses", type=Path, required=True)
     ingest.add_argument("--model-version", required=True)
     ingest.add_argument("--generation-config", type=Path, required=True)
-    for command in (requests, screen, ingest):
+    for command in (requests, screen, ingest, review, lock, qualification):
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     args.handler(args)

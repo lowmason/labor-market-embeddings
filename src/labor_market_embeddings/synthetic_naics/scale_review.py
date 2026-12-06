@@ -1,0 +1,1077 @@
+"""Blind review, immutable label evidence and cumulative scale-wave qualification."""
+
+import json
+import re
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+
+import polars as pl
+
+from .cli import _hash, _json, _verified
+from .review import (
+    FORMATS,
+    JUDGMENT_FIELDS,
+    RESOLUTION_FIELDS,
+    _assignment,
+    _rank,
+    _rate,
+    packets,
+    reconcile,
+)
+from .scale_design import _reference_locators, _validate_plan
+from .scale_ledger import Repair, ReviewState, _dispatch
+
+KEY = {
+    "review_id": pl.String,
+    "example_id": pl.String,
+    "needs_second_review": pl.Boolean,
+    "second_review_id": pl.String,
+}
+JUDGED_SCHEMA = {
+    **KEY,
+    "assigned_code": pl.String,
+    "outcome": pl.String,
+    "description_sha256": pl.String,
+    "judgment_sha256": pl.String,
+    "independent_exact": pl.Boolean,
+    "sequence": pl.Int64,
+    "generated_sequence": pl.Int64,
+    "dispatch_review_sequence": pl.Int64,
+}
+PASSES = ("primary", "secondary")
+JUDGMENT = JUDGMENT_FIELDS | {"description_sha256"}
+AUDIT = {
+    "code",
+    "review_ids",
+    "rejected_review_ids",
+    "confirmed_activity_ids",
+    "scope_exception",
+    "rationale",
+    "diversity_verified",
+    "auditor_id",
+    "independent_of_generation",
+    "boundary_review_ids",
+    "corrective_contrasts",
+}
+
+
+def _frame(rows, schema=None):
+    if schema:
+        return pl.DataFrame(rows, schema=schema, infer_schema_length=None)
+    return pl.DataFrame(rows, infer_schema_length=None)
+
+
+def _records(rows):
+    return "".join(
+        json.dumps(r, sort_keys=True, allow_nan=False) + "\n" for r in rows
+    ).encode()
+
+
+def _load_lines(raw):
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def _text_digest(description):
+    return _hash(description.encode("utf-8"))
+
+
+def build_review_key(
+    screened: pl.DataFrame, prior_ids: set[str], *, seed: int
+) -> pl.DataFrame:
+    """Select every newly eligible primary and a reproducible independent subset."""
+    pools = defaultdict(list)
+    for row in screened.iter_rows(named=True):
+        if (
+            row["mechanically_eligible"]
+            and row["active"]
+            and row["example_id"] not in prior_ids
+        ):
+            pools[row["code"]].append(row)
+    key = []
+    for group in pools.values():
+        nonclose = [r["example_id"] for r in group if r["format"] != "close_code"]
+        extra = min(
+            nonclose, key=lambda e: _rank(seed, "second subset", e), default=None
+        )
+        for row in group:
+            eid = row["example_id"]
+            secondary = row["format"] == "close_code" or eid == extra
+            key.append(
+                {
+                    "example_id": eid,
+                    "review_id": _rank(seed, "primary id", eid),
+                    "needs_second_review": secondary,
+                    "second_review_id": _rank(seed, "second id", eid)
+                    if secondary
+                    else None,
+                }
+            )
+    return _frame(key, KEY).sort("review_id")
+
+
+def _outcome(code, assignment):
+    if assignment == code:
+        return "exact"
+    return "different_code" if assignment else "broader_ambiguous"
+
+
+def _joined(screened, judged):
+    indexed = {r["example_id"]: r for r in screened.iter_rows(named=True)}
+    if len(indexed) != screened.height:
+        raise ValueError("Duplicate screened candidate")
+    result = {}
+    for j in judged.iter_rows(named=True):
+        eid, rid = j["example_id"], j["review_id"]
+        row = indexed.get(eid)
+        if (
+            row is None
+            or eid in result
+            or not rid
+            or not isinstance(row["description"], str)
+            or j["description_sha256"] != _text_digest(row["description"])
+            or not re.fullmatch(r"[0-9a-f]{64}", j["judgment_sha256"])
+            or j["outcome"] != _outcome(row["code"], j["assigned_code"])
+        ):
+            raise ValueError(
+                "Invalid reviewed candidate, description digest or outcome"
+            )
+        result[eid] = {**row, **{k: j[k] for k in JUDGED_SCHEMA if k in j}}
+    if len({r["review_id"] for r in result.values()}) != len(result):
+        raise ValueError("Duplicate review ID")
+    return indexed, result
+
+
+def _original_rates(rows, judged):
+    first = [r for r in rows if r["round"] == 1]
+    eligible = [r for r in first if r["initial_eligible"]]
+    if any(r["example_id"] not in judged for r in eligible):
+        raise ValueError("Missing originally eligible first-round judgment")
+    scores = [judged[r["example_id"]] for r in eligible]
+
+    def rate(group, floor=None):
+        counts = _rate(group, floor or 0)
+        counts["rate"] = (
+            counts["exact"] / counts["reviewed"] if counts["reviewed"] else None
+        )
+        if floor is None:
+            del counts["passes"]
+        return counts
+
+    def grouped(column, names, floor=None):
+        groups = defaultdict(list)
+        for r in scores:
+            groups[r[column]].append(r)
+        return {k: rate(groups[k], floor) for k in sorted(names)}
+
+    mechanical = bool(first) and len(eligible) * 100 >= 80 * len(first)
+    overall = rate(scores, 90)
+    formats = grouped("format", FORMATS, 80)
+    return {
+        "attempted": len(first),
+        "eligible": len(eligible),
+        "mechanical_pass": mechanical,
+        "mechanical_yield": len(eligible) / len(first) if first else None,
+        "overall": overall,
+        "by_format": formats,
+        "by_code": grouped("code", {r["code"] for r in first}),
+        "by_sector": grouped("sector_code", {r["sector_code"] for r in first}),
+        "passes": mechanical
+        and overall["passes"]
+        and all(v["passes"] for v in formats.values()),
+    }
+
+
+def _pairs(reviewed, confirmed_boundaries):
+    wrongs, boundaries = defaultdict(list), defaultdict(list)
+    for r in reviewed:
+        if r["outcome"] == "different_code":
+            wrongs[tuple(sorted((r["code"], r["assigned_code"])))].append(r)
+        if (
+            r["review_id"] in confirmed_boundaries
+            and r["outcome"] == "exact"
+            and r["format"] == "close_code"
+            and r["alternative_code"]
+            and r["distinguishing_fact"]
+            and r["active"]
+            and r["mechanically_eligible"]
+            and r["independent_exact"]
+            and r["needs_second_review"]
+            and r["round"] > 1
+        ):
+            boundaries[(r["code"], r["alternative_code"])].append(r)
+    result = []
+    for pair, misses in sorted(wrongs.items()):
+        first_seen = {}
+        for r in sorted(misses, key=lambda r: r["sequence"]):
+            first_seen.setdefault(r["normalized_text"], r["sequence"])
+        if len(first_seen) < 2:
+            continue
+        latest = max(first_seen.values())
+        affected = sorted({r["code"] for r in misses})
+        evidence = {}
+        for code in affected:
+            other = next(c for c in pair if c != code)
+            evidence[code] = sorted(
+                r["review_id"]
+                for r in boundaries[code, other]
+                if r["generated_sequence"] > latest
+                and r["dispatch_review_sequence"] >= latest
+                and r["normalized_text"] not in first_seen
+            )
+        result.append(
+            {
+                "codes": list(pair),
+                "affected_codes": affected,
+                "wrong_review_ids": sorted(r["review_id"] for r in misses),
+                "latest_distinct_miss": latest,
+                "distinct_descriptions": len(first_seen),
+                "resolution_review_ids": evidence,
+                "status": "resolved" if all(evidence.values()) else "open",
+            }
+        )
+    return result
+
+
+def qualify_wave(
+    screened: pl.DataFrame, judged: pl.DataFrame, activities: pl.DataFrame, *, wave: int
+) -> dict:
+    """Evaluate current evidence. initial_eligible freezes the first screen of each wave."""
+    if "initial_eligible" not in screened.columns:
+        if screened["wave"].n_unique() != 1 or set(screened["round"]) != {1}:
+            raise ValueError(
+                "Cumulative snapshots require immutable initial_eligible evidence"
+            )
+        screened = screened.with_columns(
+            pl.col("mechanically_eligible").alias("initial_eligible")
+        )
+    indexed, reviewed = _joined(screened, judged)
+    if any(
+        r["mechanically_eligible"] and r["active"] and eid not in reviewed
+        for eid, r in indexed.items()
+    ):
+        raise ValueError("Missing eligible primary judgment")
+    rows_by_wave = defaultdict(list)
+    codes = set()
+    rounds = defaultdict(int)
+    exact = defaultdict(dict)
+    for eid, r in indexed.items():
+        rows_by_wave[r["wave"]].append(r)
+        codes.add(r["code"])
+        rounds[r["code"]] = max(rounds[r["code"]], r["round"])
+        if (
+            eid in reviewed
+            and r["active"]
+            and r["mechanically_eligible"]
+            and reviewed[eid]["outcome"] == "exact"
+        ):
+            exact[r["code"]][reviewed[eid]["review_id"]] = reviewed[eid]
+    if wave not in rows_by_wave:
+        raise ValueError("Wave absent from screen")
+    rates = {
+        str(w): _original_rates(rs, reviewed) for w, rs in sorted(rows_by_wave.items())
+    }
+    checks = {a["code"]: a for a in activities.iter_rows(named=True)}
+    if set(checks) != codes or len(checks) != activities.height:
+        raise ValueError("Activity audit must cover every screened code")
+    boundary_ids, occupied, coverage = set(), set(), {}
+    for code, a in checks.items():
+        live = exact[code]
+        ids = set(a["review_ids"])
+        if not ids <= live.keys() or {live[i]["activity_id"] for i in ids} != set(
+            a["confirmed_activity_ids"]
+        ):
+            raise ValueError(f"Unsubstantiated exact activity evidence for {code}")
+        if not set(a["boundary_review_ids"]) <= ids:
+            raise ValueError("Boundary evidence requires a confirmed exact review")
+        boundary_ids.update(a["boundary_review_ids"])
+        occupied.update((code, live[i]["slot"]) for i in ids)
+        # Distinct activities must survive the one-candidate-per-slot admission rule.
+        support = {(live[i]["activity_id"], live[i]["slot"]) for i in ids}
+        distinct = (
+            len({activity for activity, _ in support}) >= 2
+            and len({slot for _, slot in support}) >= 2
+        )
+        coverage[code] = {
+            "confirmed_activity_ids": sorted(a["confirmed_activity_ids"]),
+            "scope_exception": a["scope_exception"],
+            "passes": bool(
+                a["diversity_verified"]
+                and (distinct or (support and a["scope_exception"]))
+            ),
+        }
+    recurring = _pairs(reviewed.values(), boundary_ids)
+    pending = {code for code, check in coverage.items() if not check["passes"]}
+    for pair in recurring:
+        pending.update(
+            c for c in pair["affected_codes"] if not pair["resolution_review_ids"][c]
+        )
+    exhausted = sorted(c for c in pending if rounds[c] >= 3)
+    required = {(r["code"], r["slot"]) for r in indexed.values() if r["round"] == 1}
+    failed = [w for w, r in rates.items() if not r["passes"]]
+    decision = "stop" if failed or exhausted else "needs_repair" if pending else "pass"
+    return {
+        "wave": wave,
+        "decision": decision,
+        "first_round": rates[str(wave)],
+        "wave_rates": rates,
+        "failed_rate_waves": failed,
+        "pending_semantic_codes": sorted(pending),
+        "exhausted_semantic_codes": exhausted,
+        "recurring_pairs": recurring,
+        "activity_coverage": coverage,
+        "quota_deficits": [
+            {"code": c, "slot": s} for c, s in sorted(required - occupied)
+        ],
+    }
+
+
+@dataclass
+class ReviewHistory:
+    """Verified completed reviews. Activity records are the latest decision per code."""
+
+    judged: pl.DataFrame = field(
+        default_factory=lambda: pl.DataFrame(schema=JUDGED_SCHEMA)
+    )
+    activities: pl.DataFrame = field(
+        default_factory=lambda: pl.DataFrame(
+            schema={
+                "code": pl.String,
+                "review_ids": pl.List(pl.String),
+                "activity_sha256": pl.String,
+            }
+        )
+    )
+    qualifications: list = field(default_factory=list)
+    evidence: list = field(default_factory=list)
+    original_eligible: set = field(default_factory=set)
+    sequences: dict = field(default_factory=dict)
+
+
+_FILES = {
+    "review-primary": {"packet.jsonl", "codebook.jsonl"},
+    "review-secondary": {"packet.jsonl", "codebook.jsonl"},
+    "review-keys": {"key.jsonl"},
+    "locked-primary": {"judgments.jsonl"},
+    "locked-secondary": {"judgments.jsonl"},
+    "review-disagreements": {"packet.jsonl"},
+    "review-labels": {"judged.jsonl", "resolutions.jsonl", "audit.json"},
+    "qualifications": {"activities.jsonl", "summary.json"},
+}
+
+
+class _Stage:
+    """A single screen, with independently verifiable parent bindings for each node."""
+
+    def __init__(self, ledger, name, receipt, digest, prior, *, verify_only=False):
+        self.verify_only = verify_only
+        self.ledger, self.name, self.screen_receipt, self.prior = (
+            ledger,
+            name,
+            receipt,
+            prior,
+        )
+        self.digests = {"screen": digest}
+        self.context = {
+            "dispatch": name,
+            "screen_sha256": digest,
+            "prior_qualification": prior.evidence[-1][1] if prior.evidence else None,
+        }
+
+    def parents(self, stage):
+        if stage.startswith("review-") and stage.split("-")[-1] in PASSES:
+            return {}
+        if stage.startswith("locked-"):
+            names = ["review-" + stage.removeprefix("locked-")]
+        elif stage == "review-keys":
+            names = ["review-primary", "review-secondary"]
+        elif stage == "review-disagreements":
+            names = ["review-keys", "locked-primary", "locked-secondary"]
+        elif stage == "review-labels":
+            names = ["review-disagreements"]
+        else:
+            names = ["review-labels"]
+        return {n: self.digests[n] for n in names}
+
+    def publish(self, stage, files):
+        if self.verify_only:
+            if self.read(stage) != files:
+                raise ValueError(
+                    f"Qualification evidence differs from recomputation at {stage}/{self.name}"
+                )
+            return
+        receipt = self.ledger._publish_node(
+            f"{stage}/{self.name}",
+            {**self.context, "parents": self.parents(stage)},
+            files,
+        )
+        self.digests[stage] = _hash(_json(receipt))
+
+    def read(self, stage):
+        directory = self.ledger.root / stage / self.name
+        raw = (directory / "receipt.json").read_bytes()
+        receipt = json.loads(raw)
+        metadata = {k: v for k, v in receipt.items() if k != "files"}
+        expected = dict(
+            schema_version=1,
+            stage=stage,
+            prepare_sha256=self.ledger.prepare_sha256,
+            **self.context,
+            parents=self.parents(stage),
+        )
+        if metadata != expected or set(receipt["files"]) != _FILES[stage]:
+            raise ValueError(
+                f"Invalid review lineage or payload inventory at {directory}"
+            )
+        self.digests[stage] = _hash(raw)
+        return {f: _verified(directory, f, d) for f, d in receipt["files"].items()}
+
+    def screened(self):
+        raw = _verified(
+            self.ledger.root / "screens" / self.name,
+            "screened.jsonl",
+            self.screen_receipt["files"]["screened.jsonl"],
+        )
+        return pl.read_ndjson(raw, infer_schema_length=None)
+
+
+def _labeled_screen(stage):
+    frame = stage.screened()
+    original = set(stage.prior.original_eligible)
+    rec = stage.screen_receipt
+    if rec["round"] == 1:
+        original.update(
+            frame.filter(
+                (pl.col("wave") == rec["wave"])
+                & (pl.col("round") == 1)
+                & pl.col("mechanically_eligible")
+            )["example_id"]
+        )
+    return frame.with_columns(
+        pl.col("example_id").is_in(original).alias("initial_eligible")
+    )
+
+
+def _combine(prior, new):
+    return _frame([*prior.to_dicts(), *new], JUDGED_SCHEMA)
+
+
+def _gather(ledger, latest, *, until=None, strict=False):
+    history = ReviewHistory()
+    if not latest:
+        return history
+    name, rec, digest = latest
+    chain = []
+    while name:
+        chain.append((name, rec, digest))
+        name = rec["previous_screen"]
+        if name:
+            digest = rec["parents"][f"screens/{name}"]
+            rec = json.loads(
+                _verified(ledger.root / "screens" / name, "receipt.json", digest)
+            )
+    for name, rec, digest in reversed(chain):
+        if name == until:
+            return history
+        if not (ledger.root / "qualifications" / name).is_dir():
+            if strict or until:
+                raise ValueError(f"Pending qualification for screen {name}")
+            break
+        stage = _Stage(ledger, name, rec, digest, history, verify_only=True)
+        _restore(stage)
+    if until:
+        raise ValueError("Requested review screen is absent from the verified history")
+    return history
+
+
+def _restore(stage):
+    prior = stage.prior
+    screen = _labeled_screen(stage)
+    _export_packets(stage, screen)
+    key, decisions, teams, diff = _lock_both(stage, None)
+    locked = stage.read("review-labels")
+    resolutions = _load_lines(locked["resolutions.jsonl"])
+    plans = _designs(stage, screen)
+    judged, handoff = _lock_labels(
+        stage, key, decisions, teams, resolutions, screen, plans
+    )
+    qualified = stage.read("qualifications")
+    checks = _load_lines(qualified["activities.jsonl"])
+    summary, audited = _finish(
+        stage, screen, plans, judged, handoff, checks, key, len(diff)
+    )
+    prior.judged = judged
+    changed = {r["code"] for r in checks}
+    prior.activities = _frame(
+        [
+            {**r, "activity_sha256": stage.digests["qualifications"]}
+            if r["code"] in changed
+            else r
+            for r in audited.iter_rows(named=True)
+        ]
+    )
+    prior.qualifications.append(summary)
+    prior.original_eligible.update(
+        screen.filter(pl.col("initial_eligible"))["example_id"]
+    )
+    prior.sequences[stage.name] = stage.screen_receipt["sequence"]
+    prior.evidence.append(
+        (f"qualifications/{stage.name}/receipt.json", stage.digests["qualifications"])
+    )
+
+
+def read_review_history(ledger, *, require_latest=False):
+    """Return verified completed tranches in screen order, including partial-run history."""
+    return _gather(ledger, ledger.latest_screen(), strict=require_latest)
+
+
+def review_state(ledger, latest):
+    history = _gather(ledger, latest)
+    if not history.qualifications:
+        return ReviewState()
+    last = history.qualifications[-1]
+    current = latest[0] in history.sequences
+    released = 1
+    repairs = ()
+    if current:
+        if last["decision"] == "pass":
+            released = max(int(w) for w in last["wave_rates"]) + 1
+        repairs = tuple(Repair(**r) for r in last["repairs"])
+    exact = (
+        history.judged.filter(pl.col("outcome") == "exact")["example_id"]
+        if history.judged.height
+        else []
+    )
+    return ReviewState(released, frozenset(exact), repairs, tuple(history.evidence))
+
+
+def _stage(ledger, wave, round_no, tranche):
+    name = _dispatch(wave, round_no, tranche)
+    latest = ledger.latest_screen()
+    prior = _gather(ledger, latest, until=name)
+    rec, digest = ledger.read_screen_receipt(wave, round_no, tranche)
+    return _Stage(ledger, name, rec, digest, prior)
+
+
+def export_review(ledger, wave, round_no, tranche):
+    with ledger._publication_lock():
+        stage = _stage(ledger, wave, round_no, tranche)
+        _export_packets(stage, stage.screened())
+
+
+def _export_packets(stage, screen):
+    ledger = stage.ledger
+    prior = stage.prior.judged
+    _joined(screen, prior)
+    seed = ledger.config["review_seed"]
+    key = build_review_key(
+        screen, set(prior["example_id"]) if prior.height else set(), seed=seed
+    )
+    refs = ledger.references.select("code", "kind", "locator", "text").sort(
+        "code", "kind", "locator"
+    )
+    if set(refs.filter(pl.col("kind") == "definition")["code"]) != set(
+        ledger.manifest["code"]
+    ):
+        raise ValueError("Incomplete reviewer codebook")
+    for phase, packet in zip(PASSES, packets(key, screen, seed=seed), strict=True):
+        stage.publish(
+            "review-" + phase,
+            {
+                "packet.jsonl": _records(packet.to_dicts()),
+                "codebook.jsonl": refs.write_ndjson().encode(),
+            },
+        )
+    stage.publish("review-keys", {"key.jsonl": _records(key.to_dicts())})
+
+
+def _reference_config(ledger):
+    return {
+        "reference_codes": set(ledger.manifest["code"]),
+        "reference_locators": set(ledger.references["locator"]),
+    }
+
+
+def _identity(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Missing reviewer identity")
+    return value.strip().casefold()
+
+
+def _valid_fields(row, required):
+    optional = {"model_version", "review_config"}
+    return (
+        required <= row.keys() <= required | optional
+        and (
+            "model_version" not in row
+            or isinstance(row["model_version"], str)
+            and row["model_version"].strip()
+        )
+        and ("review_config" not in row or isinstance(row["review_config"], dict))
+    )
+
+
+def _validate_pass(rows, packet, phase, config):
+    expected = {r["review_id"]: _text_digest(r["description"]) for r in packet}
+    if (
+        len(rows) != len(expected)
+        or {r.get("review_id") for r in rows} != expected.keys()
+    ):
+        raise ValueError(f"Incomplete or foreign {phase} judgments")
+    for r in rows:
+        if (
+            not _valid_fields(r, JUDGMENT)
+            or r["review_pass"] != phase
+            or r["description_sha256"] != expected[r["review_id"]]
+            or r["reference_locator"] not in config["reference_locators"]
+        ):
+            raise ValueError("Invalid blind pass, reference or description digest")
+        _identity(r["reviewer_id"])
+        _assignment(r, config)
+
+
+def lock_pass(ledger, wave, round_no, tranche, phase, path):
+    with ledger._publication_lock():
+        stage = _stage(ledger, wave, round_no, tranche)
+        packet = _load_lines(stage.read("review-" + phase)["packet.jsonl"])
+        rows = _load_lines(path.read_bytes())
+        _validate_pass(rows, packet, phase, _reference_config(ledger))
+        other = next(p for p in PASSES if p != phase)
+        if (ledger.root / ("locked-" + other) / stage.name).is_dir():
+            stage.read("review-" + other)
+            locked = _load_lines(stage.read("locked-" + other)["judgments.jsonl"])
+            if {_identity(r["reviewer_id"]) for r in rows} & {
+                _identity(r["reviewer_id"]) for r in locked
+            }:
+                raise ValueError("Passes require independent reviewer identities")
+        stage.publish(
+            "locked-" + phase,
+            {"judgments.jsonl": _records(sorted(rows, key=lambda r: r["review_id"]))},
+        )
+
+
+def _lock_both(stage, path):
+    packet = {}
+    by_phase = {}
+    external = _load_lines(path.read_bytes()) if path is not None else None
+    for phase in PASSES:
+        packet[phase] = _load_lines(stage.read("review-" + phase)["packet.jsonl"])
+        if external is None:
+            by_phase[phase] = _load_lines(
+                stage.read("locked-" + phase)["judgments.jsonl"]
+            )
+        else:
+            by_phase[phase] = [r for r in external if r.get("review_pass") == phase]
+        _validate_pass(
+            by_phase[phase], packet[phase], phase, _reference_config(stage.ledger)
+        )
+    if external is not None and len(external) != sum(
+        len(rows) for rows in by_phase.values()
+    ):
+        raise ValueError("Unexpected review pass")
+    teams = [{_identity(r["reviewer_id"]) for r in rows} for rows in by_phase.values()]
+    if teams[0] & teams[1]:
+        raise ValueError("Passes require independent reviewer identities")
+    if external is not None:
+        for phase in PASSES:
+            stage.publish(
+                "locked-" + phase,
+                {
+                    "judgments.jsonl": _records(
+                        sorted(by_phase[phase], key=lambda r: r["review_id"])
+                    )
+                },
+            )
+    key = _frame(_load_lines(stage.read("review-keys")["key.jsonl"]), KEY)
+    decisions = {r["review_id"]: r for rows in by_phase.values() for r in rows}
+    text = {r["review_id"]: r["description"] for r in packet["primary"]}
+    diff = []
+    for item in key.filter(pl.col("needs_second_review")).iter_rows(named=True):
+        a, b = (decisions[item[k]] for k in ("review_id", "second_review_id"))
+        if (a["assigned_code"] or None) != (b["assigned_code"] or None):
+            fields = ("assigned_code", "rationale", "reference_locator")
+            diff.append(
+                {
+                    "review_id": a["review_id"],
+                    "description": text[a["review_id"]],
+                    "primary": {f: a[f] for f in fields},
+                    "secondary": {f: b[f] for f in fields},
+                }
+            )
+    stage.publish("review-disagreements", {"packet.jsonl": _records(diff)})
+    return key, decisions, teams[0] | teams[1], diff
+
+
+def _designs(stage, screen):
+    plans = {}
+    for wave in sorted(set(screen["wave"])):
+        name = _dispatch(wave, 1, "initial")
+        directory = stage.ledger.root / "requests" / name
+        # The verified screen chain includes the original request for each wave.
+        receipt = json.loads((directory / "receipt.json").read_bytes())
+        plans.update(
+            json.loads(
+                _verified(directory, "design.json", receipt["files"]["design.json"])
+            )
+        )
+    return plans
+
+
+def _audit_handoff(stage, screen, judged, plans, new_ids):
+    indexed, reviewed = _joined(screen, judged)
+    old = {r["code"]: r for r in stage.prior.activities.to_dicts()}
+    eligible = defaultdict(list)
+    codes = set()
+    fields = (
+        "example_id",
+        "review_id",
+        "description",
+        "description_sha256",
+        "activity_id",
+        "activity_locators",
+        "format",
+        "slot",
+        "alternative_code",
+        "distinguishing_fact",
+        "contrast_locators",
+        "independent_exact",
+    )
+    for eid, r in indexed.items():
+        if (
+            _dispatch(r["wave"], r["round"], r["tranche"]) == stage.name
+            or eid in new_ids
+        ):
+            codes.add(r["code"])
+        if (
+            eid in reviewed
+            and r["active"]
+            and r["mechanically_eligible"]
+            and reviewed[eid]["outcome"] == "exact"
+        ):
+            eligible[r["code"]].append({k: reviewed[eid][k] for k in fields})
+    for c, check in old.items():
+        if {r["review_id"] for r in eligible[c]} != set(
+            check["review_ids"] + check["rejected_review_ids"]
+        ):
+            codes.add(c)
+    prior_boundaries = {rid for a in old.values() for rid in a["boundary_review_ids"]}
+    pairs = _pairs(reviewed.values(), prior_boundaries)
+    fresh_misses = {
+        reviewed[e]["review_id"]
+        for e in new_ids
+        if reviewed[e]["outcome"] == "different_code"
+    }
+    for pair in pairs:
+        if fresh_misses.intersection(pair["wrong_review_ids"]):
+            codes.update(pair["affected_codes"])
+    return {
+        c: {
+            "plan": plans[c],
+            "rows": sorted(eligible[c], key=lambda r: r["review_id"]),
+            "recurring_pairs": [
+                p for p in pairs if c in p["affected_codes"] and p["status"] == "open"
+            ],
+            "prior_audit": old.get(c),
+        }
+        for c in sorted(codes)
+    }
+
+
+def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
+    if any(_identity(r.get("resolver_id")) in teams for r in resolutions):
+        raise ValueError("Adjudicators require independent identities")
+    if any(not _valid_fields(r, RESOLUTION_FIELDS) for r in resolutions):
+        raise ValueError("Invalid adjudication fields")
+    assignments = reconcile(
+        key,
+        _frame(
+            [{k: r[k] for k in JUDGMENT_FIELDS} for r in decisions.values()],
+            dict.fromkeys(sorted(JUDGMENT_FIELDS), pl.String),
+        ),
+        _frame(resolutions, dict.fromkeys(sorted(RESOLUTION_FIELDS), pl.String)),
+        _reference_config(stage.ledger),
+    )
+    source = {r["example_id"]: r for r in screen.iter_rows(named=True)}
+    sequence = stage.screen_receipt["sequence"]
+    generation = {**stage.prior.sequences, stage.name: sequence}
+    evidence_order = {
+        path: (stage.prior.sequences[path.split("/")[1]], digest)
+        for path, digest in stage.prior.evidence
+    }
+    dispatched = {}
+    for w, n, tranche, sha in (
+        screen.select("wave", "round", "tranche", "request_sha256").unique().iter_rows()
+    ):
+        name = _dispatch(w, n, tranche)
+        request = json.loads(
+            _verified(stage.ledger.root / "requests" / name, "receipt.json", sha)
+        )
+        dispatched[name] = max(
+            (
+                evidence_order[path][0]
+                for path, digest in request["review_evidence"].items()
+                if path in evidence_order and evidence_order[path][1] == digest
+            ),
+            default=0,
+        )
+    judges = []
+    for item in key.iter_rows(named=True):
+        rid, sid = item["review_id"], item["second_review_id"]
+        row = source[item["example_id"]]
+        code = assignments[rid]
+        dispatch_name = _dispatch(row["wave"], row["round"], row["tranche"])
+        judges.append(
+            {
+                **item,
+                "assigned_code": code,
+                "outcome": _outcome(row["code"], code),
+                "description_sha256": decisions[rid]["description_sha256"],
+                "independent_exact": bool(
+                    sid
+                    and decisions[rid]["assigned_code"]
+                    == decisions[sid]["assigned_code"]
+                    == row["code"]
+                ),
+                "sequence": sequence,
+                "generated_sequence": generation[dispatch_name],
+                "dispatch_review_sequence": dispatched[dispatch_name],
+            }
+        )
+    # The receipt for these very rows will supply judgment_sha256 when read downstream.
+    working = _combine(
+        stage.prior.judged,
+        [
+            {**r, "judgment_sha256": stage.digests["review-disagreements"]}
+            for r in judges
+        ],
+    )
+    handoff = _audit_handoff(
+        stage, screen, working, plans, {r["example_id"] for r in judges}
+    )
+    stage.publish(
+        "review-labels",
+        {
+            "judged.jsonl": _records(judges),
+            "resolutions.jsonl": _records(
+                sorted(resolutions, key=lambda r: r["review_id"])
+            ),
+            "audit.json": _json(handoff),
+        },
+    )
+    return _combine(
+        stage.prior.judged,
+        [{**r, "judgment_sha256": stage.digests["review-labels"]} for r in judges],
+    ), handoff
+
+
+def _id_list(a, key):
+    values = a[key]
+    if (
+        not isinstance(values, list)
+        or any(not isinstance(v, str) or not v.strip() for v in values)
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError(f"Invalid {key} in activity audit")
+    return set(values)
+
+
+def _validate_checks(ledger, checks, handoff, screen):
+    if len(checks) != len(handoff) or {a.get("code") for a in checks} != handoff.keys():
+        raise ValueError(
+            "Activity audits must cover exactly the post-label handoff codes"
+        )
+    refs = _reference_locators(ledger.references)
+    generators = defaultdict(set)
+    for code, raw in screen.select("code", "generation_config").unique().iter_rows():
+        settings = json.loads(raw)
+        for key in ("worker_id", "generator_id", "designer_id", "agent_id"):
+            if isinstance(settings.get(key), str):
+                generators[code].add(_identity(settings[key]))
+    for a in checks:
+        c = a["code"]
+        if (
+            not _valid_fields(
+                {k: v for k, v in a.items() if k != "unsupported_alternatives"}, AUDIT
+            )
+            or a["independent_of_generation"] is not True
+            or _identity(a["auditor_id"]) in generators[c]
+        ):
+            raise ValueError(
+                "Expected independent activity audit and complete evidence fields"
+            )
+        if (
+            not isinstance(a["rationale"], str)
+            or not a["rationale"].strip()
+            or type(a["diversity_verified"]) is not bool
+        ):
+            raise ValueError("Missing activity rationale or diversity decision")
+        card = handoff[c]
+        plan = card["plan"]
+        live = {r["review_id"]: r for r in card["rows"]}
+        confirmed = _id_list(a, "review_ids")
+        rejected = _id_list(a, "rejected_review_ids")
+        if confirmed & rejected or confirmed | rejected != live.keys():
+            raise ValueError(
+                "Every exact row needs a positive or negative activity judgment"
+            )
+        if _id_list(a, "confirmed_activity_ids") != {
+            live[r]["activity_id"] for r in confirmed
+        }:
+            raise ValueError(
+                "Confirmed activities differ from their supporting exact reviews"
+            )
+        if a["scope_exception"] and (
+            a["scope_exception"] != plan.get("scope_exception")
+            or not plan.get("scope_exception_locators")
+        ):
+            raise ValueError("Unverified scope exception")
+        boundary = _id_list(a, "boundary_review_ids")
+        if not boundary <= confirmed or any(
+            not live[r]["independent_exact"] or live[r]["format"] != "close_code"
+            for r in boundary
+        ):
+            raise ValueError(
+                "Boundary evidence requires an independently exact close-code review"
+            )
+        overrides = a["corrective_contrasts"]
+        if not isinstance(overrides, list) or len(
+            {v["alternative_code"] for v in overrides}
+        ) != len(overrides):
+            raise ValueError("Expected distinct corrective alternatives")
+        for override in overrides:
+            if override in plan["contrasts"]:
+                continue
+            _validate_plan(
+                c, {**plan, "contrasts": [override, *plan["contrasts"][1:]]}, *refs
+            )
+        unsupported = (
+            _id_list(a, "unsupported_alternatives")
+            if "unsupported_alternatives" in a
+            else set()
+        )
+        alternatives = {
+            other for p in card["recurring_pairs"] for other in p["codes"] if other != c
+        }
+        if (
+            not unsupported <= alternatives
+            or unsupported & {k["alternative_code"] for k in overrides}
+            or any(live[r]["alternative_code"] in unsupported for r in boundary)
+        ):
+            raise ValueError(
+                "Unverified alternatives must name an open pair without confirmed boundary evidence"
+            )
+        for p in card["recurring_pairs"]:
+            other = next(v for v in p["codes"] if v != c)
+            if other not in unsupported and not any(
+                k["alternative_code"] == other for k in [*overrides, *plan["contrasts"]]
+            ):
+                raise ValueError(
+                    f"{c} needs an eligible cited corrective boundary for {other}"
+                )
+
+
+def _repairs(summary, activities, plans):
+    repairs = []
+    by_code = {r["code"]: r for r in activities.iter_rows(named=True)}
+    free = defaultdict(set)
+    for d in summary["quota_deficits"]:
+        free[d["code"]].add(d["slot"])
+        repairs.append(Repair(d["code"], d["slot"], "quota"))
+    used = defaultdict(set)
+    for p in summary["recurring_pairs"]:
+        boundary = {}
+        p["unverified_boundaries"] = {}
+        for c in p["affected_codes"]:
+            other = next(v for v in p["codes"] if v != c)
+            if other in (by_code[c].get("unsupported_alternatives") or []):
+                p["unverified_boundaries"][c] = by_code[c]["rationale"]
+                continue
+            contrasts = [*by_code[c]["corrective_contrasts"], *plans[c]["contrasts"]]
+            target = next(
+                (k for k in contrasts if k["alternative_code"] == other), None
+            )
+            # An earlier audit can preserve resolved evidence without restating an override.
+            if target is None:
+                if not p["resolution_review_ids"][c]:
+                    raise ValueError(f"Missing corrective boundary for {c}, {other}")
+            else:
+                boundary[c] = target
+            if p["resolution_review_ids"][c]:
+                continue
+            choices = {23, 24, 25} - used[c]
+            if choices:
+                slot = min(choices, key=lambda s: (s not in free[c], s))
+                used[c].add(slot)
+                if target in plans[c]["contrasts"]:
+                    repairs.append(
+                        Repair(
+                            c,
+                            slot,
+                            "confusion",
+                            contrast_index=plans[c]["contrasts"].index(target),
+                        )
+                    )
+                else:
+                    repairs.append(Repair(c, slot, "confusion", contrast=target))
+        p["boundaries"] = boundary
+        p["corrective_action"] = (
+            "Exclude mislabels and independently verify a fresh close-code description for each affected intended code."
+        )
+    for c, a in summary["activity_coverage"].items():
+        if a["passes"]:
+            continue
+        plan = plans[c]
+        activities_available = list(plan["activities"])
+        activity = next(
+            (v for v in activities_available if v not in a["confirmed_activity_ids"]),
+            activities_available[-1],
+        )
+        slot = min(range(1, 23), key=lambda s: (s not in free[c], s))
+        repairs.append(Repair(c, slot, "diversity", activity_id=activity))
+    return [asdict(r) for r in repairs]
+
+
+def qualify(
+    ledger, wave, round_no, tranche, judgments=None, resolutions=None, activities=None
+):
+    if activities is not None and resolutions is None:
+        raise ValueError("Activity qualification requires locked resolutions")
+    with ledger._publication_lock():
+        stage = _stage(ledger, wave, round_no, tranche)
+        key, decisions, teams, diff = _lock_both(stage, judgments)
+        if resolutions is None:
+            return "review-disagreements"
+        screen = _labeled_screen(stage)
+        plans = _designs(stage, screen)
+        results = _load_lines(resolutions.read_bytes())
+        judged, handoff = _lock_labels(
+            stage, key, decisions, teams, results, screen, plans
+        )
+        if activities is None:
+            return "review-labels"
+        checks = sorted(_load_lines(activities.read_bytes()), key=lambda a: a["code"])
+        summary, _ = _finish(
+            stage, screen, plans, judged, handoff, checks, key, len(diff)
+        )
+        return summary["decision"]
+
+
+def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
+    _validate_checks(stage.ledger, checks, handoff, screen)
+    combined = {r["code"]: r for r in stage.prior.activities.iter_rows(named=True)}
+    combined.update({r["code"]: r for r in checks})
+    audited = _frame(list(combined.values()))
+    summary = qualify_wave(screen, judged, audited, wave=stage.screen_receipt["wave"])
+    summary["repairs"] = _repairs(summary, audited, plans)
+    summary.update(
+        dispatch=stage.name,
+        sequence=stage.screen_receipt["sequence"],
+        new_primary_reviews=key.height,
+        secondary_reviews=sum(key["needs_second_review"]),
+        disagreements=disagreements,
+        adjudications=disagreements,
+    )
+    stage.publish(
+        "qualifications",
+        {"activities.jsonl": _records(checks), "summary.json": _json(summary)},
+    )
+    return summary, audited
