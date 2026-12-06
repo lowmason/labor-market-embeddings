@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "synthetic-naics-scale-2022",
+  "prompt_revision": "scale-v1",
+  "code_count": 1012,
+  "sector_count": 20,
+  "pilot_code_count": 24,
+  "eligible_index_count": 13318,
+  "wave_size": 100,
+  "opening_wave_requires_all_sectors": true,
+  "wave_order": "sector_round_robin_low_index_support_first",
+  "format_quotas": {
+    "short_phrase": 8,
+    "compact_description": 9,
+    "owner_style": 5,
+    "close_code": 3
+  },
+  "first_round_requests_per_code": 25,
+  "replacement_rounds": 2,
+  "replacement_attempts_per_code_per_round": 5,
+  "request_ceiling": 35420,
+  "primary_review_scope": "all_mechanically_eligible",
+  "review_seed": 20221205,
+  "second_review_format": "close_code",
+  "second_review_non_close_per_code_per_pass": 1,
+  "mechanical_yield_floor": 0.8,
+  "exact_label_floor": 0.9,
+  "exact_label_format_floor": 0.8,
+  "first_round_gate_failure": "stop_later_waves",
+  "near_copy_threshold": 0.9,
+  "style_guidance": "Use concise, concrete wording about the work or product, as in the aggregate New York DBE profile. Use natural sentences for owner-style entries. Omit names and certifications.",
+  "pilot": {
+    "attempt": 2,
+    "source_config_sha256": "ac01c84780b017c5240962319f5ab6c9ee723e1f34ab9593d80bce2d603086be",
+    "report_sha256": "6a595ac6e09092b9f030e6fc01c8c9a175206c7ed754005cb9a714cd315927dc",
+    "report_receipt_sha256": "65432f811f92aacfbe7ced635a6ded07ead2bfcc4ee03453c1854f1dfa88cfcd"
+  }
+}
