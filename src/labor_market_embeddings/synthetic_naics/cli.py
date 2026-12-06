@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -338,11 +339,18 @@ def _artifact_set(directory, parent_hash, files, metadata=None):
 def verified_review(run):
     """Load the private key and screened ledger after checking both packet mappings."""
     _, _, prepare_hash = _requests(run)
-    screening = run / "screening"
-    raw = (screening / "receipt.json").read_bytes()
-    screen_receipt = json.loads(raw)
     directory = run / "review"
     receipt = json.loads((directory / "receipt.json").read_bytes())
+    revision = receipt["screening_revision"]
+    screening = screening_directory(run, revision)
+    raw = (screening / "receipt.json").read_bytes()
+    screen_receipt = json.loads(raw)
+    if revision and (
+        screen_receipt["base_screening_sha256"]
+        != _hash((run / "screening/receipt.json").read_bytes())
+        or screen_receipt["files"]["collision_resolutions.json"] != revision
+    ):
+        raise ValueError("Invalid adjudicated screening lineage")
     if (
         screen_receipt["parent_receipt_sha256"] != prepare_hash
         or receipt["parent_receipt_sha256"] != _hash(raw)
@@ -434,6 +442,33 @@ def _yield_table(screened):
     return totals.join(counts, on=groups).sort(*groups, "rejection_reasons")
 
 
+def screening_directory(run, revision):
+    if revision is None:
+        return run / "screening"
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
+        raise ValueError("Invalid screening revision")
+    return run / "screening-revisions" / revision
+
+
+def _publish_screening(
+    directory, parent, screened, decisions, role_counts, role_digest, metadata
+):
+    buffer = io.BytesIO()
+    screened.write_parquet(buffer)
+    pending = comparison_receipt(screened, role_counts, role_table_sha256=role_digest)
+    return _artifact_set(
+        directory,
+        parent,
+        {
+            "candidates.parquet": buffer.getvalue(),
+            "yield.csv": _yield_table(screened).write_csv().encode(),
+            "collision_resolutions.json": decisions,
+            "index_comparison.json": _json(pending),
+        },
+        metadata,
+    )
+
+
 def _sample(args):
     run = args.run_dir
     chain = _rounds(run)
@@ -447,25 +482,51 @@ def _sample(args):
         raise ValueError("Unexpected reference kind in eligible projection")
     history, batches = _candidate_history(chain)
     choices, decisions = _resolutions(args.collision_resolutions)
-    screened = screen_candidates(history, refs, resolutions=choices)
-    buffer = io.BytesIO()
-    screened.write_parquet(buffer)
+    revision = _hash(decisions) if choices else None
+    if (run / "review").is_dir():
+        frozen = json.loads((run / "review/receipt.json").read_bytes())[
+            "screening_revision"
+        ]
+        if args.collision_resolutions and revision != frozen:
+            raise ValueError(
+                "The review packet is frozen against a different screening revision"
+            )
+        if frozen and not args.collision_resolutions:
+            decisions = _verified(
+                screening_directory(run, frozen), "collision_resolutions.json", frozen
+            )
+            choices = {
+                r["normalized_text"]: r["selected_example_id"]
+                for r in json.loads(decisions)
+            }
+            revision = frozen
     role_counts = {
         k: conf["sources"]["index_roles"]["counts"][k] for k in ("validation", "test")
     }
     role_digest = conf["sources"]["index_roles"]["sha256"]
-    pending = comparison_receipt(screened, role_counts, role_table_sha256=role_digest)
-    screening_hash = _artifact_set(
-        run / "screening",
+    screened = screen_candidates(history, refs)
+    screening_hash = _publish_screening(
+        screening_directory(run, None),
         parent,
-        {
-            "candidates.parquet": buffer.getvalue(),
-            "yield.csv": _yield_table(screened).write_csv().encode(),
-            "collision_resolutions.json": decisions,
-            "index_comparison.json": _json(pending),
-        },
+        screened,
+        b"[]\n",
+        role_counts,
+        role_digest,
         {"batch_receipts": batches},
     )
+    if revision:
+        directory = screening_directory(run, revision)
+        directory.parent.mkdir(exist_ok=True)
+        screened = screen_candidates(history, refs, resolutions=choices)
+        screening_hash = _publish_screening(
+            directory,
+            parent,
+            screened,
+            decisions,
+            role_counts,
+            role_digest,
+            {"batch_receipts": batches, "base_screening_sha256": screening_hash},
+        )
     if args.comparison_receipt:
         evidence = comparison_receipt(
             screened,
@@ -473,8 +534,14 @@ def _sample(args):
             json.loads(args.comparison_receipt.read_bytes()),
             role_table_sha256=role_digest,
         )
+        comparison_dir = (
+            run / "index-comparison-revisions" / revision
+            if revision
+            else run / "index-comparison"
+        )
+        comparison_dir.parent.mkdir(exist_ok=True)
         _artifact_set(
-            run / "index-comparison",
+            comparison_dir,
             screening_hash,
             {"index_comparison.json": _json(evidence)},
         )
@@ -497,7 +564,7 @@ def _sample(args):
             "references.csv": refs.write_csv().encode(),
             "instructions.txt": instructions.encode(),
         },
-        {"seed": REVIEW_SEED},
+        {"seed": REVIEW_SEED, "screening_revision": revision},
     )
 
 

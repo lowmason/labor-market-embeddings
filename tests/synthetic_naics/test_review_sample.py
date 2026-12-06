@@ -69,9 +69,8 @@ def test_sample_refuses_missing_format_even_with_six_eligible():
         draw_review_sample(rows, seed=42, prior_reviewed_texts=set())
 
 
-def test_sample_publication_verifies_history_and_survives_deficit(
-    tmp_path, monkeypatch
-):
+@pytest.fixture
+def prepared_batches(tmp_path, monkeypatch):
     import json
     from pathlib import Path
 
@@ -139,6 +138,15 @@ def test_sample_publication_verifies_history_and_survives_deficit(
             ]
         )
 
+    return cli, prepare, ingest, code, carried, codes
+
+
+def test_sample_publication_verifies_history_and_survives_deficit(
+    tmp_path, prepared_batches
+):
+    import json
+
+    cli, prepare, ingest, code, carried, codes = prepared_batches
     run, retry = tmp_path / "one", tmp_path / "two"
     prepare(run)
     descriptions = [f"Fabricated operation number {n}" for n in range(25)]
@@ -205,3 +213,52 @@ def test_sample_publication_verifies_history_and_survives_deficit(
     receipt_path.write_text(json.dumps(receipt | {"origin_attempt": 99}))
     with pytest.raises(ValueError, match="lineage"):
         cli.main(["sample", "--run-dir", str(retry)])
+
+
+def test_adjudicate_infeasible_screening_without_overwriting_initial_yield(
+    tmp_path, prepared_batches
+):
+    import json
+
+    cli, prepare, ingest, code, carried, _ = prepared_batches
+    run = tmp_path / "pilot"
+    prepare(run)
+    rows = pl.read_ndjson(run / "requests.jsonl").filter(pl.col("code") == code)
+    choice = rows.filter(pl.col("format") == "close_code")["example_id"][0]
+    ingest(
+        run,
+        [
+            "collision message" if fmt == "close_code" else f"First activity {slot}"
+            for fmt, slot in rows.select("format", "slot").iter_rows()
+        ],
+    )
+    ingest(
+        run,
+        ["collision message", *(f"Second activity {n}" for n in range(24))],
+        batch=carried,
+    )
+    args = ["sample", "--run-dir", str(run)]
+    with pytest.raises(ValueError, match=f"{code}.*close_code"):
+        cli.main(args)
+    initial_yield = (run / "screening/yield.csv").read_bytes()
+    initial_receipt = (run / "screening/receipt.json").read_bytes()
+    path = tmp_path / "resolutions.csv"
+    header = "normalized_text,selected_example_id,rationale\n"
+    path.write_text(header + f"collision message,{choice},grounded activity\n")
+    cli.main([*args, "--collision-resolutions", str(path)])
+    cli.main([*args, "--collision-resolutions", str(path)])
+    cli.main(args)
+    key, screened = cli.verified_review(run)
+    assert choice in key["example_id"]
+    assert screened.filter(pl.col("example_id") == choice)[
+        "mechanically_eligible"
+    ].item()
+    assert (run / "screening/yield.csv").read_bytes() == initial_yield
+    assert (run / "screening/receipt.json").read_bytes() == initial_receipt
+    packet = (run / "review/receipt.json").read_bytes()
+    revision = json.loads(packet)["screening_revision"]
+    assert (run / "screening-revisions" / revision / "receipt.json").is_file()
+    path.write_text(header + "collision message,,exclude all\n")
+    with pytest.raises(ValueError, match="frozen"):
+        cli.main([*args, "--collision-resolutions", str(path)])
+    assert (run / "review/receipt.json").read_bytes() == packet
