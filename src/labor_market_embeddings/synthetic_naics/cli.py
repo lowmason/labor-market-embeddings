@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import shutil
 from pathlib import Path
@@ -11,6 +12,8 @@ import polars as pl
 
 from .generate import build_requests, import_responses
 from .inputs import load_eligible_inputs
+from .review import REVIEW_SEED, draw_review_sample, packets
+from .screen import comparison_receipt, normalize, screen_candidates
 
 
 def _json(value):
@@ -64,6 +67,7 @@ def _check_revision(config, prior_config, replaced, requests, previous):
 
     if not quotas(requests).equals(quotas(previous)):
         raise ValueError("Revision changed per-code format quotas")
+
     def effective_plan(design, code):
         return {"prompt_revision": design["prompt_revision"], **design["cohort"][code]}
 
@@ -226,6 +230,277 @@ def _ingest(args):
         _publish(stage, root / code)
 
 
+def _rounds(run):
+    chain = []
+    seen = set()
+    while run:
+        path = run.resolve()
+        if path in seen:
+            raise ValueError("Cyclic prepare lineage")
+        seen.add(path)
+        receipt, requests, digest = _requests(path)
+        if chain:
+            child = chain[-1][1]
+            if (
+                child["previous_receipt_sha256"] != digest
+                or child["attempt"] != receipt["attempt"] + 1
+                or child["pilot_id"] != receipt["pilot_id"]
+            ):
+                raise ValueError("Invalid previous prepare lineage")
+        chain.append((path, receipt, requests, digest))
+        run = Path(receipt["previous_run"]) if receipt["previous_run"] else None
+    return list(reversed(chain))
+
+
+def _candidate_history(chain):
+    origins = {}
+    versions = {}
+    batches = {}
+    active_ids = set(chain[-1][2]["example_id"])
+    for path, receipt, requests, digest in chain:
+        for code, record in receipt["batches"].items():
+            attempt = record["origin_attempt"]
+            subset = requests.filter(pl.col("code") == code)
+            subset_hash = _hash(subset.write_ndjson().encode())
+            if attempt == receipt["attempt"]:
+                origins[(code, attempt)] = (digest, subset_hash)
+            parent = _origin_parent(record, digest)
+            if (
+                origins.get((code, attempt)) != (parent, subset_hash)
+                or record["example_ids"] != subset["example_id"].to_list()
+            ):
+                raise ValueError(f"Invalid prepare batch lineage for {code}")
+            directory = path / "batches" / code
+            if not directory.exists() and path != chain[-1][0]:
+                continue
+            raw = (directory / "receipt.json").read_bytes()
+            batch = json.loads(raw)
+            if (
+                batch["schema_version"] != 1
+                or batch["batch_id"] != code
+                or batch["origin_attempt"] != attempt
+                or batch["parent_receipt_sha256"] != parent
+                or batch["request_subset_sha256"] != subset_hash
+                or batch["attempted"] != subset.height
+                or batch["prompt_revision"] != record["prompt_revision"]
+            ):
+                raise ValueError(f"Invalid candidate lineage for {code}")
+            files = batch["files"]
+            responses = _verified(
+                directory, "responses.jsonl", files["responses.jsonl"]
+            )
+            candidates = _verified(
+                directory, "candidates.jsonl", files["candidates.jsonl"]
+            )
+            expected = import_responses(
+                subset,
+                pl.read_ndjson(responses, infer_schema_length=None),
+                model_version=batch["model_version"],
+                generation_config=batch["generation_config"],
+            )
+            if expected.write_ndjson().encode() != candidates:
+                raise ValueError(
+                    f"Candidate ledger differs from verified responses for {code}"
+                )
+            batch_key = f"{attempt}/{code}"
+            if batches.setdefault(batch_key, _hash(raw)) != _hash(raw):
+                raise ValueError(f"Conflicting receipts for carried batch {code}")
+            for row in expected.iter_rows(named=True):
+                eid = row["example_id"]
+                versions[eid] = dict(
+                    row, active=eid in active_ids, origin_attempt=attempt
+                )
+    if not active_ids <= versions.keys():
+        raise ValueError("Incomplete active inventory")
+    return pl.DataFrame(list(versions.values()), infer_schema_length=None).sort(
+        "example_id"
+    ), batches
+
+
+def _artifact_set(directory, parent_hash, files, metadata=None):
+    receipt = {
+        "schema_version": 1,
+        "parent_receipt_sha256": parent_hash,
+        "files": {name: _hash(data) for name, data in files.items()},
+        **(metadata or {}),
+    }
+    with TemporaryDirectory(dir=directory.parent) as tmp:
+        stage = Path(tmp) / "publication"
+        stage.mkdir()
+        for name, data in files.items():
+            (stage / name).write_bytes(data)
+        payload = _json(receipt)
+        (stage / "receipt.json").write_bytes(payload)
+        _publish(stage, directory)
+    return _hash(payload)
+
+
+def verified_review(run):
+    """Load the private key and screened ledger after checking both packet mappings."""
+    _, _, prepare_hash = _requests(run)
+    screening = run / "screening"
+    raw = (screening / "receipt.json").read_bytes()
+    screen_receipt = json.loads(raw)
+    directory = run / "review"
+    receipt = json.loads((directory / "receipt.json").read_bytes())
+    if (
+        screen_receipt["parent_receipt_sha256"] != prepare_hash
+        or receipt["parent_receipt_sha256"] != _hash(raw)
+        or receipt["seed"] != REVIEW_SEED
+    ):
+        raise ValueError("Invalid review lineage")
+    screened = pl.read_parquet(
+        _verified(
+            screening,
+            "candidates.parquet",
+            screen_receipt["files"]["candidates.parquet"],
+        )
+    )
+    files = {
+        name: _verified(directory, name, receipt["files"][name])
+        for name in (
+            "primary.csv",
+            "secondary.csv",
+            "private_key.csv",
+            "references.csv",
+            "instructions.txt",
+        )
+    }
+    key = pl.read_csv(
+        files["private_key.csv"],
+        schema_overrides={
+            "review_id": pl.String,
+            "second_review_id": pl.String,
+            "example_id": pl.String,
+            "needs_second_review": pl.Boolean,
+        },
+    )
+    eligible = screened.filter(pl.col("active") & pl.col("mechanically_eligible"))
+    if (
+        key["example_id"].n_unique() != key.height
+        or not set(key["example_id"]) <= set(eligible["example_id"])
+        or not key["needs_second_review"].equals(key["second_review_id"].is_not_null())
+    ):
+        raise ValueError("Invalid private key membership")
+    for name, expected in zip(
+        ("primary.csv", "secondary.csv"),
+        packets(key, eligible, seed=REVIEW_SEED),
+        strict=True,
+    ):
+        if files[name] != expected.write_csv().encode():
+            raise ValueError("Blind packet differs from the private key")
+    return key, screened
+
+
+def _prior_texts(chain):
+    reviewed = set()
+    for path, _, _, _ in chain:
+        if (path / "review").is_dir():
+            key, screened = verified_review(path)
+            reviewed.update(key.join(screened, on="example_id")["normalized_text"])
+    return reviewed
+
+
+def _resolutions(path):
+    if path is None:
+        return {}, b"[]\n"
+    rows = pl.read_csv(path, infer_schema=False)
+    if set(rows.columns) != {"normalized_text", "selected_example_id", "rationale"}:
+        raise ValueError("Invalid collision resolution columns")
+    choices = {}
+    for row in rows.iter_rows(named=True):
+        key = row["normalized_text"]
+        if (
+            not key
+            or normalize(key) != key
+            or key in choices
+            or not (row["rationale"] or "").strip()
+        ):
+            raise ValueError("Invalid collision resolution or missing rationale")
+        choices[key] = row["selected_example_id"]
+    return choices, _json(rows.sort("normalized_text").to_dicts())
+
+
+def _yield_table(screened):
+    groups = ["origin_attempt", "active", "code", "format"]
+    totals = screened.group_by(groups).agg(
+        pl.len().alias("attempted"),
+        pl.col("mechanically_eligible").sum().alias("eligible"),
+    )
+    reasons = screened.explode("rejection_reasons").with_columns(
+        pl.col("rejection_reasons").fill_null("none")
+    )
+    counts = reasons.group_by(*groups, "rejection_reasons").len(name="reason_count")
+    return totals.join(counts, on=groups).sort(*groups, "rejection_reasons")
+
+
+def _sample(args):
+    run = args.run_dir
+    chain = _rounds(run)
+    _, receipt, _, parent = chain[-1]
+    conf = json.loads(_verified(run, "config.json", receipt["config_sha256"]))
+    refs = load_eligible_inputs(
+        *(Path(receipt["input_paths"][k]) for k in ("descriptions", "index", "roles")),
+        conf,
+    )
+    if not set(refs["kind"]) <= {"title", "definition", "index"}:
+        raise ValueError("Unexpected reference kind in eligible projection")
+    history, batches = _candidate_history(chain)
+    choices, decisions = _resolutions(args.collision_resolutions)
+    screened = screen_candidates(history, refs, resolutions=choices)
+    buffer = io.BytesIO()
+    screened.write_parquet(buffer)
+    role_counts = {
+        k: conf["sources"]["index_roles"]["counts"][k] for k in ("validation", "test")
+    }
+    role_digest = conf["sources"]["index_roles"]["sha256"]
+    pending = comparison_receipt(screened, role_counts, role_table_sha256=role_digest)
+    screening_hash = _artifact_set(
+        run / "screening",
+        parent,
+        {
+            "candidates.parquet": buffer.getvalue(),
+            "yield.csv": _yield_table(screened).write_csv().encode(),
+            "collision_resolutions.json": decisions,
+            "index_comparison.json": _json(pending),
+        },
+        {"batch_receipts": batches},
+    )
+    if args.comparison_receipt:
+        evidence = comparison_receipt(
+            screened,
+            role_counts,
+            json.loads(args.comparison_receipt.read_bytes()),
+            role_table_sha256=role_digest,
+        )
+        _artifact_set(
+            run / "index-comparison",
+            screening_hash,
+            {"index_comparison.json": _json(evidence)},
+        )
+    key = draw_review_sample(
+        screened, seed=REVIEW_SEED, prior_reviewed_texts=_prior_texts(chain[:-1])
+    )
+    primary, secondary = packets(key, screened, seed=REVIEW_SEED)
+    instructions = (
+        "Review independently with the supplied Census 2022 reference file. Record review_id, "
+        "your stable reviewer_id, your best six-digit code or a broader/ambiguous judgment, "
+        "a short rationale and the cited Census locator. The two passes require distinct reviewers.\n"
+    )
+    _artifact_set(
+        run / "review",
+        screening_hash,
+        {
+            "private_key.csv": key.write_csv().encode(),
+            "primary.csv": primary.write_csv().encode(),
+            "secondary.csv": secondary.write_csv().encode(),
+            "references.csv": refs.write_csv().encode(),
+            "instructions.txt": instructions.encode(),
+        },
+        {"seed": REVIEW_SEED},
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -241,6 +516,11 @@ def main(argv=None):
     ingest.add_argument("--batch-id", required=True)
     ingest.add_argument("--model-version", required=True)
     ingest.set_defaults(action=_ingest)
+    sample = commands.add_parser("sample")
+    sample.add_argument("--run-dir", type=Path, required=True)
+    sample.add_argument("--collision-resolutions", type=Path)
+    sample.add_argument("--comparison-receipt", type=Path)
+    sample.set_defaults(action=_sample)
     args = parser.parse_args(argv)
     args.action(args)
 

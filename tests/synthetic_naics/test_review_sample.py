@@ -1,0 +1,170 @@
+import polars as pl
+import pytest
+
+from labor_market_embeddings.synthetic_naics.review import draw_review_sample, packets
+
+FORMATS = ("short_phrase", "compact_description", "owner_style", "close_code")
+
+
+def inventory():
+    return pl.DataFrame(
+        [
+            {
+                "code": str(111111 + c),
+                "format": fmt,
+                "example_id": f"{c}-{fmt}-{n}",
+                "normalized_text": f"{c} {fmt} {n}",
+                "description": f"{c} {fmt} {n}",
+                "activity_id": n,
+                "active": True,
+                "mechanically_eligible": True,
+            }
+            for c in range(24)
+            for fmt in FORMATS
+            for n in range(4)
+        ]
+    )
+
+
+def test_sample_is_seeded_blind_and_stratified():
+    rows = inventory()
+    key = draw_review_sample(rows, seed=42, prior_reviewed_texts=set())
+    assert key.equals(
+        draw_review_sample(rows.reverse(), seed=42, prior_reviewed_texts=set())
+    )
+    joined = key.join(rows, on="example_id")
+    for group in joined.partition_by("code"):
+        assert group.height == 6 and set(group["format"]) == set(FORMATS)
+        assert group["activity_id"].n_unique() == 4
+        assert group.filter(pl.col("format") == "close_code")[
+            "needs_second_review"
+        ].all()
+        assert (
+            group.filter(
+                (pl.col("format") != "close_code") & pl.col("needs_second_review")
+            ).height
+            == 1
+        )
+    first, second = packets(key, rows, seed=42)
+    assert first.columns == second.columns == ["review_id", "description"]
+    assert first.height == 144 and second.height == key["needs_second_review"].sum()
+    assert set(first["review_id"]).isdisjoint(second["review_id"])
+    excluded = joined["normalized_text"][0]
+    retry = draw_review_sample(rows, seed=42, prior_reviewed_texts={excluded})
+    assert excluded not in retry.join(rows, on="example_id")["normalized_text"]
+
+
+def test_sample_refuses_missing_format_even_with_six_eligible():
+    rows = inventory().with_columns(
+        (pl.col("format") != "owner_style").alias("mechanically_eligible")
+    )
+    with pytest.raises(ValueError, match="111111.*owner_style"):
+        draw_review_sample(rows, seed=42, prior_reviewed_texts=set())
+
+
+def test_sample_publication_verifies_history_and_survives_deficit(
+    tmp_path, monkeypatch
+):
+    import json
+    from pathlib import Path
+
+    from labor_market_embeddings.synthetic_naics import cli
+
+    config = json.loads(Path("config/synthetic_naics_pilot.json").read_text())
+    code = "311811"
+    carried = "311812"
+    config["cohort"] = {k: config["cohort"][k] for k in (code, carried)}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config))
+    codes = [
+        *config["cohort"],
+        *(
+            r["alternative_code"]
+            for plan in config["cohort"].values()
+            for r in plan["contrasts"]
+        ),
+    ]
+    refs = pl.DataFrame(
+        [(c, "definition", "Test reference " + c, c) for c in sorted(set(codes))],
+        schema=["code", "kind", "text", "locator"],
+        orient="row",
+    )
+    monkeypatch.setattr(cli, "load_eligible_inputs", lambda *args: refs)
+
+    def prepare(run, *extra):
+        cli.main(
+            [
+                "prepare",
+                "--descriptions",
+                "d",
+                "--index",
+                "i",
+                "--roles",
+                "r",
+                "--config",
+                str(config_path),
+                "--run-dir",
+                str(run),
+                *extra,
+            ]
+        )
+
+    def ingest(run, descriptions, batch=code):
+        req = pl.read_ndjson(run / "requests.jsonl").filter(pl.col("code") == batch)
+        raw = req.select("example_id").with_columns(
+            pl.Series("description", descriptions),
+            pl.lit("generated").alias("response_status"),
+        )
+        raw.write_ndjson(tmp_path / "raw")
+        cli.main(
+            [
+                "ingest",
+                "--responses",
+                str(tmp_path / "raw"),
+                "--run-dir",
+                str(run),
+                "--generation-config",
+                str(config_path),
+                "--batch-id",
+                batch,
+                "--model-version",
+                "test",
+            ]
+        )
+
+    run, retry = tmp_path / "one", tmp_path / "two"
+    prepare(run)
+    descriptions = [f"Fabricated operation number {n}" for n in range(25)]
+    ingest(run, descriptions)
+    ingest(run, [f"Different code and slot {n}" for n in range(25)], batch=carried)
+    for _ in range(2):
+        cli.main(["sample", "--run-dir", str(run)])
+    assert pl.read_csv(run / "review/primary.csv").height == 12
+    assert set(
+        pl.read_csv(run / "review/references.csv", infer_schema=False)["code"]
+    ) == set(codes)
+    key, screened = cli.verified_review(run)
+    assert key.height == 12 and screened.height == 50
+    prepare(retry, "--previous-run", str(run), "--replace-codes", code)
+    ingest(retry, ["Duplicate phrase"] * 25)
+    with pytest.raises(ValueError, match=code):
+        cli.main(["sample", "--run-dir", str(retry)])
+    history = pl.read_parquet(retry / "screening/candidates.parquet")
+    assert history.height == 75 and history["active"].sum() == 50
+    assert (retry / "screening/yield.csv").exists() and not (retry / "review").exists()
+    fresh = tmp_path / "fresh"
+    prepare(fresh, "--previous-run", str(run), "--replace-codes", code)
+    ingest(fresh, descriptions)
+    cli.main(["sample", "--run-dir", str(fresh)])
+    prior_packet = pl.read_csv(run / "review/primary.csv", infer_schema=False)
+    new_packet = pl.read_csv(fresh / "review/primary.csv", infer_schema=False)
+    assert set(prior_packet["description"]).isdisjoint(new_packet["description"])
+    key_path = fresh / "review/private_key.csv"
+    key_path.write_text(key_path.read_text().replace("true", "false"))
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        cli.verified_review(fresh)
+    receipt_path = run / "batches" / code / "receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt_path.write_text(json.dumps(receipt | {"origin_attempt": 99}))
+    with pytest.raises(ValueError, match="lineage"):
+        cli.main(["sample", "--run-dir", str(retry)])
