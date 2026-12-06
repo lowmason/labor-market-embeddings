@@ -28,6 +28,7 @@
   "exact_label_format_floor": 0.8,
   "first_round_gate_failure": "stop_later_waves",
   "near_copy_threshold": 0.9,
+  "activity_design_guidance": "- Plan at least two substantive activities for each code. Prefer three when the eligible sources support them. Distinguish the activities by the work or output.\n- Assign a stable ID to each activity. In activity_locators, cite an eligible definition or index locator for the intended code. Use index locators from the examples or training roles. Use definition locators alone when the code has no eligible index entries.\n- For a single-activity scope exception, give a cited reason in scope_exception. Record the eligible source locators in scope_exception_locators.\n- Plan exactly three close-code contrasts. For each contrast, identify the activity and the alternative code. State the fact that distinguishes the intended activity from the alternative. In source_locators, cite the intended activity evidence and an eligible definition for the alternative code.",
   "style_guidance": "Use concise, concrete wording about the work or product, as in the aggregate New York DBE profile. Use natural sentences for owner-style entries. Omit names and certifications.",
   "pilot": {
     "attempt": 2,

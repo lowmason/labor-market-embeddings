@@ -6,10 +6,23 @@ import pytest
 from test_inputs import digest, write_roles, write_workbook
 
 from labor_market_embeddings.synthetic_naics import scale_cli
+from labor_market_embeddings.synthetic_naics.generate import build_requests
 from labor_market_embeddings.synthetic_naics.scale_design import (
     build_manifest,
     validate_design,
 )
+
+
+def test_scale_config_pins_activity_design_guidance():
+    config = json.loads(scale_cli.SCALE_CONFIG.read_bytes())
+    guidance = config["activity_design_guidance"].lower()
+
+    assert "at least two substantive activities" in guidance
+    assert "prefer three" in guidance
+    assert "single-activity scope exception" in guidance and "cited reason" in guidance
+    assert "activity_locators" in guidance and "scope_exception_locators" in guidance
+    assert "alternative" in guidance and "source_locators" in guidance
+    assert guidance != config["style_guidance"].lower()
 
 
 def _references(codes, index_counts=None):
@@ -213,6 +226,30 @@ def test_design_preserves_renderable_activity_metadata(design_inputs):
 
     assert validated == design
     assert validate_design(manifest, references, validated, wave=1) == validated
+
+
+def test_definition_only_design_renders_through_pilot_requests():
+    references = _references(["110001", "110002", "110003"], {"110002": 1, "110003": 1})
+    manifest = build_manifest(references, set(), _settings(3, 1, 0, wave_size=1))
+    definition = "definitions!110001"
+    plan = _plan()
+    plan["activity_locators"]["b"] = [definition]
+    plan["contrasts"][1]["source_locators"] = [definition, "definitions!110002"]
+
+    cohort = validate_design(manifest, references, {"110001": plan}, wave=1)
+    requests = build_requests(
+        references,
+        {"cohort": cohort, "prompt_revision": "scale-fixture-v1"},
+        pilot_id="scale-fixture",
+        attempt=1,
+    )
+
+    assert requests.height == 25
+    for locators, prompt in requests.select("source_locators", "prompt").iter_rows():
+        assert definition in locators
+        assert all(not locator.startswith("index!") for locator in locators)
+        assert "110001 definition: Fictional definition" in prompt
+        assert "110001 index:" not in prompt
 
 
 def _write_json(path, data):
