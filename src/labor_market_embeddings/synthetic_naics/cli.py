@@ -13,7 +13,16 @@ import polars as pl
 
 from .generate import build_requests, import_responses
 from .inputs import load_eligible_inputs
-from .review import REVIEW_SEED, draw_review_sample, packets
+from .review import (
+    REVIEW_SEED,
+    confusion_followup,
+    draw_review_sample,
+    grouped_yield,
+    packets,
+    reconcile,
+    score_review,
+    yield_counts,
+)
 from .screen import comparison_receipt, normalize, screen_candidates
 
 
@@ -569,6 +578,131 @@ def _sample(args):
     )
 
 
+def _first_yield(chain, screened, references):
+    first, _, _, prepare_hash = chain[0]
+    if len(chain) == 1:
+        frame = screened
+    elif (first / "review").is_dir():
+        _, frame = verified_review(first)
+    elif (first / "screening/receipt.json").exists():
+        directory = first / "screening"
+        receipt = json.loads((directory / "receipt.json").read_bytes())
+        if receipt["parent_receipt_sha256"] != prepare_hash:
+            raise ValueError("Invalid initial screening lineage")
+        frame = pl.read_parquet(
+            _verified(
+                directory, "candidates.parquet", receipt["files"]["candidates.parquet"]
+            )
+        )
+    else:
+        history, _ = _candidate_history(chain[:1])
+        frame = screen_candidates(history, references)
+    rows = frame.filter(pl.col("active")).to_dicts()
+    return {**yield_counts(rows), "by_attempt_code_format": grouped_yield(rows)}
+
+
+def _earlier_confusions(chain):
+    prior = {}
+    for run, _, _, _ in chain[:-1]:
+        published = run / "report.json"
+        if not published.exists():
+            continue
+        directory = published.resolve().parent
+        if directory.parent != run / "reports":
+            raise ValueError("Invalid historical report location")
+        review = (run / "review/receipt.json").read_bytes()
+        locked = (run / "judgments/receipt.json").read_bytes()
+        receipt = json.loads((directory / "receipt.json").read_bytes())
+        if json.loads(locked)["parent_receipt_sha256"] != _hash(review) or receipt[
+            "parent_receipt_sha256"
+        ] != _hash(locked):
+            raise ValueError("Invalid historical report linkage")
+        report = json.loads(
+            _verified(directory, "report.json", receipt["files"]["report.json"])
+        )
+        for finding in report["recurring_confusion"]:
+            prior[tuple(finding["codes"])] = finding
+    return list(prior.values())
+
+
+def _report(args):
+    run = args.run_dir
+    chain = _rounds(run)
+    receipt = chain[-1][1]
+    config = json.loads(_verified(run, "config.json", receipt["config_sha256"]))
+    directory = run / "review"
+    review_raw = (directory / "receipt.json").read_bytes()
+    files = json.loads(review_raw)["files"]
+    refs = pl.read_csv(
+        _verified(directory, "references.csv", files["references.csv"]),
+        infer_schema=False,
+    )
+    config.update(
+        reference_codes=set(refs["code"]), reference_locators=set(refs["locator"])
+    )
+    raw = {
+        f"{phase}.csv": getattr(args, phase).read_bytes()
+        for phase in ("primary", "secondary", "resolutions")
+    }
+    frames = {name: pl.read_csv(data, infer_schema=False) for name, data in raw.items()}
+    for phase in ("primary", "secondary"):
+        frame = frames[f"{phase}.csv"]
+        if set(frame["review_pass"]) != {phase}:
+            raise ValueError(f"Incorrect review round in {phase} file")
+    judgments = pl.concat([frames["primary.csv"], frames["secondary.csv"]])
+    resolutions = frames["resolutions.csv"]
+    key = pl.read_csv(
+        _verified(directory, "private_key.csv", files["private_key.csv"]),
+        infer_schema=False,
+    ).with_columns(
+        pl.col("needs_second_review")
+        .str.to_lowercase()
+        .replace_strict({"true": True, "false": False})
+    )
+    reconcile(key, judgments, resolutions, config)
+    locked = _artifact_set(run / "judgments", _hash(review_raw), raw)
+    key, screened = verified_review(run)
+    activity_bytes = args.activity_checks.read_bytes()
+    comparison_bytes = args.comparison.read_bytes() if args.comparison else None
+    result = score_review(
+        key,
+        judgments,
+        resolutions,
+        screened,
+        config,
+        comparison=json.loads(comparison_bytes)
+        if comparison_bytes is not None
+        else None,
+        activity_checks=pl.read_csv(activity_bytes, infer_schema=False),
+    )
+    result["yield"]["first_attempt"] = _first_yield(chain, screened, refs)
+    result["confusion_followup"] = confusion_followup(
+        _earlier_confusions(chain), result
+    )
+    if any(r["status"] != "resolved" for r in result["confusion_followup"]):
+        result["decision"] = "revise"
+    evidence = {"activity_checks.csv": activity_bytes}
+    if comparison_bytes is not None:
+        evidence["comparison.json"] = comparison_bytes
+    version = _hash(
+        _json(
+            {
+                "judgments_sha256": locked,
+                "evidence": {name: _hash(data) for name, data in evidence.items()},
+            }
+        )
+    )
+    destination = run / "reports" / version
+    destination.parent.mkdir(exist_ok=True)
+    _artifact_set(destination, locked, {"report.json": _json(result), **evidence})
+    # The initial result remains addressable when comparison evidence arrives later.
+    try:
+        (run / "report.json").symlink_to(destination.relative_to(run) / "report.json")
+    except FileExistsError:
+        pass
+    print(destination / "report.json")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -589,6 +723,11 @@ def main(argv=None):
     sample.add_argument("--collision-resolutions", type=Path)
     sample.add_argument("--comparison-receipt", type=Path)
     sample.set_defaults(action=_sample)
+    report = commands.add_parser("report")
+    for name in ("run-dir", "primary", "secondary", "resolutions", "activity-checks"):
+        report.add_argument("--" + name, type=Path, required=True)
+    report.add_argument("--comparison", type=Path)
+    report.set_defaults(action=_report)
     args = parser.parse_args(argv)
     args.action(args)
 
