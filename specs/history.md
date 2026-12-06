@@ -14,3 +14,11 @@ Differences from the design:
 - Deviation (Task 5): Reused shared reference fitting and extracted additive preprocessing in existing Stage 2 modules so independent predictions survive incomplete fits. Source: plan, Task 5.
 - Deviation (Task 7): Published keyed feature subsets per split and added bounded split concurrency for the full study. Source: plan, Task 7.
 - Deviation (Task 8): The first combined run stopped on reference parity. Fixed state-profile reduction order, regenerated references, and replayed the combined run to retain inner objective histories. The final replay used three workers under host memory pressure. Source: plan, Task 8.
+
+## 3-synthetic-naics-2022-pairs — 2026-12-05
+Plan: specs/plans/completed/3-synthetic-naics-2022-pairs.md · Spec: specs/completed/synthetic-naics-2022-pairs.md (retired)
+
+Differences from the design:
+- Deviation (Task 3): The seed lives in the sampling module and the immutable review receipts. Adjudication uses a separate screening revision and preserves the original yield. Source: plan, Task 3.
+- Deviation (Task 4): Versioned reports can attach Census-cited confusion evidence and recover original yield from partially ingested attempts through verified origin receipts. Source: plan, Task 4.
+- Deviation (Task 5): The isolated checkout used absolute paths for the pinned cached inputs and the durable local artifacts. Codex workers generated the descriptions and two separate model reviewers handled the blind passes. Source: plan, Task 5.
