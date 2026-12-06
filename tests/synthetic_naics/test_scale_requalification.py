@@ -2040,3 +2040,162 @@ def test_resume_named_missing_comparison_records_pending_hold(
         rq.publish_qualification(parent, run, comparison_path=comparison, policy=policy)
     with pytest.raises(IsADirectoryError):
         rq.publish_qualification(parent, run, comparison_path=tmp_path, policy=policy)
+
+
+def test_resume_rejects_regular_copy_between_independent_children(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, first, first_assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    second = tmp_path / "second"
+    rq.prepare_continuation(parent, second, policy=policy)
+    audit_input = tmp_path / "second-audit.json"
+    audit_input.write_bytes((first / rq.AUDIT / "audit.json").read_bytes())
+    rq.freeze_cohort(parent, second, audit_input, policy=policy)
+    reviewed_child(rq.open_continuation(parent, second, policy=policy))
+    second_assembly = rq.assemble_requalification(parent, second, policy=policy)
+    assert (first_assembly / "candidates.jsonl").read_bytes() == (
+        second_assembly / "candidates.jsonl"
+    ).read_bytes()
+    pub = []
+    for run, assembly in ((first, first_assembly), (second, second_assembly)):
+        comparison = tmp_path / f"{run.name}-counts.json"
+        comparison.write_bytes(_json(fixture_comparison(assembly)))
+        receipt = rq.publish_qualification(
+            parent, run, comparison_path=comparison, policy=policy
+        )
+        digest = _hash(receipt.read_bytes())
+        assert (
+            rq.verify_resume(
+                parent, run, receipt, expected_sha256=digest, policy=policy
+            )["next_eligible_wave"]
+            == 2
+        )
+        assert (
+            json.loads(receipt.read_bytes())["instance_id"]
+            == json.loads((run / "receipt.json").read_bytes())["instance_id"]
+        )
+        pub.append(receipt)
+    source = pub[0]
+    copied = second / source.relative_to(first)
+    shutil.copytree(source.parent, copied.parent, dirs_exist_ok=True)
+    assert not copied.is_symlink() and copied.read_bytes() == source.read_bytes()
+    with pytest.raises(ValueError):
+        rq.verify_resume(
+            parent,
+            second,
+            copied,
+            expected_sha256=_hash(source.read_bytes()),
+            policy=policy,
+        )
+    assert first_assembly.name != second_assembly.name
+    assert pub[0].parent.name != pub[1].parent.name
+
+
+def test_resume_preparation_allocates_one_stable_instance_per_child(
+    stopped_parent, tmp_path
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import UUID
+
+    parent, policy = stopped_parent
+    run = tmp_path / "child"
+    start = Barrier(2)
+
+    def prepare():
+        start.wait(timeout=10)
+        return rq.prepare_continuation(parent, run, policy=policy).read_bytes()
+
+    with ThreadPoolExecutor(2) as pool:
+        attempts = [pool.submit(prepare) for _ in range(2)]
+    first, retry = (result.result() for result in attempts)
+    assert (
+        first
+        == retry
+        == rq.prepare_continuation(parent, run, policy=policy).read_bytes()
+    )
+    other = rq.prepare_continuation(
+        parent, tmp_path / "sibling", policy=policy
+    ).read_bytes()
+    a, b = json.loads(first), json.loads(other)
+    assert UUID(a["instance_id"]).version == UUID(b["instance_id"]).version == 4
+    assert a["instance_id"] != b["instance_id"]
+    assert str(tmp_path).encode() not in first and str(tmp_path).encode() not in other
+    (run / "receipt.json").write_bytes(
+        _json({k: v for k, v in a.items() if k != "instance_id"})
+    )
+    with pytest.raises(ValueError, match="instance"):
+        rq.prepare_continuation(parent, run, policy=policy)
+
+
+@pytest.mark.parametrize("kind", ["directory", "payload"])
+def test_resume_checks_owned_child_graph_before_first_open(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch, kind
+):
+    from pathlib import Path
+
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    counts = tmp_path / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=counts, policy=policy
+    )
+    digest = _hash(receipt.read_bytes())
+    foreign = tmp_path / "sibling"
+    shutil.copytree(run, foreign)
+    if kind == "directory":
+        relatives = [f"qualifications/{rq.COHORT}"]
+    else:
+        relatives = [
+            f"qualifications/{rq.COHORT}/activities.jsonl",
+            f"review-primary/{rq.COHORT}/codebook.jsonl",
+            f"locked-secondary/{rq.COHORT}/judgments.jsonl",
+            f"requests/{rq.COHORT}/slots.json",
+            f"responses/{rq.COHORT}.{WATER}/responses.jsonl",
+            f"screens/{rq.COHORT}/screened.jsonl",
+            "audit-packet.json",
+        ]
+    original_open = Path.open
+
+    def guard(path, *args, **kwargs):
+        if path.resolve().is_relative_to(foreign):
+            pytest.fail(f"Opened sibling evidence via {path}")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guard)
+    for relative in relatives:
+        target = run / relative
+        saved = target.rename(tmp_path / "saved")
+        target.symlink_to(foreign / relative, target_is_directory=saved.is_dir())
+        with pytest.raises(ValueError, match="location"):
+            rq.verify_resume(
+                parent, run, receipt, expected_sha256=digest, policy=policy
+            )
+        target.unlink()
+        saved.rename(target)
+
+
+def test_resume_open_ledger_rechecks_review_paths_before_restoring(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    parent, policy, run, _ = resume_case(stopped_parent, frozen_resume_case, tmp_path)
+    ledger = rq.open_continuation(parent, run, policy=policy)
+    payload = run / "review-primary" / rq.COHORT / "packet.jsonl"
+    foreign = payload.rename(tmp_path / "foreign-packet.jsonl")
+    payload.symlink_to(foreign)
+    original_open = Path.open
+
+    def guard(path, *args, **kwargs):
+        if path.resolve() == foreign:
+            pytest.fail("Opened an external packet during review restoration")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guard)
+    with pytest.raises(ValueError, match="location"):
+        rq.read_review_history(ledger, require_latest=True)

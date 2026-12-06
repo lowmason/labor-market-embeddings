@@ -9,12 +9,13 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import UUID, uuid4
 
 import polars as pl
 
 from .cli import _hash, _json, _publish, _verified
 from .review import _rate
-from .scale_cli import SCALE_CONFIG, load_prepared
+from .scale_cli import _PREPARED_FILES, SCALE_CONFIG, load_prepared
 from .scale_design import validate_design
 from .scale_ledger import (
     SLOT_FORMAT,
@@ -54,12 +55,49 @@ STOP = "w001-r3-repair"
 PARENT_ROUNDS = (COHORT, "w001-r2-repair", STOP)
 AUDIT = f"design-audits/{COHORT}"
 
+_CHILD_NODE_FILES = {
+    AUDIT: {"audit.json"},
+    f"requests/{COHORT}": {
+        "design.json",
+        "slots.json",
+        *(f"{code}.jsonl" for code in TARGETS),
+    },
+    **{
+        f"responses/{COHORT}.{code}": {"responses.jsonl", "candidates.jsonl"}
+        for code in TARGETS
+    },
+    f"screens/{COHORT}": {"screened.jsonl"},
+    **{f"{stage}/{COHORT}": files for stage, files in REVIEW_STAGE_FILES.items()},
+}
+
 
 def _owned_path(root, relative):
     path = root / relative
     if path.resolve() != root.resolve() / relative:
         raise ValueError("Frozen evidence is outside its expected location")
     return path
+
+
+def _check_child_paths(run):
+    """Establish ownership of the fixed graph before shared ledger readers open it."""
+    for name in ("receipt.json", "audit-packet.json", *_PREPARED_FILES):
+        _owned_path(run, name)
+    for key, files in _CHILD_NODE_FILES.items():
+        node = _owned_path(run, key)
+        if node.exists():
+            for name in ("receipt.json", *files):
+                _owned_path(run, Path(key) / name)
+
+
+def _instance_id(run):
+    receipt = json.loads(_owned_path(run, "receipt.json").read_bytes())
+    value = receipt.get("instance_id")
+    if not isinstance(value, str) or len(value) != 32:
+        raise ValueError("Missing or invalid continuation instance ID")
+    identifier = UUID(value)
+    if identifier.version != 4 or identifier.hex != value:
+        raise ValueError("Invalid continuation instance ID")
+    return value
 
 
 def _read_locked_audit(run):
@@ -212,7 +250,7 @@ def _audit_packet(parent, policy, references_sha256):
     }
 
 
-def _prepare_inputs(parent_run, run, policy):
+def _prepare_inputs(parent_run, run, policy, instance_id):
     parent, history, screen_digest = _verify_parent(parent_run, run, policy["parent"])
     parent_receipt = json.loads(
         _verified(parent_run, "receipt.json", parent.prepare_sha256)
@@ -228,6 +266,7 @@ def _prepare_inputs(parent_run, run, policy):
         raise ValueError("Continuation needs a distinct run identity")
     config = {
         **parent.config,
+        "instance_id": instance_id,
         "run_id": policy["run_id"],
         "prompt_revision": policy["prompt_revision"],
         "pilot_cohort": {},
@@ -237,6 +276,7 @@ def _prepare_inputs(parent_run, run, policy):
     receipt = {
         "schema_version": 1,
         "stage": "prepare",
+        "instance_id": instance_id,
         "run_id": policy["run_id"],
         "continuation": policy["parent"],
         "policy_sha256": _hash(_json(policy)),
@@ -249,14 +289,26 @@ def _prepare_inputs(parent_run, run, policy):
 
 def prepare_continuation(parent_run: Path, run: Path, *, policy: dict) -> Path:
     """Publish the immutable child preparation and eligible design-audit handoff."""
-    files, *_ = _prepare_inputs(parent_run, run, policy)
+    _separate_roots(parent_run, run)
     run.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=run.parent) as temporary:
-        stage = Path(temporary) / "prepare"
-        stage.mkdir()
-        for name, raw in files.items():
-            (stage / name).write_bytes(raw)
-        _publish(stage, run)
+    # The child inode does not exist on first prepare. Its parent serializes creation.
+    fd = os.open(run.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _check_child_paths(run)
+        if run.exists() and any(run.iterdir()):
+            instance_id = _instance_id(run)
+        else:
+            instance_id = uuid4().hex
+        files, *_ = _prepare_inputs(parent_run, run, policy, instance_id)
+        with TemporaryDirectory(dir=run.parent) as temporary:
+            stage = Path(temporary) / "prepare"
+            stage.mkdir()
+            for name, raw in files.items():
+                (stage / name).write_bytes(raw)
+            _publish(stage, run)
+    finally:
+        os.close(fd)
     return run / "receipt.json"
 
 
@@ -308,6 +360,17 @@ class _ContinuationLedger(ScaleLedger):
         self.planned_generators = {
             _identity(actor) for actor in packet["generator_ids"]
         }
+
+    def _check_prepare(self, seen):
+        if "prepare" not in seen:
+            _check_child_paths(self.root)
+        super()._check_prepare(seen)
+
+    @contextmanager
+    def _publication_lock(self):
+        with super()._publication_lock():
+            _check_child_paths(self.root)
+            yield
 
     def _check_roles(self, pending_key=None, pending_metadata=None, pending_files=None):
         """Validate the complete actor sets, both before publication and on replay."""
@@ -463,7 +526,10 @@ class _ContinuationLedger(ScaleLedger):
 
 
 def _open_inputs(parent_run, run, policy, *, ledger_type=_ContinuationLedger):
-    files, parent, history, digest = _prepare_inputs(parent_run, run, policy)
+    _check_child_paths(run)
+    files, parent, history, digest = _prepare_inputs(
+        parent_run, run, policy, _instance_id(run)
+    )
     prepared = load_prepared(run, expected_receipt_sha256=_hash(files["receipt.json"]))
     packet = json.loads(
         _verified(run, "audit-packet.json", _hash(files["audit-packet.json"]))
@@ -949,6 +1015,7 @@ def _qualification_contents(snapshot, comparison):
     stop = receipt["parent_stop_sha256"]
     binding = {
         "run_id": ledger.config["run_id"],
+        "instance_id": ledger.config["instance_id"],
         "parent_pins": ledger.config["continuation"],
         "assembly_inputs": {
             k: v
