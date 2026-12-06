@@ -278,6 +278,7 @@ class ScaleLedger:
     def __init__(self, root, prepared, review_state: Callable = _mechanical_only):
         self.root = Path(root)
         self.config, self.references, self.manifest, self.prepare_sha256 = prepared
+        self.opening = None
         self.review_state = review_state
 
     @contextmanager
@@ -451,8 +452,9 @@ class ScaleLedger:
             receipt, digest = self._verify(f"screens/{name}", seen=seen)
             screens.append((receipt["sequence"], name, receipt, digest))
         previous = None
+        start = self.opening.sequence if self.opening else 0
         for i, name, receipt, digest in sorted(screens):
-            if i != (previous[0] + 1 if previous else 1) or receipt[
+            if i != (previous[0] + 1 if previous else start + 1) or receipt[
                 "previous_screen"
             ] != (previous[1] if previous else None):
                 raise ValueError("Broken global screen sequence")
@@ -524,7 +526,7 @@ class ScaleLedger:
         )
 
     def _schedule(self, wave, round_no, cohort, latest, state, seen):
-        spent = set()
+        spent = set(self.opening.spent) if self.opening and wave == 1 else set()
         for name in self._names("requests"):
             receipt, _ = self._verify(f"requests/{name}", seen=seen)
             if receipt["wave"] == wave:
@@ -534,6 +536,7 @@ class ScaleLedger:
         if round_no == 1:
             if wave > state.released_wave or (
                 wave > 1
+                and not (self.opening and wave == 2)
                 and not (
                     self.root / "screens" / _dispatch(wave - 1, 1, "initial")
                 ).is_dir()
@@ -615,6 +618,8 @@ class ScaleLedger:
             or sum(expected.values()) != self.config["first_round_requests_per_code"]
         ):
             raise ValueError("Unsupported quota configuration")
+        if self.opening and wave == 1 and round_no == 1:
+            raise ValueError("The verified opening wave is closed")
         cohort = self._design(wave, design)
         key = f"requests/{name}"
         with self._publication_lock():
@@ -623,13 +628,26 @@ class ScaleLedger:
                 if receipt["files"]["design.json"] != _hash(_json(cohort)):
                     raise ValueError("Conflicting frozen design")
                 return receipt
+            if self.opening and set(self._names("requests")) - set(
+                self._names("screens")
+            ):
+                raise ValueError(
+                    "A pending dispatch must be screened and qualified before another export"
+                )
             latest, seen = self._history()
             parents = {f"screens/{latest[1]}": latest[3]} if latest else {}
             if round_no > 1:
                 original, digest = _round_one_parent(wave, _hash(_json(cohort)), seen)
                 parents[original] = digest
             state = self._state(latest)
-            if round_no > 1 and require_prior_qualification:
+            if (
+                self.opening
+                and latest
+                and f"qualifications/{latest[1]}/receipt.json"
+                not in dict(state.evidence)
+            ):
+                raise ValueError("Complete the latest qualification before dispatch")
+            if round_no > 1 and (require_prior_qualification or self.opening):
                 if not latest or f"qualifications/{latest[1]}/receipt.json" not in dict(
                     state.evidence
                 ):
@@ -733,6 +751,16 @@ class ScaleLedger:
             )
         return parents, frames
 
+    def screen_candidates(self, frames, confirmed_ids):
+        candidates = pl.concat(frames, how="diagonal_relaxed")
+        if self.opening:
+            return self.opening.screen_candidates(
+                candidates, self.references, confirmed_ids
+            )
+        return screen_snapshot(
+            candidates, self.references, confirmed_ids=set(confirmed_ids)
+        )
+
     def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
         name = _dispatch(wave, round_no, tranche)
         key = f"screens/{name}"
@@ -746,7 +774,7 @@ class ScaleLedger:
             evidence = dict(state.evidence)
             if (
                 latest
-                and require_prior_qualification
+                and (require_prior_qualification or self.opening)
                 and f"qualifications/{latest[1]}/receipt.json" not in evidence
             ):
                 raise ValueError(
@@ -770,11 +798,10 @@ class ScaleLedger:
             )
             parents.update(response_parents)
             frames.extend(attempted)
-            history = screen_snapshot(
-                pl.concat(frames, how="diagonal_relaxed"),
-                self.references,
-                confirmed_ids=set(state.confirmed_ids),
-            )
+            if self.opening and not latest:
+                frames.insert(0, self.opening.screen)
+            history = self.screen_candidates(frames, state.confirmed_ids)
+
             current = history.filter(
                 (pl.col("wave") == wave)
                 & (pl.col("round") == round_no)
@@ -787,7 +814,9 @@ class ScaleLedger:
                     "wave": wave,
                     "round": round_no,
                     "tranche": tranche,
-                    "sequence": latest[0] + 1 if latest else 1,
+                    "sequence": latest[0] + 1
+                    if latest
+                    else (self.opening.sequence + 1 if self.opening else 1),
                     "previous_screen": latest[1] if latest else None,
                     "parents": parents,
                     "review_evidence": evidence,

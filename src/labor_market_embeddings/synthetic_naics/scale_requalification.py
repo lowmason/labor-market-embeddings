@@ -353,6 +353,7 @@ class _ContinuationLedger(ScaleLedger):
     ):
         super().__init__(run, prepared, _provisional_state)
         self.parent = parent
+        self.parent_history = parent_history
         self.parent_screen_sha256 = parent_screen_sha256
         self.confirmed_ids = set(
             parent_history.judged.filter(pl.col("outcome") == "exact")["example_id"]
@@ -767,7 +768,7 @@ def _selected_activities(corpus, activities, tour_scope_exception):
     return coverage
 
 
-def _reconcile_selection(full, parent, child, manifest, *, tour_scope_exception):
+def combined_opening_reviews(parent, child):
     # The child's dispatch was authorized by the parent stop. Child reviews occurred later.
     offset = max(parent.sequences.values())
     fresh_judged = child.judged.with_columns(
@@ -778,6 +779,11 @@ def _reconcile_selection(full, parent, child, manifest, *, tour_scope_exception)
         [parent.activities.filter(~pl.col("code").is_in(TARGETS)), child.activities],
         how="diagonal_relaxed",
     )
+    return judged, activities
+
+
+def _reconcile_selection(full, parent, child, manifest, *, tour_scope_exception):
+    judged, activities = combined_opening_reviews(parent, child)
     if set(activities["code"]) != set(manifest.filter(pl.col("wave") == 1)["code"]):
         raise ValueError("Missing opening-wave activity evidence")
     _, reviewed = _joined(full, judged)
@@ -785,7 +791,7 @@ def _reconcile_selection(full, parent, child, manifest, *, tour_scope_exception)
     pairs = _pairs(
         reviewed.values(),
         boundaries,
-        continuation_review_ids=set(fresh_judged["review_id"]),
+        continuation_review_ids=set(child.judged["review_id"]),
     )
     corpus = select_corpus(full, judged, activities, manifest, recurring_pairs=pairs)
     corpus = corpus.join(
@@ -885,7 +891,7 @@ def _assembly_summary(
 def _build_assembly(ledger, policy):
     full = ledger.read_full_screen()
     screen, screen_sha = ledger.read_screen_receipt(1, 1, "initial")
-    parent = read_review_history(ledger.parent, require_latest=True)
+    parent = ledger.parent_history
     child = read_review_history(ledger, require_latest=True)
     corpus, coverage, pairs = _reconcile_selection(
         full,
@@ -1067,15 +1073,16 @@ def publish_qualification(
         return run / key / "receipt.json"
 
 
-def verify_resume(
+@contextmanager
+def verified_opening(
     parent_run: Path,
     run: Path,
     qualification: Path,
     *,
     expected_sha256: str,
     policy: dict,
-) -> dict:
-    """Rebuild the named continuation decision from frozen evidence without publishing."""
+):
+    """Hold a read-only, verified opening snapshot throughout its consumption."""
     collection = run.resolve() / "requalifications"
     path = qualification.resolve()
     if path.parent.parent != collection or path.name != "receipt.json":
@@ -1099,8 +1106,23 @@ def verify_resume(
         _verified_node(ledger, key, metadata, files)
         if metadata["decision"] != "pass":
             raise ValueError("Continuation qualification is on hold")
+        yield snapshot, json.loads(files["report.json"])
+
+
+def verify_resume(
+    parent_run: Path,
+    run: Path,
+    qualification: Path,
+    *,
+    expected_sha256: str,
+    policy: dict,
+) -> dict:
+    """Rebuild the named continuation decision from frozen evidence without publishing."""
+    with verified_opening(
+        parent_run, run, qualification, expected_sha256=expected_sha256, policy=policy
+    ) as (_, report):
         return {
-            "continuation_sha256": ledger.prepare_sha256,
-            "parent_stop_sha256": metadata["parent_stop_sha256"],
+            "continuation_sha256": report["continuation_sha256"],
+            "parent_stop_sha256": report["parent_stop_sha256"],
             "next_eligible_wave": 2,
         }

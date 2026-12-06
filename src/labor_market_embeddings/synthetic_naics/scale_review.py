@@ -302,7 +302,7 @@ def qualify_wave(
     return summary
 
 
-def _wave_evidence(screened, judged, activities, *, wave):
+def _wave_evidence(screened, judged, activities, *, wave, opening=None):
     """Return the public summary and code-level audit copies for repair planning."""
     if "initial_eligible" not in screened.columns:
         if screened["wave"].n_unique() != 1 or set(screened["round"]) != {1}:
@@ -323,7 +323,8 @@ def _wave_evidence(screened, judged, activities, *, wave):
     rounds = defaultdict(int)
     exact = defaultdict(dict)
     for eid, r in indexed.items():
-        rows_by_wave[r["wave"]].append(r)
+        if opening is None or r.get("origin") != "fresh":
+            rows_by_wave[r["wave"]].append(r)
         codes.add(r["code"])
         rounds[r["code"]] = max(rounds[r["code"]], r["round"])
         if (
@@ -342,7 +343,11 @@ def _wave_evidence(screened, judged, activities, *, wave):
     if set(checks) != codes or len(checks) != activities.height:
         raise ValueError("Activity audit must cover every screened code")
     boundary_ids = {rid for a in checks.values() for rid in a["boundary_review_ids"]}
-    recurring = _pairs(reviewed.values(), boundary_ids)
+    recurring = _pairs(
+        reviewed.values(),
+        boundary_ids,
+        continuation_review_ids=opening.fresh_reviews if opening else (),
+    )
     occupied, coverage = set(), {}
     for code, a in checks.items():
         live = exact[code]
@@ -367,6 +372,8 @@ def _wave_evidence(screened, judged, activities, *, wave):
                 and len(selected_activities) >= (1 if a["scope_exception"] else 2)
             ),
         }
+        if opening:
+            opening.check_coverage(code, coverage[code], selected)
         # When a boundary occupies the only second-activity witness's slot,
         # schedule the activity absent from the jointly feasible selection.
         if (
@@ -502,14 +509,19 @@ class _Stage:
                 or batch != f"{_dispatch(wave, round_no, tranche)}.{code}"
             ):
                 raise ValueError("Invalid generation batch identity in screened rows")
-            directory = self.ledger.root / "responses" / batch
+            root = (
+                self.ledger.opening.source_roots.get(digest, self.ledger.root)
+                if self.ledger.opening
+                else self.ledger.root
+            )
+            directory = root / "responses" / batch
             receipt = json.loads(_verified(directory, "receipt.json", digest))
             settings = receipt.get("generation_config")
             if receipt["batch_id"] != batch or json.loads(raw) != settings:
                 raise ValueError(
                     "Screened generation settings differ from the bound response receipt"
                 )
-            generators[batch] = _generator_ids(settings)
+            generators[digest] = _generator_ids(settings)
         return generators
 
     @cached_property
@@ -521,7 +533,7 @@ class _Stage:
         return {
             _text_digest(description): generators[batch]
             for description, batch in eligible.select(
-                "description", "batch_id"
+                "description", "batch_sha256"
             ).iter_rows()
         }
 
@@ -604,7 +616,7 @@ def _combine(prior, new):
 
 
 def _gather(ledger, latest, *, until=None, strict=False):
-    history = ReviewHistory()
+    history = ledger.opening.review_history() if ledger.opening else ReviewHistory()
     if not latest:
         return history
     name, rec, digest = latest
@@ -747,10 +759,11 @@ def review_state(ledger, latest):
     if not history.qualifications:
         return ReviewState()
     last = history.qualifications[-1]
-    current = latest[0] in history.sequences
+    current = latest is None or latest[0] in history.sequences
     code_waves = dict(ledger.manifest.select("code", "wave").iter_rows())
     stopped_waves = set()
-    for qualification in history.qualifications:
+    start = ledger.opening.sequence if ledger.opening else 0
+    for qualification in history.qualifications[start:]:
         stopped_waves.update(int(w) for w in qualification["failed_rate_waves"])
         stopped_waves.update(
             code_waves[c] for c in qualification["exhausted_semantic_codes"]
@@ -959,8 +972,9 @@ def _lock_both(stage, path, *, publish_disagreements=True):
 
 
 def _designs(stage, screen):
-    plans = {}
-    for wave in sorted(set(screen["wave"])):
+    opening = stage.ledger.opening
+    plans = dict(opening.plans) if opening else {}
+    for wave in sorted(set(screen["wave"]) - ({1} if opening else set())):
         name = _dispatch(wave, 1, "initial")
         directory = stage.ledger.root / "requests" / name
         # The verified screen chain includes the original request for each wave.
@@ -1011,7 +1025,12 @@ def _audit_handoff(stage, screen, judged, plans, new_ids):
         ):
             codes.add(c)
     prior_boundaries = {rid for a in old.values() for rid in a["boundary_review_ids"]}
-    pairs = _pairs(reviewed.values(), prior_boundaries)
+    opening = stage.ledger.opening
+    pairs = _pairs(
+        reviewed.values(),
+        prior_boundaries,
+        continuation_review_ids=opening.fresh_reviews if opening else (),
+    )
     fresh_misses = {
         reviewed[e]["review_id"]
         for e in new_ids
@@ -1069,6 +1088,9 @@ def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
         screen.select("wave", "round", "tranche", "request_sha256").unique().iter_rows()
     ):
         name = _dispatch(w, n, tranche)
+        opening = stage.ledger.opening
+        if opening and sha in opening.request_order:
+            continue
         request = json.loads(
             _verified(stage.ledger.root / "requests" / name, "receipt.json", sha)
         )
@@ -1086,6 +1108,9 @@ def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
         row = source[item["example_id"]]
         code = assignments[rid]
         dispatch_name = _dispatch(row["wave"], row["round"], row["tranche"])
+        order = (generation.get(dispatch_name), dispatched.get(dispatch_name))
+        if stage.ledger.opening:
+            order = stage.ledger.opening.request_order.get(row["request_sha256"], order)
         judges.append(
             {
                 **item,
@@ -1099,8 +1124,8 @@ def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
                     == row["code"]
                 ),
                 "sequence": sequence,
-                "generated_sequence": generation[dispatch_name],
-                "dispatch_review_sequence": dispatched[dispatch_name],
+                "generated_sequence": order[0],
+                "dispatch_review_sequence": order[1],
             }
         )
     # The receipt for these very rows will supply judgment_sha256 when read downstream.
@@ -1148,7 +1173,7 @@ def _validate_checks(stage, checks, handoff, screen):
         )
     refs = _reference_locators(stage.ledger.references)
     generators = defaultdict(set)
-    for code, batch in screen.select("code", "batch_id").unique().iter_rows():
+    for code, batch in screen.select("code", "batch_sha256").unique().iter_rows():
         generators[code].update(stage.generators_by_batch[batch])
     for a in checks:
         c = a["code"]
@@ -1362,7 +1387,11 @@ def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
     combined.update({r["code"]: r for r in checks})
     audited = _frame(list(combined.values()))
     summary, repair_audits = _wave_evidence(
-        screen, judged, audited, wave=stage.screen_receipt["wave"]
+        screen,
+        judged,
+        audited,
+        wave=stage.screen_receipt["wave"],
+        opening=stage.ledger.opening,
     )
     review_slots = dict(
         judged.select("review_id", "example_id")

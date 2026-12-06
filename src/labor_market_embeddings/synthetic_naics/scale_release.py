@@ -19,7 +19,7 @@ import polars as pl
 
 from .cli import _hash, _json, _verified
 from .generate import FORMATS
-from .scale_ledger import _counts, screen_snapshot
+from .scale_ledger import _counts
 from .scale_review import (
     _choose_slots,
     _joined,
@@ -432,11 +432,9 @@ def _verify_current_screen(ledger, screened, receipt, seen, history):
     confirmed = history.judged.filter(
         (pl.col("outcome") == "exact") & (pl.col("sequence") < receipt["sequence"])
     )["example_id"]
-    replay = screen_snapshot(
-        pl.concat(batches, how="diagonal_relaxed"),
-        ledger.references,
-        confirmed_ids=set(confirmed),
-    )
+    if ledger.opening:
+        batches.insert(0, ledger.opening.screen)
+    replay = ledger.screen_candidates(batches, confirmed)
     if set(replay.columns) != set(screened.columns) or not replay.select(
         screened.columns
     ).equals(screened):
@@ -460,6 +458,10 @@ def _current_selection(ledger):
         _verify_current_screen(ledger, screened, receipt, seen, history)
     else:
         name, screen_sha, receipt, screened = None, None, {}, pl.DataFrame()
+        if ledger.opening:
+            screened = ledger.opening.screen
+            counts, reasons = _counts(screened)
+            receipt = {"counts": counts, "reasons": reasons}
     latest_summary = summaries[-1] if summaries else {}
     pairs = latest_summary.get("recurring_pairs", [])
     corpus = select_corpus(
@@ -577,6 +579,8 @@ def publish_local(ledger, *, report=False, comparison_path: Path | None = None) 
             corpus, ledger.manifest, summaries, evidence, assembly_sha256=assembly
         )
         result.update(diagnostics)
+        if ledger.opening:
+            result["opening_qualification"] = ledger.opening.report
         if blockers:
             result["blocking_gates"].extend(blockers)
             result["status"] = "partial"

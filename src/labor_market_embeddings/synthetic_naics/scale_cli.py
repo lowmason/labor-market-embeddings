@@ -154,6 +154,10 @@ def load_prepared(
 
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
+    if json.loads((run / "receipt.json").read_bytes()).get("stage") == "resume":
+        from .scale_resume import open_resumed
+
+        return open_resumed(run)
     prepared = load_prepared(run)
     if "continuation" in prepared[0]:
         raise ValueError("Use the requalification CLI for a continuation run")
@@ -222,6 +226,19 @@ def main(argv=None) -> None:
     for name in ("descriptions", "index", "roles", "pilot-run-dir", "run-dir"):
         prepare.add_argument(f"--{name}", type=Path, required=True)
     prepare.set_defaults(handler=_prepare)
+    from .scale_resume import prepare_resume
+
+    resume = commands.add_parser("resume")
+    for name in (
+        "run-dir",
+        "parent-run-dir",
+        "continuation-run-dir",
+        "qualification",
+        "policy",
+    ):
+        resume.add_argument(f"--{name}", type=Path, required=True)
+    resume.add_argument("--expected-sha256", required=True)
+    resume.set_defaults(handler=prepare_resume)
     requests = commands.add_parser("requests")
     requests.add_argument("--design", type=Path, required=True)
     requests.set_defaults(handler=_requests)

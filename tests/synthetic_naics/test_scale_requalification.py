@@ -117,7 +117,9 @@ def stopped_parent(tmp_path_factory):
     return build_stopped_parent(tmp_path_factory.mktemp("parent"))
 
 
-def build_stopped_parent(root, *, unresolved=TARGETS, opening_codes=TARGETS):
+def build_stopped_parent(
+    root, *, unresolved=TARGETS, opening_codes=TARGETS, third_wave=()
+):
     refs = [(c, "definition", f"Fictional definition {c}", definition(c)) for c in DEFS]
     refs.extend(
         [
@@ -148,7 +150,7 @@ def build_stopped_parent(root, *, unresolved=TARGETS, opening_codes=TARGETS):
             {
                 "code": c,
                 "sector_code": "31-33" if c.startswith("31") else c[:2],
-                "wave": 1 if c in opening_codes else 2,
+                "wave": 1 if c in opening_codes else 3 if c in third_wave else 2,
             }
             for c in DEFS
         ]
@@ -1917,9 +1919,7 @@ def test_resume_binds_each_source_and_rejects_foreign_publication(
 def test_resume_rejects_self_consistent_forged_pass(
     stopped_parent, frozen_resume_case, tmp_path
 ):
-    parent, policy, run, _ = resume_case(
-        stopped_parent, frozen_resume_case, tmp_path
-    )
+    parent, policy, run, _ = resume_case(stopped_parent, frozen_resume_case, tmp_path)
     receipt = rq.publish_qualification(parent, run, comparison_path=None, policy=policy)
     node = json.loads(receipt.read_bytes())
     report = json.loads((receipt.parent / "report.json").read_bytes())
@@ -2199,3 +2199,259 @@ def test_resume_open_ledger_rechecks_review_paths_before_restoring(
     monkeypatch.setattr(Path, "open", guard)
     with pytest.raises(ValueError, match="location"):
         rq.read_review_history(ledger, require_latest=True)
+
+
+def test_scale_dispatch_resumes_verified_opening(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, child, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    counts = tmp_path / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, child, comparison_path=counts, policy=policy
+    )
+    hold = rq.publish_qualification(parent, child, comparison_path=None, policy=policy)
+    policy_path = tmp_path / "frozen-policy.json"
+    policy_path.write_bytes(_json(policy))
+    run = tmp_path / "resumed"
+
+    def bind(source, sha, parent_root=parent, child_root=child):
+        scale_cli.main(
+            [
+                "resume",
+                "--run-dir",
+                str(run),
+                "--parent-run-dir",
+                str(parent_root),
+                "--continuation-run-dir",
+                str(child_root),
+                "--qualification",
+                str(source),
+                "--expected-sha256",
+                sha,
+                "--policy",
+                str(policy_path),
+            ]
+        )
+
+    with pytest.raises(ValueError, match="hold"):
+        bind(hold, _hash(hold.read_bytes()))
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        bind(receipt, "0" * 64)
+    sibling = tmp_path / "sibling"
+    shutil.copytree(child, sibling)
+    with pytest.raises(ValueError):
+        bind(receipt, _hash(receipt.read_bytes()), child_root=sibling)
+    assert not run.exists()
+    original = {p: artifact_hashes(p) for p in (parent, child)}
+    bind(receipt, _hash(receipt.read_bytes()))
+    bind(receipt, _hash(receipt.read_bytes()))
+    ledger = scale_cli.open_ledger(run)
+    prior = publish_local(ledger)
+    assert (prior / "candidates.jsonl").read_bytes() == (
+        assembly / "candidates.jsonl"
+    ).read_bytes()
+    release = publish_local(ledger, report=True)
+    report = json.loads((release / "report.json").read_bytes())
+    assert (
+        report["opening_qualification"]["parent_stop_sha256"]
+        == policy["parent"]["stop_sha256"]
+    )
+    assert report["counts"]["admitted"] == 49
+    assert report["counts"]["attempted"] > 100
+    assert (
+        report["wave_qualifications"][-1]["first_round"]
+        == report["wave_qualifications"][0]["first_round"]
+    )
+    assert report["wave_qualifications"][-2]["decision"] == "stop"
+    assert report["wave_qualifications"][-1]["decision"] == "pass"
+
+    with pytest.raises(ValueError):
+        ledger.requests(1, 1, "initial", {})
+    with pytest.raises(ValueError):
+        ledger.requests(3, 1, "initial", {})
+    design = resume_design(ledger, 2)
+    saved = receipt.rename(tmp_path / "missing-receipt")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        ledger.requests(2, 1, "initial", design)
+    saved.rename(receipt)
+    (run / "requests").symlink_to(parent / "requests", target_is_directory=True)
+    with pytest.raises(ValueError, match="location"):
+        ledger.requests(2, 1, "initial", design)
+    (run / "requests").unlink()
+    request = ledger.requests(2, 1, "initial", design)
+    opening = pl.read_parquet(assembly / "corpus.parquet")
+    carbonated = opening.filter(pl.col("activity_id") == "naturally_carbonated")[
+        "description"
+    ]
+    collide = iter(carbonated.to_list()[1:])
+    assert finish_resumed_wave(ledger, tmp_path, request, design, collide) == "stop"
+    name = "w002-r1-initial"
+    with pytest.raises(ValueError):
+        ledger.requests(1, 2, "repair-again", {})
+    summary = json.loads((run / "qualifications" / name / "summary.json").read_bytes())
+    assert WATER in summary["exhausted_semantic_codes"]
+    assert summary["wave_rates"]["1"] == report["wave_qualifications"][0]["first_round"]
+    publish_local(ledger)
+    result = publish_local(ledger, report=True)
+    assert publish_local(ledger, report=True) == result
+    admitted = pl.read_parquet(result / "corpus.parquet")
+    assert set(admitted.filter(pl.col("code").is_in(TARGETS))["example_id"]) <= set(
+        opening["example_id"]
+    )
+    assert all(artifact_hashes(p) == hashes for p, hashes in original.items())
+
+
+def resume_design(ledger, wave):
+    design = {}
+    for code in ledger.manifest.filter(pl.col("wave") == wave)["code"]:
+        plan = deepcopy(ledger.config["pilot_cohort"][WATER])
+        plan["activity_locators"] = {k: [definition(code)] for k in plan["activities"]}
+        for contrast in plan["contrasts"]:
+            contrast.update(
+                alternative_code=WATER,
+                source_locators=[definition(code), definition(WATER)],
+            )
+        design[code] = plan
+    return design
+
+
+def finish_resumed_wave(ledger, tmp_path, request, design, collide):
+    run = ledger.root
+    for batch, code in request["batches"].items():
+        row_ids = ledger.read_batch(batch)[0]["example_id"]
+        responses = [
+            {
+                "example_id": eid,
+                "description": next(collide, f"Fictional resumed {code} {eid[:12]}"),
+                "response_status": "generated",
+            }
+            for eid in row_ids
+        ]
+        ledger.ingest(
+            batch,
+            pl.DataFrame(responses).write_ndjson().encode(),
+            "fixture-model",
+            {"worker_id": "wave2-generator"},
+        )
+    ledger.screen(2, 1, "initial")
+    with pytest.raises(ValueError):
+        ledger.requests(2, 2, "repair", design)
+    args = (ledger, 2, 1, "initial")
+    export_review(*args)
+    name = "w002-r1-initial"
+    decisions = []
+    for phase in ("primary", "secondary"):
+        packet = run / f"review-{phase}" / name / "packet.jsonl"
+        for row in map(json.loads, packet.read_text().splitlines()):
+            code = row["description"].split()[2]
+            decisions.append(
+                {
+                    "review_id": row["review_id"],
+                    "review_pass": phase,
+                    "reviewer_id": phase,
+                    "assigned_code": code,
+                    "rationale": "Fictional evidence",
+                    "reference_locator": definition(code),
+                    "description_sha256": _hash(row["description"].encode()),
+                }
+            )
+    qualify(*args, judgments=write_lines(tmp_path / "answers.jsonl", decisions))
+    empty = write_lines(tmp_path / "none.jsonl", [])
+    qualify(*args, resolutions=empty)
+    cards = json.loads((run / "review-labels" / name / "audit.json").read_bytes())
+    checks = []
+    for code, card in cards.items():
+        rows = card["rows"]
+        checks.append(
+            {
+                "code": code,
+                "auditor_id": "independent auditor",
+                "independent_of_generation": True,
+                "review_ids": [r["review_id"] for r in rows],
+                "rejected_review_ids": [],
+                "confirmed_activity_ids": sorted({r["activity_id"] for r in rows}),
+                "scope_exception": card["plan"].get("scope_exception"),
+                "diversity_verified": True,
+                "rationale": "Fictional audit",
+                "boundary_review_ids": [],
+                "corrective_contrasts": [],
+            }
+        )
+    return qualify(
+        *args,
+        resolutions=empty,
+        activities=write_lines(tmp_path / "audits.jsonl", checks),
+    )
+
+
+def test_resume_repairs_an_earlier_slot_once_in_its_original_wave(tmp_path):
+    retained_code = "487110"
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    _, policy = build_stopped_parent(
+        parent, opening_codes=(*TARGETS, retained_code), third_wave=("561599",)
+    )
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    audit = tmp_path / "audit.json"
+    audit.write_bytes(
+        _json(positive_audit(json.loads((child / "audit-packet.json").read_bytes())))
+    )
+    rq.freeze_cohort(parent, child, audit, policy=policy)
+    reviewed_child(rq.open_continuation(parent, child, policy=policy))
+    assembly = rq.assemble_requalification(parent, child, policy=policy)
+    counts = tmp_path / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, child, comparison_path=counts, policy=policy
+    )
+    run = tmp_path / "resume"
+    policy_path = tmp_path / "policy.json"
+    policy_path.write_bytes(_json(policy))
+    scale_cli.main(
+        [
+            "resume",
+            "--run-dir",
+            str(run),
+            "--parent-run-dir",
+            str(parent),
+            "--continuation-run-dir",
+            str(child),
+            "--qualification",
+            str(receipt),
+            "--expected-sha256",
+            _hash(receipt.read_bytes()),
+            "--policy",
+            str(policy_path),
+        ]
+    )
+    ledger = scale_cli.open_ledger(run)
+    with pytest.raises(ValueError, match="gate"):
+        ledger.requests(3, 1, "initial", resume_design(ledger, 3))
+    design = resume_design(ledger, 2)
+    request = ledger.requests(2, 1, "initial", design)
+    opening = pl.read_parquet(assembly / "corpus.parquet")
+    prior = opening.filter(pl.col("code") == retained_code).row(0, named=True)
+    assert (
+        finish_resumed_wave(
+            ledger, tmp_path, request, design, iter([prior["description"]])
+        )
+        == "pass"
+    )
+    original = scale_cli.open_ledger(parent).read_requests(1, 1)[0]
+    repair = ledger.requests(1, 2, "late", original)
+    assert list(repair["batches"].values()) == [retained_code]
+    slots = ledger.read_requests(1, 2, "late")[1]
+    assert [(s["slot"], s["format"]) for s in slots] == [
+        (prior["slot"], prior["format"])
+    ]
+    batch = next(iter(repair["batches"]))
+    req = ledger.read_batch(batch)[0].row(0, named=True)
+    old = scale_cli.open_ledger(parent).read_batch(f"{rq.COHORT}.{retained_code}")[0]
+    old_slot = old.filter(pl.col("example_id") == prior["example_id"])["slot_id"].item()
+    assert req["slot_id"] == old_slot and req["example_id"] != prior["example_id"]
+    with pytest.raises(ValueError, match="pending"):
+        ledger.requests(3, 1, "initial", resume_design(ledger, 3))
