@@ -29,9 +29,9 @@ Descriptions and Index refer to the eligible excerpts from the two 2022 Census w
 
 The water plan allocated 13 slots to still water and 12 to naturally carbonated water. The hold left zero requests exported or attempted and zero rows generated, screened, reviewed or admitted, for each code and each format. Generation errors, screening rejections, primary and secondary judgments, adjudications and row-level activity confirmations each totaled zero. Agreement and exact-label rates are undefined without reviewed rows.
 
-The mechanical, exact-label, row-level activity and recurring-confusion gates were not evaluated. Global collision effects and revised quota deficits were not evaluated. The continuation has no revised wave 1 assembly, fresh Census comparison or qualification receipt. The prior counts-only comparison applies to the original assembly. Model fitting was out of scope (`fitting_status = "out_of_scope"`).
+The design audit hold came before mechanical screening, model-assisted row review, activity and confusion evaluation, revised assembly, the isolated Census comparison, and qualification. The original assembly's comparison returned zero exact and near matches across 4,042 validation and 3,013 test entries per arm. Model fitting was out of scope (`fitting_status = "out_of_scope"`). [Original Census comparison](synthetic-naics-2022-scale-findings.md#held-out-comparison-and-provenance)
 
-The original wave 1 first round had 2,499 mechanically eligible rows from 2,500 requests and 2,390 exact judgments among those 2,499 eligible rows. The original partial snapshot admitted 2,486 descriptions across 100 codes after both repair rounds. Two unresolved activity audits triggered its stop. [Original scale findings](synthetic-naics-2022-scale-findings.md)
+The original wave 1 first round had 2,499 mechanically eligible rows from 2,500 requests and 2,390 exact judgments from model-assisted blind review among those 2,499 eligible rows. The original partial snapshot admitted 2,486 descriptions across 100 codes after both repair rounds. Two unresolved activity audits triggered its stop. [Original scale findings](synthetic-naics-2022-scale-findings.md)
 
 ## Provenance
 
