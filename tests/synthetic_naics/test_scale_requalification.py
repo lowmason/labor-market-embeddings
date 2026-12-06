@@ -2319,7 +2319,6 @@ def resume_design(ledger, wave):
 
 
 def finish_resumed_wave(ledger, tmp_path, request, design, collide):
-    run = ledger.root
     for batch, code in request["batches"].items():
         row_ids = ledger.read_batch(batch)[0]["example_id"]
         responses = [
@@ -2339,9 +2338,16 @@ def finish_resumed_wave(ledger, tmp_path, request, design, collide):
     ledger.screen(2, 1, "initial")
     with pytest.raises(ValueError):
         ledger.requests(2, 2, "repair", design)
-    args = (ledger, 2, 1, "initial")
+    return qualify_resumed_tranche(ledger, tmp_path, 2, 1, "initial")
+
+
+def qualify_resumed_tranche(
+    ledger, tmp_path, wave, round_no, tranche, expected_codes=None
+):
+    args = (ledger, wave, round_no, tranche)
     export_review(*args)
-    name = "w002-r1-initial"
+    name = f"w{wave:03d}-r{round_no}-{tranche}"
+    run = ledger.root
     decisions = []
     for phase in ("primary", "secondary"):
         packet = run / f"review-{phase}" / name / "packet.jsonl"
@@ -2362,6 +2368,8 @@ def finish_resumed_wave(ledger, tmp_path, request, design, collide):
     empty = write_lines(tmp_path / "none.jsonl", [])
     qualify(*args, resolutions=empty)
     cards = json.loads((run / "review-labels" / name / "audit.json").read_bytes())
+    if expected_codes is not None:
+        assert set(cards) == expected_codes
     checks = []
     for code, card in cards.items():
         rows = card["rows"]
@@ -2442,9 +2450,9 @@ def test_resume_repairs_an_earlier_slot_once_in_its_original_wave(tmp_path):
         == "pass"
     )
     original = scale_cli.open_ledger(parent).read_requests(1, 1)[0]
-    repair = ledger.requests(1, 2, "late", original)
+    repair = ledger.requests(1, 2, "repair", original)
     assert list(repair["batches"].values()) == [retained_code]
-    slots = ledger.read_requests(1, 2, "late")[1]
+    slots = ledger.read_requests(1, 2, "repair")[1]
     assert [(s["slot"], s["format"]) for s in slots] == [
         (prior["slot"], prior["format"])
     ]
@@ -2455,3 +2463,32 @@ def test_resume_repairs_an_earlier_slot_once_in_its_original_wave(tmp_path):
     assert req["slot_id"] == old_slot and req["example_id"] != prior["example_id"]
     with pytest.raises(ValueError, match="pending"):
         ledger.requests(3, 1, "initial", resume_design(ledger, 3))
+
+    replies = [
+        {
+            "example_id": req["example_id"],
+            "response_status": "generated",
+            "description": f"Fictional replacement {retained_code} {req['example_id'][:12]}",
+        }
+    ]
+    ledger.ingest(
+        batch,
+        pl.DataFrame(replies).write_ndjson().encode(),
+        "fixture-model",
+        {"worker_id": "late-generator"},
+    )
+    ledger.screen(1, 2, "repair")
+    assert (
+        qualify_resumed_tranche(ledger, tmp_path, 1, 2, "repair", {retained_code})
+        == "pass"
+    )
+    publish_local(ledger)
+    release = publish_local(ledger, report=True)
+    repaired = pl.read_parquet(release / "corpus.parquet").filter(
+        pl.col("code") == retained_code
+    )
+    assert repaired.height == 25
+    assert (
+        req["example_id"] in repaired["example_id"]
+        and prior["example_id"] not in repaired["example_id"]
+    )

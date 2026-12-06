@@ -1006,11 +1006,9 @@ def _audit_handoff(stage, screen, judged, plans, new_ids):
         "contrast_locators",
         "independent_exact",
     )
+    request_digest = stage.screen_receipt["parents"][f"requests/{stage.name}"]
     for eid, r in indexed.items():
-        if (
-            _dispatch(r["wave"], r["round"], r["tranche"]) == stage.name
-            or eid in new_ids
-        ):
+        if r["request_sha256"] == request_digest or eid in new_ids:
             codes.add(r["code"])
         if (
             eid in reviewed
