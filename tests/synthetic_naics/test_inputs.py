@@ -1,6 +1,8 @@
 import csv
+import json
 from collections import Counter
 from hashlib import sha256
+from pathlib import Path
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -46,6 +48,17 @@ def write_workbook(path, sheet, rows):
         )
 
 
+def write_index_fixture(index, discarded_row):
+    write_workbook(index, "Index", [
+        ("NAICS22", "INDEX ITEM DESCRIPTION"),
+        ("311113", "An examples phrase"),
+        discarded_row,
+        ("311113", "Held-out sentinel"),
+        ("311113", "A training phrase"),
+        ("311113", "Test sentinel"),
+    ])
+
+
 @pytest.fixture
 def sources(tmp_path):
     descriptions = tmp_path / "descriptions.xlsx"
@@ -60,14 +73,7 @@ def sources(tmp_path):
         ("", "", "Another cross-reference"),
         ("311119", "Definition-only industry", "A definition without index entries."),
     ])
-    write_workbook(index, "Index", [
-        ("NAICS22", "INDEX ITEM DESCRIPTION"),
-        ("311113", "An examples phrase"),
-        ("", ""),
-        ("311113", "Held-out sentinel"),
-        ("311113", "A training phrase"),
-        ("311113", "Test sentinel"),
-    ])
+    write_index_fixture(index, discarded_row=("", ""))
     role_rows = [
         (0, "311113", "examples"),
         (2, "311113", "validation"),
@@ -168,3 +174,52 @@ def test_definition_sections_keep_physical_locators(sources):
         ("311113", "definition", "Continued definition.", "descriptions.xlsx:Descriptions!3"),
         ("311119", "definition", "A definition without index entries.", "descriptions.xlsx:Descriptions!7"),
     ]
+
+
+def test_whitespace_only_phrase_keeps_later_physical_role_ids(sources):
+    descriptions, index, roles, config, _ = sources
+    write_index_fixture(index, discarded_row=("311113", "   "))
+    config["sources"]["index_2022"]["sha256"] = digest(index)
+
+    projected = load_eligible_inputs(descriptions, index, roles, config)
+
+    assert projected.filter(projected["kind"] == "index").rows() == [
+        ("311113", "index", "An examples phrase", "index.xlsx:Index!2"),
+        ("311113", "index", "A training phrase", "index.xlsx:Index!5"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "descriptions_2022",
+            {
+                "sha256": "6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c",
+                "sheet": "2022_NAICS_Descriptions",
+                "code_count": 1012,
+            },
+        ),
+        (
+            "index_2022",
+            {
+                "sha256": "6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63",
+                "sheet": "2022NAICS",
+                "code_count": 1010,
+                "entry_count": 20373,
+            },
+        ),
+        (
+            "index_roles",
+            {
+                "sha256": "05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a",
+                "counts": {"examples": 6118, "training": 7200, "validation": 4042, "test": 3013},
+            },
+        ),
+    ],
+)
+def test_production_source_pins_match_approved_sources(source, expected):
+    root = Path(__file__).resolve().parents[2]
+    config = json.loads((root / "config" / "synthetic_naics_pilot.json").read_text())
+
+    assert config["sources"][source] == expected
