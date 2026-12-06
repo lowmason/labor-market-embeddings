@@ -96,6 +96,9 @@ def _prepare(args):
         batches = {}
         for (code,), batch in requests.partition_by("code", as_dict=True).items():
             batches[code] = {
+                "origin_attempt": attempt
+                if code in replace
+                else receipt["batches"][code]["origin_attempt"],
                 "example_ids": batch["example_id"].to_list(),
                 "prompt_revision": batch["prompt_revision"][0],
             }
@@ -112,6 +115,10 @@ def _prepare(args):
         (stage / "receipt.json").write_bytes(
             _json(
                 {
+                    "schema_version": 1,
+                    "source_sha256": {
+                        k: v["sha256"] for k, v in config["sources"].items()
+                    },
                     "pilot_id": pilot_id,
                     "attempt": attempt,
                     "previous_receipt_sha256": previous_hash,
@@ -131,7 +138,7 @@ def _prepare(args):
 
 
 def _ingest(args):
-    receipt, requests, _ = _requests(args.run_dir)
+    receipt, requests, parent_hash = _requests(args.run_dir)
     code = args.batch_id
     if code not in receipt["batches"]:
         raise ValueError("Unknown batch ID")
@@ -156,6 +163,9 @@ def _ingest(args):
         (stage / "receipt.json").write_bytes(
             _json(
                 {
+                    "schema_version": 1,
+                    "parent_receipt_sha256": parent_hash,
+                    "origin_attempt": receipt["batches"][code]["origin_attempt"],
                     "batch_id": code,
                     "prompt_revision": batch["prompt_revision"][0],
                     "model_version": args.model_version,

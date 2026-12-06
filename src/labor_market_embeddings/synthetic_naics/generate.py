@@ -1,5 +1,6 @@
 """Build frozen Census-grounded prompts and validate complete batch responses."""
 
+import hashlib
 import json
 from collections import defaultdict
 
@@ -77,9 +78,12 @@ def build_requests(
                 prompt += "\n".join(
                     f"{s['code']} {s['kind']}: {s['text']}" for s in sources
                 )
+                identity = json.dumps(
+                    [pilot_id, attempt, code, fmt, slot], separators=(",", ":")
+                )
                 rows.append(
                     {
-                        "example_id": f"{pilot_id}.{attempt}.{code}.{slot:02}",
+                        "example_id": hashlib.sha256(identity.encode()).hexdigest(),
                         "code": code,
                         "format": fmt,
                         "slot": slot,

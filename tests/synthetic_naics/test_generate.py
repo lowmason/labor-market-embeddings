@@ -1,3 +1,4 @@
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -119,6 +120,10 @@ def test_ingest_rejects_incomplete_or_foreign_batch(design, tmp_path, monkeypatc
     run = tmp_path / "original"
     prepare(run)
     prepared = json.loads((run / "receipt.json").read_bytes())
+    assert prepared["schema_version"] == 1
+    assert prepared["source_sha256"] == {
+        k: v["sha256"] for k, v in json.loads(CONFIG.read_bytes())["sources"].items()
+    }
     assert prepared["attempt"] == 1 and set(prepared["batches"]) == set(CODES)
     assert prepared["input_paths"]["roles"] == str(Path("r").resolve())
     requests = pl.read_ndjson(run / "requests.jsonl")
@@ -166,6 +171,12 @@ def test_ingest_rejects_incomplete_or_foreign_batch(design, tmp_path, monkeypatc
     ingest(rows)
     directory = run / "batches" / CODES[0]
     receipt = (directory / "receipt.json").read_bytes()
+    published = json.loads(receipt)
+    assert published["schema_version"] == published["origin_attempt"] == 1
+    assert (
+        published["parent_receipt_sha256"]
+        == hashlib.sha256((run / "receipt.json").read_bytes()).hexdigest()
+    )
     candidates = pl.read_ndjson(directory / "candidates.jsonl")
     assert (
         candidates.height == 25
@@ -207,7 +218,11 @@ def test_revised_guidance_and_format_instructions(design):
         "owner_style": "from an owner",
     }
     for row in requests.iter_rows(named=True):
-        assert row["example_id"].startswith("fixture.2.")
+        identity = ["fixture", 2, row["code"], row["format"], row["slot"]]
+        expected = hashlib.sha256(
+            json.dumps(identity, separators=(",", ":")).encode()
+        ).hexdigest()
+        assert row["example_id"] == expected
         assert formats[row["format"]] in row["prompt"]
         assert (
             "only its description" in row["prompt"]
@@ -220,3 +235,39 @@ def test_revised_guidance_and_format_instructions(design):
         revised = row["code"] == CODES[0]
         assert (row["prompt_revision"] == "new-version") == revised
         assert ("Focus on the production site." in row["prompt"]) == revised
+
+
+def test_receipt_tracks_origin_of_replaced_and_carried_batches(
+    design, tmp_path, monkeypatch
+):
+    _, refs = design
+    monkeypatch.setattr(cli, "load_eligible_inputs", lambda *args: refs)
+    base = [
+        "prepare",
+        "--descriptions",
+        "d",
+        "--index",
+        "i",
+        "--roles",
+        "r",
+        "--config",
+        str(CONFIG),
+    ]
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    cli.main([*base, "--run-dir", str(first)])
+    cli.main(
+        [
+            *base,
+            "--run-dir",
+            str(second),
+            "--previous-run",
+            str(first),
+            "--replace-codes",
+            CODES[0],
+        ]
+    )
+    batches = json.loads((second / "receipt.json").read_bytes())["batches"]
+    assert {code: b["origin_attempt"] for code, b in batches.items()} == {
+        code: (2 if code == CODES[0] else 1) for code in CODES
+    }
