@@ -1017,3 +1017,486 @@ def test_review_only_available_close_rows_without_nonclose_pool(
         path = ledger.root / f"review-{phase}" / rq.COHORT / "packet.jsonl"
         packet = [json.loads(line) for line in path.read_text().splitlines()]
         assert [r["description"] for r in packet] == [close_text]
+
+
+def test_fresh_gates_use_fixed_and_reconciled_denominators():
+    from test_scale_release import example, frames
+
+    full, judges, _ = frames([example(c, s) for c in TARGETS for s in range(1, 26)])
+
+    def score(removed=(), misses=()):
+        removed = set(removed)
+        fresh = full.with_columns(
+            (~pl.col("example_id").is_in(removed)).alias("mechanically_eligible")
+        )
+        labels = []
+        for row in judges.iter_rows(named=True):
+            eid = row["example_id"]
+            if eid in removed:
+                continue
+            if eid in misses:
+                assigned = None if eid.startswith(WATER) else "561510"
+                row.update(
+                    assigned_code=assigned,
+                    outcome="different_code" if assigned else "broader_ambiguous",
+                )
+            labels.append(row)
+        return rq.score_cohort(fresh, pl.DataFrame(labels, schema=judges.schema))
+
+    def ids(code, *slots):
+        return [f"{code}-{s:02}" for s in slots]
+
+    boundary = score(ids(WATER, 1, 2, 3, 4, 5) + ids(TOURS, 1, 2, 3, 4, 5))
+    assert boundary["mechanical_pass"]
+    assert boundary["by_code"][WATER]["eligible"] == 20
+    assert boundary["by_code"][WATER]["attempted"] == 25
+    assert boundary["by_code"][WATER]["mechanical_yield"] == 0.8
+    assert not score(ids(WATER, 1, 2, 3, 4, 5, 6))["mechanical_pass"]
+    misses = ids(WATER, 1, 9, 18) + ids(TOURS, 1, 9)
+    passed = score(misses=misses)
+    assert passed["exact_pass"]
+    assert passed["overall"] == {"exact": 45, "reviewed": 50, "passes": True}
+    assert passed["by_code"][WATER]["by_format"]["short_phrase"]["exact"] == 7
+    assert passed["by_code"][TOURS]["by_format"]["compact_description"]["reviewed"] == 9
+    assert not score(misses=[*misses, *ids(TOURS, 18)])["exact_pass"]
+    close = score(ids(WATER, 25), ids(TOURS, 24))
+    assert close["exact_pass"]
+    assert close["exact_rates"]["by_format"]["close_code"] == 0.8
+    assert close["by_format"]["close_code"] == {
+        "exact": 4,
+        "reviewed": 5,
+        "passes": True,
+    }
+    assert not score(ids(WATER, 25), ids(TOURS, 23, 24))["exact_pass"]
+    assert not score(ids(WATER, 23, 24, 25) + ids(TOURS, 23, 24, 25))["exact_pass"]
+    assert not score(full["example_id"])["exact_pass"]
+    assert score(full["example_id"])["exact_rates"]["overall"] is None
+    for invalid in (
+        judges[:-1],
+        judges.with_columns(pl.lit("bad").alias("description_sha256")),
+    ):
+        with pytest.raises(ValueError):
+            rq.score_cohort(full, invalid)
+    with pytest.raises(ValueError):
+        rq.score_cohort(
+            full.with_columns(pl.lit(False).alias("mechanically_eligible")), judges
+        )
+    with pytest.raises(ValueError):
+        rq.score_cohort(full[:-1], judges[:-1])
+
+
+def reviewed_child(
+    ledger, *, keep_carbonated=None, cross_label_collision=False, hold=None
+):
+    """Complete one fictional cohort with locked labels and an independent audit."""
+    args = (ledger, 1, 1, "initial")
+    mislabels = {}
+    for code in TARGETS:
+        rows = fixture_responses(ledger, code)
+        if code == TOURS:
+            for failure in rows[: 6 if hold == "mechanical" else 1]:
+                failure.update(
+                    response_status="generation_error",
+                    description=None,
+                    diagnostic="fixture",
+                )
+            if hold in {"confusion", "exact"}:
+                wrong_codes = (
+                    ["561510", "561510"]
+                    if hold == "confusion"
+                    else ["561510", None, None, None, None]
+                )
+                mislabels = {
+                    r["description"]: wrong for r, wrong in zip(rows[8:], wrong_codes)
+                }
+            if cross_label_collision:
+                prior, _ = ledger.parent.read_screen(1, 3, "repair")
+                rows[1]["description"] = prior.filter(pl.col("code") == WATER)[
+                    "description"
+                ][0]
+        ingest_rows(ledger, code, rows)
+    ledger.screen(1, 1, "initial")
+    export_review(*args)
+    decisions = []
+    disputed = None
+    for phase in ("primary", "secondary"):
+        path = ledger.root / f"review-{phase}" / rq.COHORT / "packet.jsonl"
+        for row in map(json.loads, path.read_text().splitlines()):
+            code = row["description"].split()[2]
+            if row["description"] in mislabels:
+                code = mislabels[row["description"]]
+            elif phase == "secondary" and disputed is None:
+                disputed = code
+                code = "561510"
+            decisions.append(
+                {
+                    "review_id": row["review_id"],
+                    "review_pass": phase,
+                    "reviewer_id": phase,
+                    "assigned_code": code,
+                    "rationale": "fiction",
+                    "reference_locator": definition(code or TOURS),
+                    "description_sha256": _hash(row["description"].encode()),
+                }
+            )
+    qualify(*args, judgments=write_lines(ledger.root / "answers.jsonl", decisions))
+    disagreement = json.loads(
+        (ledger.root / "review-disagreements" / rq.COHORT / "packet.jsonl").read_bytes()
+    )
+    resolved = write_lines(
+        ledger.root / "resolution.jsonl",
+        [
+            {
+                "review_id": disagreement["review_id"],
+                "assigned_code": disputed,
+                "resolver_id": "resolver",
+                "rationale": "Fictional correction",
+            }
+        ],
+    )
+    qualify(*args, resolutions=resolved)
+    cards = json.loads(
+        (ledger.root / "review-labels" / rq.COHORT / "audit.json").read_bytes()
+    )
+    checks = []
+    for code, card in cards.items():
+        carbonated = [
+            r["review_id"]
+            for r in card["rows"]
+            if r["activity_id"] == "naturally_carbonated"
+        ]
+        rejected = (
+            set(carbonated[keep_carbonated:]) if keep_carbonated is not None else set()
+        )
+        retained = [r for r in card["rows"] if r["review_id"] not in rejected]
+        checks.append(
+            {
+                "code": code,
+                "auditor_id": "activity auditor",
+                "independent_of_generation": True,
+                "review_ids": [r["review_id"] for r in retained],
+                "rejected_review_ids": sorted(rejected),
+                "confirmed_activity_ids": sorted({r["activity_id"] for r in retained}),
+                "scope_exception": card["plan"].get("scope_exception"),
+                "diversity_verified": True,
+                "rationale": "Fictional audit",
+                "boundary_review_ids": [],
+                "corrective_contrasts": [],
+            }
+        )
+    qualify(
+        *args,
+        resolutions=resolved,
+        activities=write_lines(ledger.root / "checks.jsonl", checks),
+    )
+
+
+def test_selected_evidence_can_fail_despite_passing_rates(
+    stopped_parent, fresh_cohort, tmp_path, monkeypatch, capsys
+):
+    from labor_market_embeddings.synthetic_naics import requalification_cli
+    from labor_market_embeddings.synthetic_naics.scale_release import (
+        candidate_bytes,
+        comparison_template,
+    )
+
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        rq.assemble_requalification(parent, ledger.root, policy=policy)
+    reviewed_child(ledger, keep_carbonated=1)
+    config = tmp_path / "policy.json"
+    config.write_bytes(_json(policy))
+    monkeypatch.setattr(requalification_cli, "POLICY", config)
+    requalification_cli.main(
+        ["assemble", "--parent-run-dir", str(parent), "--run-dir", str(ledger.root)]
+    )
+    path = ledger.root / "assemblies" / capsys.readouterr().out.strip().split("/")[-1]
+    corpus = pl.read_parquet(path / "corpus.parquet")
+    summary = json.loads((path / "summary.json").read_bytes())
+    assert summary["mechanical_pass"] and summary["exact_pass"]
+    assert not summary["activity_pass"] and summary["confusion_pass"]
+    assert not summary["precomparison_pass"]
+    assert summary["activity_coverage"][WATER]["selected_counts"] == {
+        "still": 13,
+        "naturally_carbonated": 1,
+    }
+    assert summary["activity_coverage"][TOURS]["passes"]
+    assert summary["counts"] == {
+        "attempted": 50,
+        "generated": 49,
+        "screened": 50,
+        "eligible": 49,
+        "reviewed": 49,
+        "exact": 49,
+        "broader_ambiguous": 0,
+        "different_code": 0,
+        "admitted": 38,
+    }
+    assert summary["secondary_reviews"] == 8 and summary["initial_agreements"] == 7
+    assert summary["disagreements"] == summary["adjudications"] == 1
+    assert summary["historical_first_round"]["overall"]["exact"] == 50
+    assert summary["manifest_slots"] == len(DEFS) * 25
+    assert summary["rejection_reasons"]
+    assert (
+        next(
+            r
+            for r in summary["deficits"]
+            if r["code"] == TOURS and r["format"] == "short_phrase"
+        )["deficit"]
+        == 1
+    )
+    assert {"code": TOURS, "slot": 1} in summary["reopened_slots"]
+    assert corpus.height == 38 and set(corpus["origin"]) == {"fresh"}
+    assert set(corpus["activity_sha256"]) == {
+        _hash(
+            (ledger.root / "qualifications" / rq.COHORT / "receipt.json").read_bytes()
+        )
+    }
+    assert (path / "candidates.jsonl").read_bytes() == candidate_bytes(corpus)
+    assert json.loads(
+        (path / "comparison-template.json").read_bytes()
+    ) == comparison_template(corpus, path.name)
+    receipt = json.loads((path / "receipt.json").read_bytes())
+    assert receipt["files"] == {
+        n: _hash((path / n).read_bytes())
+        for n in (
+            "summary.json",
+            "corpus.parquet",
+            "candidates.jsonl",
+            "comparison-template.json",
+        )
+    }
+    assert receipt["parent_stop_sha256"] == policy["parent"]["stop_sha256"]
+    assert receipt["design_audit_sha256"] == _hash(
+        (ledger.root / rq.AUDIT / "receipt.json").read_bytes()
+    )
+    assert receipt["screen_sha256"] == _hash(
+        (ledger.root / "screens" / rq.COHORT / "receipt.json").read_bytes()
+    )
+    assert receipt["child_review_sha256"] == {
+        f"qualifications/{rq.COHORT}/receipt.json": corpus["activity_sha256"][0]
+    }
+    assert len(receipt["parent_review_sha256"]) == 3
+    assert rq.assemble_requalification(parent, ledger.root, policy=policy) == path
+    (path / "summary.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        rq.assemble_requalification(parent, ledger.root, policy=policy)
+
+
+def test_new_miss_or_lost_witness_reopens_pair():
+    from test_scale_release import example, frames, manifest_for
+
+    from labor_market_embeddings.synthetic_naics.scale_review import ReviewHistory
+
+    agent, other = "561510", "561599"
+
+    def history(code, rows, wrong, sequence, *, fresh=False):
+        screen, judges, audit = frames(rows)
+        screen = screen.with_columns(
+            pl.lit("fresh" if fresh else "parent").alias("origin")
+        )
+        judgments = judges.to_dicts()
+        for r in judgments:
+            if r["example_id"] in wrong:
+                r.update(assigned_code=other, outcome="different_code", sequence=1)
+            elif fresh:
+                r.update(sequence=1, generated_sequence=1, dispatch_review_sequence=0)
+        return screen, ReviewHistory(
+            judged=pl.DataFrame(judgments),
+            activities=audit,
+            sequences={"last": sequence},
+        )
+
+    rows = [example(agent, s) for s in (1, 2, 23, 24)]
+    rows[2]["alternative_code"] = other
+    parent_screen, parent = history(agent, rows, {r["example_id"] for r in rows[:2]}, 3)
+    water_rows = [
+        example(WATER, s, activity="still" if s < 3 else "naturally_carbonated")
+        for s in (1, 2, 3, 4)
+    ]
+    fresh, child = history(WATER, water_rows, set(), 1, fresh=True)
+    manifest = manifest_for([agent, WATER])
+
+    def select(screen, prior=parent, new=child):
+        return rq._reconcile_selection(
+            screen, prior, new, manifest, tour_scope_exception="approved"
+        )
+
+    full = pl.concat([parent_screen, fresh])
+    corpus, coverage, pairs = select(full)
+    assert pairs[0]["status"] == "resolved"
+    assert pairs[0]["resolution_review_ids"][agent] == ["r" + rows[2]["example_id"]]
+    assert set(corpus["origin"]) == {"fresh", "parent"}
+    assert coverage[WATER]["passes"] and coverage[agent]["passes"]
+    # Both carbonated IDs remain in the locked audit after a collision or slot conflict.
+    quarantined = full.with_columns(
+        (pl.col("example_id") != water_rows[-1]["example_id"]).alias(
+            "mechanically_eligible"
+        )
+    )
+    assert not select(quarantined)[1][WATER]["passes"]
+    lost = full.with_columns(
+        (pl.col("example_id") != rows[2]["example_id"]).alias("mechanically_eligible")
+    )
+    assert select(lost)[2][0]["status"] == "open"
+    # The only alternative activity competes with the boundary for its slot.
+    competing = full.with_columns(
+        pl.when(pl.col("example_id") == rows[3]["example_id"])
+        .then(23)
+        .otherwise(pl.col("slot"))
+        .alias("slot")
+    )
+    assert not select(competing)[1][agent]["passes"]
+    # A retired target's historical misses need a new, independently exact boundary.
+    target_rows = [
+        {**r, "code": WATER, "example_id": "old" + r["example_id"]} for r in rows
+    ]
+    old, retired = history(
+        WATER, target_rows, {r["example_id"] for r in target_rows[:2]}, 3
+    )
+    old = old.with_columns(pl.lit(False).alias("active"))
+    witness = example(WATER, 23, activity="still") | {"alternative_code": other}
+    fresh, child = history(WATER, [*water_rows, witness], set(), 1, fresh=True)
+    fresh = fresh.with_columns(pl.lit(1).alias("round"))
+    full = pl.concat([old, fresh], how="vertical_relaxed")
+
+    def current(ch):
+        return rq._reconcile_selection(
+            full, retired, ch, manifest_for([WATER]), tour_scope_exception="approved"
+        )[2][0]
+
+    assert current(child)["status"] == "resolved"
+    assert current(child)["resolution_review_ids"][WATER] == [
+        "r" + witness["example_id"]
+    ]
+    misses = child.judged.to_dicts()
+    misses[0].update(assigned_code=other, outcome="different_code")
+    changed = ReviewHistory(
+        judged=pl.DataFrame(misses),
+        activities=child.activities,
+        sequences=child.sequences,
+    )
+    assert current(changed)["status"] == "open"
+    assert current(changed)["latest_distinct_miss"] == 4
+
+
+def test_selected_evidence_carries_only_quota_deficits(
+    stopped_parent, fresh_cohort, tmp_path
+):
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    reviewed_child(ledger, cross_label_collision=True)
+    root = rq.assemble_requalification(parent, ledger.root, policy=policy)
+    summary = json.loads((root / "summary.json").read_bytes())
+    assert summary["precomparison_pass"]
+    assert summary["assembly_admitted"] == summary["counts"]["admitted"] == 48
+    assert summary["deficits"] == [
+        {"code": TOURS, "format": "short_phrase", "deficit": 2}
+    ]
+    assert summary["manifest_sha256"] == policy["parent"]["manifest_sha256"]
+    assert summary["fitting_status"] == "out_of_scope"
+    assert {(r["origin"], r["code"]) for r in summary["cross_code_quarantines"]} == {
+        ("parent", WATER),
+        ("fresh", TOURS),
+    }
+    receipt = json.loads((root / "receipt.json").read_bytes())
+    identity = {
+        k: v
+        for k, v in receipt.items()
+        if k not in {"stage", "schema_version", "files"}
+    }
+    assert root.name == _hash(_json(identity))
+    for name, file in (
+        ("corpus", "corpus.parquet"),
+        ("candidate", "candidates.jsonl"),
+        ("summary", "summary.json"),
+    ):
+        assert receipt[f"{name}_sha256"] == receipt["files"][file]
+    assert receipt["full_screen_sha256"] == _hash(rq._dump(ledger.read_full_screen()))
+
+
+def test_selected_evidence_requires_the_approved_tour_exception_and_audited_activity():
+    from test_scale_release import example, frames
+
+    rows = [example(TOURS, 1, activity="tour_assembly")]
+    _, _, audit = frames(rows)
+    corpus = pl.DataFrame(rows)
+
+    def passes(evidence, selected=corpus):
+        return rq._selected_activities(selected, evidence, "approved")[TOURS]["passes"]
+
+    assert not passes(audit)
+    assert not passes(audit.with_columns(pl.lit("draft").alias("scope_exception")))
+    approved = audit.with_columns(pl.lit("approved").alias("scope_exception"))
+    assert passes(approved)
+    assert not passes(approved, corpus.clear())
+    assert not passes(approved.with_columns(pl.lit(False).alias("diversity_verified")))
+
+
+def test_lost_witness_requires_the_selected_and_timely_independent_review():
+    from test_scale_release import example, frames, manifest_for
+
+    from labor_market_embeddings.synthetic_naics.scale_review import ReviewHistory
+
+    code, other = "561510", "561599"
+    rows = [example(code, s) for s in (1, 2, 23)] + [example(code, 23, suffix="b")]
+    for r in rows[2:]:
+        r["alternative_code"] = other
+    full, labels, audit = frames(rows)
+    full = full.with_columns(pl.lit("parent").alias("origin"))
+    labels = labels.to_dicts()
+    for miss in labels[:2]:
+        miss.update(outcome="different_code", assigned_code=other, sequence=1)
+    empty = ReviewHistory(judged=pl.DataFrame(labels).clear(), activities=audit.clear())
+
+    def pair(judgments, checks=audit):
+        parent = ReviewHistory(
+            judged=pl.DataFrame(judgments), activities=checks, sequences={"last": 3}
+        )
+        return rq._reconcile_selection(
+            full, parent, empty, manifest_for([code]), tour_scope_exception=None
+        )[2][0]
+
+    first, second = labels[2:]
+    assert pair(labels)["resolution_review_ids"][code] == [first["review_id"]]
+    for change in (
+        {"dispatch_review_sequence": 0},
+        {"generated_sequence": 1},
+        {"independent_exact": False},
+        {"needs_second_review": False},
+    ):
+        evidence = [*labels[:2], first | change, second | change]
+        assert pair(evidence)["status"] == "open"
+    assert (
+        pair(
+            labels,
+            audit.with_columns(
+                pl.lit([], dtype=pl.List(pl.String)).alias("boundary_review_ids")
+            ),
+        )["status"]
+        == "open"
+    )
+    with pytest.raises(ValueError, match="activity"):
+        pair(labels, audit.clear())
+
+
+@pytest.mark.parametrize("hold", ["mechanical", "exact", "confusion"])
+def test_selected_evidence_each_failing_gate_yields_a_diagnostic_assembly(
+    stopped_parent, fresh_cohort, tmp_path, hold
+):
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    reviewed_child(ledger, hold=hold)
+    root = rq.assemble_requalification(parent, ledger.root, policy=policy)
+    summary = json.loads((root / "summary.json").read_bytes())
+    for gate in ("mechanical", "exact", "confusion", "activity"):
+        assert summary[f"{gate}_pass"] is (gate != hold)
+    assert not summary["precomparison_pass"]
+    if hold == "exact":
+        assert summary["counts"]["different_code"] == 1
+        assert summary["counts"]["broader_ambiguous"] == 4
+    if hold == "confusion":
+        (pair,) = summary["recurring_pairs"]
+        assert pair["codes"] == ["561510", TOURS]
+        assert pair["status"] == "open"

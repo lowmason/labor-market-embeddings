@@ -1,6 +1,8 @@
 """Bind the targeted wave-one continuation to its stopped parent and design audit."""
 
+import io
 import json
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +10,7 @@ from tempfile import TemporaryDirectory
 import polars as pl
 
 from .cli import _hash, _json, _publish, _verified
+from .review import _rate
 from .scale_cli import SCALE_CONFIG, load_prepared
 from .scale_design import validate_design
 from .scale_ledger import (
@@ -22,10 +25,13 @@ from .scale_ledger import (
     freeze_requests,
     screen_snapshot,
 )
+from .scale_release import QUOTAS, candidate_bytes, comparison_template, select_corpus
 from .scale_review import _FILES as REVIEW_STAGE_FILES
 from .scale_review import (
     ReviewHistory,
     _identity,
+    _joined,
+    _pairs,
     read_pending_review,
     read_review_history,
     review_state,
@@ -586,3 +592,233 @@ def freeze_cohort(
     with ledger._publication_lock():
         _cohort_exists(ledger)
         return _publish_cohort(ledger, packet, raw)
+
+
+def score_cohort(fresh: pl.DataFrame, judged: pl.DataFrame) -> dict:
+    """Measure the fixed cohort. Every eligible ID must have its bound final label."""
+    indexed, reviewed = _joined(fresh, judged)
+    slots = Counter((r["code"], r["slot"], r["format"]) for r in indexed.values())
+    expected = Counter(
+        (code, slot, fmt) for code in TARGETS for slot, fmt in SLOT_FORMAT.items()
+    )
+    if slots != expected:
+        raise ValueError("Expected exactly the frozen 25 slots for each target")
+    eligible = {eid for eid, r in indexed.items() if r["mechanically_eligible"]}
+    if eligible != reviewed.keys():
+        raise ValueError("Eligible and reconciled candidate identities differ")
+
+    def by_format(rows):
+        return {
+            fmt: _rate([r for r in rows if r["format"] == fmt], 80) for fmt in QUOTAS
+        }
+
+    by_code = {}
+    for code in TARGETS:
+        rows = [r for r in reviewed.values() if r["code"] == code]
+        by_code[code] = {
+            "attempted": 25,
+            "eligible": len(rows),
+            "mechanical_yield": len(rows) / 25,
+            "mechanical_pass": len(rows) >= 20,
+            "exact": _rate(rows, 0)["exact"],
+            "reviewed": len(rows),
+            "by_format": by_format(rows),
+        }
+    overall = _rate(reviewed.values(), 90)
+    formats = by_format(reviewed.values())
+
+    def fraction(counts):
+        return counts["exact"] / counts["reviewed"] if counts["reviewed"] else None
+
+    return {
+        "exact_rates": {
+            "overall": fraction(overall),
+            "by_format": {fmt: fraction(counts) for fmt, counts in formats.items()},
+        },
+        "by_code": by_code,
+        "by_format": formats,
+        "overall": overall,
+        "mechanical_pass": all(c["mechanical_pass"] for c in by_code.values()),
+        "exact_pass": overall["passes"] and all(f["passes"] for f in formats.values()),
+    }
+
+
+def _selected_activities(corpus, activities, tour_scope_exception):
+    counts = Counter(corpus.select("code", "activity_id").iter_rows())
+    coverage = {}
+    for audit in activities.iter_rows(named=True):
+        code = audit["code"]
+        selected = {a: counts[code, a] for a in sorted(audit["confirmed_activity_ids"])}
+        exception = audit["scope_exception"]
+        if code == WATER:
+            enough = not exception and all(
+                selected.get(a, 0) >= 2 for a in ("still", "naturally_carbonated")
+            )
+        elif code == TOURS:
+            enough = (
+                bool(exception)
+                and exception == tour_scope_exception
+                and selected.get("tour_assembly", 0) >= 1
+            )
+        else:
+            enough = sum(n > 0 for n in selected.values()) >= (1 if exception else 2)
+        coverage[code] = {
+            "selected_counts": selected,
+            "scope_exception": exception,
+            "passes": audit["diversity_verified"] and enough,
+        }
+    return coverage
+
+
+def _reconcile_selection(full, parent, child, manifest, *, tour_scope_exception):
+    # The child's dispatch was authorized by the parent stop. Child reviews occurred later.
+    offset = max(parent.sequences.values())
+    fresh_judged = child.judged.with_columns(
+        pl.col("sequence", "generated_sequence", "dispatch_review_sequence") + offset
+    )
+    judged = pl.concat([parent.judged, fresh_judged], how="diagonal_relaxed")
+    activities = pl.concat(
+        [parent.activities.filter(~pl.col("code").is_in(TARGETS)), child.activities],
+        how="diagonal_relaxed",
+    )
+    if set(activities["code"]) != set(manifest.filter(pl.col("wave") == 1)["code"]):
+        raise ValueError("Missing opening-wave activity evidence")
+    _, reviewed = _joined(full, judged)
+    boundaries = {rid for ids in activities["boundary_review_ids"] for rid in ids}
+    pairs = _pairs(
+        reviewed.values(),
+        boundaries,
+        continuation_review_ids=set(fresh_judged["review_id"]),
+    )
+    corpus = select_corpus(full, judged, activities, manifest, recurring_pairs=pairs)
+    corpus = corpus.join(
+        full.select("example_id", "origin"),
+        on="example_id",
+        validate="1:1",
+        maintain_order="left",
+    ).join(
+        judged.select("example_id", "review_id"),
+        on="example_id",
+        validate="1:1",
+        maintain_order="left",
+    )
+    retained = set(corpus["review_id"])
+    for pair in pairs:
+        evidence = pair["resolution_review_ids"]
+        for code, ids in evidence.items():
+            evidence[code] = sorted(retained.intersection(ids))
+        pair["status"] = "resolved" if all(evidence.values()) else "open"
+    return corpus, _selected_activities(corpus, activities, tour_scope_exception), pairs
+
+
+def _assembly_summary(
+    ledger, full, parent, child, corpus, coverage, pairs, screen, pins
+):
+    fresh = full.filter(pl.col("origin") == "fresh")
+    scored = score_cohort(fresh, child.judged)
+    history = child.qualifications[-1]
+    outcomes = Counter(child.judged["outcome"])
+    counts = {
+        "attempted": fresh.height,
+        "generated": sum(r["generated"] for r in screen["counts"]),
+        "screened": fresh.height,
+        "eligible": sum(r["eligible"] for r in screen["counts"]),
+        "reviewed": child.judged.height,
+        **{
+            outcome: outcomes[outcome]
+            for outcome in ("exact", "broader_ambiguous", "different_code")
+        },
+        "admitted": corpus.filter(pl.col("origin") == "fresh").height,
+    }
+    prior_path = ledger.parent.root / "releases" / pins["release_id"]
+    incumbent = pl.read_parquet(
+        _verified(prior_path, "corpus.parquet", pins["corpus_sha256"])
+    )
+    occupied = set(corpus.select("code", "slot").iter_rows())
+    reopened = set(incumbent.select("code", "slot").iter_rows()) - occupied
+    per_format = Counter(corpus.select("code", "format").iter_rows())
+    opening_codes = sorted(ledger.manifest.filter(pl.col("wave") == 1)["code"])
+    deficits = [
+        {"code": c, "format": fmt, "deficit": quota - per_format[c, fmt]}
+        for c in opening_codes
+        for fmt, quota in QUOTAS.items()
+        if per_format[c, fmt] < quota
+    ]
+    activity_pass = all(c["passes"] for c in coverage.values())
+    confusion_pass = all(p["status"] == "resolved" for p in pairs)
+    return {
+        **scored,
+        "activity_pass": activity_pass,
+        "confusion_pass": confusion_pass,
+        "precomparison_pass": scored["mechanical_pass"]
+        and scored["exact_pass"]
+        and activity_pass
+        and confusion_pass,
+        "activity_coverage": coverage,
+        "recurring_pairs": pairs,
+        "counts": counts,
+        "rejection_reasons": screen["reasons"],
+        "screen_counts": screen["counts"],
+        "cross_code_quarantines": full.filter(
+            pl.col("rejection_reasons").list.contains("cross_code_collision")
+        )
+        .select("origin", "example_id", "code", "slot")
+        .to_dicts(),
+        "secondary_reviews": history["secondary_reviews"],
+        "initial_agreements": history["secondary_reviews"] - history["disagreements"],
+        "disagreements": history["disagreements"],
+        "adjudications": history["adjudications"],
+        "historical_first_round": parent.qualifications[0]["first_round"],
+        "assembly_admitted": corpus.height,
+        "manifest_sha256": pins["manifest_sha256"],
+        "manifest_codes": ledger.manifest.height,
+        "manifest_slots": ledger.manifest.height * len(SLOT_FORMAT),
+        "deficits": deficits,
+        "reopened_slots": [{"code": c, "slot": s} for c, s in sorted(reopened)],
+        "fitting_status": "out_of_scope",
+    }
+
+
+def assemble_requalification(parent_run: Path, run: Path, *, policy: dict) -> Path:
+    """Freeze the verified joint selection, fresh cohort gates and isolated handoff."""
+    ledger = open_continuation(parent_run, run, policy=policy)
+    with ledger._publication_lock():
+        full = ledger.read_full_screen()
+        screen, screen_sha = ledger.read_screen_receipt(1, 1, "initial")
+        parent = read_review_history(ledger.parent, require_latest=True)
+        child = read_review_history(ledger, require_latest=True)
+        corpus, coverage, pairs = _reconcile_selection(
+            full,
+            parent,
+            child,
+            ledger.manifest,
+            tour_scope_exception=policy["design"][TOURS]["scope_exception"],
+        )
+        pins = policy["parent"]
+        summary = _assembly_summary(
+            ledger, full, parent, child, corpus, coverage, pairs, screen, pins
+        )
+        buffer = io.BytesIO()
+        corpus.write_parquet(buffer)
+        files = {
+            "corpus.parquet": buffer.getvalue(),
+            "candidates.jsonl": candidate_bytes(corpus),
+            "summary.json": _json(summary),
+        }
+        identity = {
+            "prepare_sha256": ledger.prepare_sha256,
+            "parent_stop_sha256": pins["stop_sha256"],
+            "design_audit_sha256": screen["review_evidence"][f"{AUDIT}/receipt.json"],
+            "screen_sha256": screen_sha,
+            "full_screen_sha256": screen["full_screen_sha256"],
+            "parent_review_sha256": dict(parent.evidence),
+            "child_review_sha256": dict(child.evidence),
+            "corpus_sha256": _hash(files["corpus.parquet"]),
+            "candidate_sha256": _hash(files["candidates.jsonl"]),
+            "summary_sha256": _hash(files["summary.json"]),
+        }
+        assembly = _hash(_json(identity))
+        files["comparison-template.json"] = _json(comparison_template(corpus, assembly))
+        key = f"assemblies/{assembly}"
+        ledger._publish_node(key, identity, files)
+        return run / key

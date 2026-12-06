@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .scale_requalification import (
     POLICY,
+    assemble_requalification,
     freeze_cohort,
     open_continuation,
     prepare_continuation,
@@ -34,7 +35,17 @@ def main(argv=None):
     qualification = commands.add_parser("qualify")
     qualification.add_argument("--resolutions", type=Path)
     qualification.add_argument("--activities", type=Path)
-    for command in (prepare, requests, ingest, screen, review, lock, qualification):
+    assemble = commands.add_parser("assemble")
+    for command in (
+        prepare,
+        requests,
+        ingest,
+        screen,
+        review,
+        lock,
+        qualification,
+        assemble,
+    ):
         command.add_argument("--parent-run-dir", type=Path, required=True)
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -47,6 +58,11 @@ def main(argv=None):
             args.parent_run_dir, args.run_dir, args.audit, policy=policy
         )
         print(json.dumps(receipt["batches"], sort_keys=True))
+        return
+    if args.command == "assemble":
+        print(
+            assemble_requalification(args.parent_run_dir, args.run_dir, policy=policy)
+        )
         return
     ledger = open_continuation(args.parent_run_dir, args.run_dir, policy=policy)
     cohort = (1, 1, "initial")

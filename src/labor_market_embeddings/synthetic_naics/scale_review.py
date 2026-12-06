@@ -183,7 +183,7 @@ def _original_rates(rows, judged):
     }
 
 
-def _pairs(reviewed, confirmed_boundaries):
+def _pairs(reviewed, confirmed_boundaries, *, continuation_review_ids=frozenset()):
     wrongs, boundaries = defaultdict(list), defaultdict(list)
     for r in reviewed:
         if r["outcome"] == "different_code":
@@ -198,7 +198,7 @@ def _pairs(reviewed, confirmed_boundaries):
             and r["mechanically_eligible"]
             and r["independent_exact"]
             and r["needs_second_review"]
-            and r["round"] > 1
+            and (r["round"] > 1 or r["review_id"] in continuation_review_ids)
         ):
             boundaries[(r["code"], r["alternative_code"])].append(r)
     result = []
