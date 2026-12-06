@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
 
@@ -545,6 +545,76 @@ def read_review_history(ledger, *, require_latest=False):
     return _gather(ledger, ledger.latest_screen(), strict=require_latest)
 
 
+def read_pending_review(ledger, name, receipt, digest, prior):
+    """Verify the phases completed after the qualified prefix, without advancing admission."""
+    stage = _Stage(ledger, name, receipt, digest, prior, verify_only=True)
+    present = {node for node in _FILES if stage.exists(node)}
+    if not present:
+        return {}, {}
+    screen = _labeled_screen(stage)
+    key = _export_packets(stage, screen, existing_only=True)
+    passes = [p for p in PASSES if "locked-" + p in present]
+    disputes = "review-disagreements" in present
+    labels = "review-labels" in present
+    if (disputes and len(passes) != len(PASSES)) or (labels and not disputes):
+        raise ValueError("Incomplete pending review phase lineage")
+
+    decisions, diff, resolutions = {}, [], []
+    final_outcomes = Counter()
+    if len(passes) == len(PASSES):
+        key, decisions, teams, diff = _lock_both(
+            stage, None, publish_disagreements=disputes
+        )
+        if labels:
+            locked = stage.read("review-labels")
+            resolutions = _load_lines(locked["resolutions.jsonl"])
+            judged, _ = _lock_labels(
+                stage,
+                key,
+                decisions,
+                teams,
+                resolutions,
+                screen,
+                _designs(stage, screen),
+            )
+            final_outcomes.update(
+                judged.filter(pl.col("sequence") == receipt["sequence"])["outcome"]
+            )
+    elif passes:
+        phase = passes[0]
+        packet = _load_lines(stage.read("review-" + phase)["packet.jsonl"])
+        rows = _load_lines(stage.read("locked-" + phase)["judgments.jsonl"])
+        _validate_pass(
+            rows, packet, phase, _reference_config(ledger), stage.generators_by_digest
+        )
+        decisions = {r["review_id"]: r for r in rows}
+
+    codes = dict(screen.select("example_id", "code").iter_rows())
+    by_pass = {}
+    for phase in passes:
+        column = "review_id" if phase == "primary" else "second_review_id"
+        outcomes = Counter(
+            _outcome(codes[eid], decisions[rid]["assigned_code"])
+            for eid, rid in key.select("example_id", column).iter_rows()
+            if rid is not None
+        )
+        by_pass[phase] = {
+            "reviewed": sum(outcomes.values()),
+            "outcomes": dict(outcomes),
+        }
+    progress = {
+        "dispatch": name,
+        "passes": by_pass,
+        "disagreements": len(diff),
+        "adjudications": len(resolutions),
+        "reconciled_outcomes": dict(final_outcomes),
+    }
+    evidence = {
+        f"{node}/{name}/receipt.json": stage.digests[node] for node in sorted(present)
+    }
+    return progress, evidence
+
+
 def review_state(ledger, latest):
     history = _gather(ledger, latest)
     if not history.qualifications:
@@ -579,7 +649,7 @@ def export_review(ledger, wave, round_no, tranche):
         _export_packets(stage, stage.screened())
 
 
-def _export_packets(stage, screen):
+def _export_packets(stage, screen, *, existing_only=False):
     ledger = stage.ledger
     prior = stage.prior.judged
     _joined(screen, prior)
@@ -595,6 +665,8 @@ def _export_packets(stage, screen):
     ):
         raise ValueError("Incomplete reviewer codebook")
     for phase, packet in zip(PASSES, packets(key, screen, seed=seed), strict=True):
+        if existing_only and not stage.exists("review-" + phase):
+            continue
         stage.publish(
             "review-" + phase,
             {
@@ -602,7 +674,9 @@ def _export_packets(stage, screen):
                 "codebook.jsonl": refs.write_ndjson().encode(),
             },
         )
-    stage.publish("review-keys", {"key.jsonl": _records(key.to_dicts())})
+    if not existing_only or stage.exists("review-keys"):
+        stage.publish("review-keys", {"key.jsonl": _records(key.to_dicts())})
+    return key
 
 
 def _reference_config(ledger):
@@ -693,7 +767,7 @@ def lock_pass(ledger, wave, round_no, tranche, phase, path):
         )
 
 
-def _lock_both(stage, path):
+def _lock_both(stage, path, *, publish_disagreements=True):
     packet = {}
     by_phase = {}
     payloads = {}
@@ -747,7 +821,8 @@ def _lock_both(stage, path):
                     "secondary": {f: b[f] for f in fields},
                 }
             )
-    stage.publish("review-disagreements", {"packet.jsonl": _records(diff)})
+    if publish_disagreements:
+        stage.publish("review-disagreements", {"packet.jsonl": _records(diff)})
     return key, decisions, teams[0] | teams[1], diff
 
 

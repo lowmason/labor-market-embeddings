@@ -650,23 +650,23 @@ class ScaleLedger:
             "candidates.jsonl": _dump(candidates.drop("prompt")),
         }
         response_key = f"responses/{batch_id}"
-        receipt = self._publish_node(
-            response_key,
-            {
-                "batch_id": batch_id,
-                "model_version": model_version,
-                "generation_config": settings,
-                "attempted": request.height,
-                "generated": candidates.filter(
-                    pl.col("response_status") == "generated"
-                ).height,
-                "parents": {key: digest},
-            },
-            files,
-        )
-        return receipt
+        metadata = {
+            "batch_id": batch_id,
+            "model_version": model_version,
+            "generation_config": settings,
+            "attempted": request.height,
+            "generated": candidates.filter(
+                pl.col("response_status") == "generated"
+            ).height,
+            "parents": {key: digest},
+        }
+        # An existing response is immutable. Replay verifies it without acquiring a writer lock.
+        if (self.root / response_key).is_dir():
+            return self._publish_node(response_key, metadata, files)
+        with self._publication_lock():
+            return self._publish_node(response_key, metadata, files)
 
-    def screen(self, wave, round_no, tranche):
+    def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
         name = _dispatch(wave, round_no, tranche)
         key = f"screens/{name}"
         with self._publication_lock():
@@ -677,6 +677,14 @@ class ScaleLedger:
             request, req_digest = self._verify(request_key, seen=seen)
             state = self._state(latest)
             evidence = dict(state.evidence)
+            if (
+                latest
+                and require_prior_qualification
+                and f"qualifications/{latest[1]}/receipt.json" not in evidence
+            ):
+                raise ValueError(
+                    f"Complete qualification for {latest[1]} before screening {name}"
+                )
             parents = {request_key: req_digest}
             frames = []
             if latest:

@@ -21,7 +21,7 @@ import polars as pl
 from .cli import _hash, _json, _verified
 from .generate import FORMATS
 from .scale_ledger import _counts, screen_snapshot
-from .scale_review import _joined, _pairs, read_review_history
+from .scale_review import _joined, _pairs, read_pending_review, read_review_history
 from .screen import METHOD, comparison_receipt, normalize
 
 CODE_COUNT = 1012
@@ -416,14 +416,44 @@ def _pending_batches(ledger, screened_names, seen):
     for name in sorted(set(ledger._names("requests")) - screened_names):
         key = f"requests/{name}"
         request, evidence[key] = ledger._verify(key, seen=seen)
-        counts["attempted"] += request["attempted"]
+        attempted = 0
+        for batch, code in request["batches"].items():
+            filename = f"{code}.jsonl"
+            raw = _verified(ledger.root / key, filename, request["files"][filename])
+            dispatched = pl.read_ndjson(raw, infer_schema_length=None)["example_id"]
+            attempted += len(dispatched)
+            response_key = f"responses/{batch}"
+            if (ledger.root / response_key).is_dir():
+                response, evidence[response_key] = ledger._verify(
+                    response_key, seen=seen
+                )
+                raw = _verified(
+                    ledger.root / response_key,
+                    "candidates.jsonl",
+                    response["files"]["candidates.jsonl"],
+                )
+                candidates = pl.read_ndjson(raw, infer_schema_length=None)
+                generated = candidates.filter(
+                    pl.col("response_status") == "generated"
+                ).height
+                if (
+                    not candidates["example_id"].equals(dispatched)
+                    or type(response["attempted"]) is not int
+                    or response["attempted"] != len(dispatched)
+                    or type(response["generated"]) is not int
+                    or response["generated"] != generated
+                ):
+                    raise ValueError(
+                        f"Pending response counts or IDs differ from verified payloads for {batch}"
+                    )
+                counts["generated"] += generated
+        if type(request["attempted"]) is not int or request["attempted"] != attempted:
+            raise ValueError(
+                f"Pending request count differs from rendered batches for {name}"
+            )
+        counts["attempted"] += attempted
         if request["round"] > 1:
-            counts["retry_attempts"] += request["attempted"]
-        for batch in request["batches"]:
-            key = f"responses/{batch}"
-            if (ledger.root / key).is_dir():
-                response, evidence[key] = ledger._verify(key, seen=seen)
-                counts["generated"] += response["generated"]
+            counts["retry_attempts"] += attempted
     return evidence, counts
 
 
@@ -444,14 +474,17 @@ def _verify_current_screen(ledger, screened, receipt, seen, history):
                 pl.lit(batch["batch_id"]).alias("batch_id"),
             )
         )
-    evidence = dict(history.evidence)
-    sequences = []
-    for path, digest in receipt["review_evidence"].items():
-        if evidence.get(path) != digest:
-            raise ValueError("Unverified screen judgment evidence")
-        sequences.append(history.sequences[Path(path).parent.name])
+    expected = {
+        path: digest
+        for path, digest in history.evidence
+        if history.sequences[Path(path).parent.name] < receipt["sequence"]
+    }
+    if receipt["review_evidence"] != expected:
+        raise ValueError(
+            "Screen judgment evidence differs from its verified prior qualification prefix"
+        )
     confirmed = history.judged.filter(
-        (pl.col("outcome") == "exact") & pl.col("sequence").is_in(sequences)
+        (pl.col("outcome") == "exact") & (pl.col("sequence") < receipt["sequence"])
     )["example_id"]
     replay = screen_snapshot(
         pl.concat(batches, how="diagonal_relaxed"),
@@ -505,6 +538,19 @@ def _current_selection(ledger):
     screened_names = {
         key.split("/", 1)[1] for key in seen if key.startswith("screens/")
     }
+    progress, review_evidence = {}, {}
+    unqualified = screened_names - history.sequences.keys()
+    if unqualified:
+        first = min(
+            unqualified, key=lambda name: seen[f"screens/{name}"][0]["sequence"]
+        )
+        pending_receipt, pending_digest = seen[f"screens/{first}"]
+        progress, review_evidence = read_pending_review(
+            ledger, first, pending_receipt, pending_digest, history
+        )
+    passes = progress.get("passes", {})
+    outcomes = Counter(history.judged["outcome"])
+    outcomes.update(progress.get("reconciled_outcomes", {}))
     pending, open_counts = _pending_batches(ledger, screened_names, seen)
     mechanical = receipt.get("counts", [])
     counts = {
@@ -512,16 +558,17 @@ def _current_selection(ledger):
         "generated": sum(r["generated"] for r in mechanical) + open_counts["generated"],
         "screened": screened.height,
         "mechanically_eligible": sum(r["eligible"] for r in mechanical),
-        "reviewed": history.judged.height,
-        "secondary_reviews": sum(q["secondary_reviews"] for q in summaries),
-        "disagreements": sum(q["disagreements"] for q in summaries),
-        "adjudications": sum(q["adjudications"] for q in summaries),
-        "retry_attempts": sum(
-            v[0]["attempted"]
-            for k, v in seen.items()
-            if k.startswith("requests/")
-            and k.split("/", 1)[1] in screened_names
-            and v[0]["round"] > 1
+        "reviewed": history.judged.height
+        + passes.get("primary", {}).get("reviewed", 0),
+        "reconciled": sum(outcomes.values()),
+        "secondary_reviews": sum(q["secondary_reviews"] for q in summaries)
+        + passes.get("secondary", {}).get("reviewed", 0),
+        "disagreements": sum(q["disagreements"] for q in summaries)
+        + progress.get("disagreements", 0),
+        "adjudications": sum(q["adjudications"] for q in summaries)
+        + progress.get("adjudications", 0),
+        "retry_attempts": (
+            screened.filter(pl.col("round") > 1).height if screened.height else 0
         )
         + open_counts["retry_attempts"],
         "admitted": corpus.height,
@@ -535,12 +582,14 @@ def _current_selection(ledger):
         "screen_sha256": screen_sha,
         "qualification_sha256": dict(history.evidence),
         "pending_batches": pending,
+        "pending_review_sha256": review_evidence,
     }
     diagnostics = {
         "counts": counts,
         "screen_counts": mechanical,
         "rejection_reasons": receipt.get("reasons", []),
-        "review_outcomes": dict(sorted(Counter(history.judged["outcome"]).items())),
+        "review_outcomes": dict(sorted(outcomes.items())),
+        "pending_review": progress,
     }
     return corpus, summaries, metadata, diagnostics, blockers
 

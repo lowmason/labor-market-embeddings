@@ -174,7 +174,9 @@ def _ingest(args):
 
 
 def _screen(args):
-    open_ledger(args.run_dir).screen(args.wave, args.round, args.tranche)
+    open_ledger(args.run_dir).screen(
+        args.wave, args.round, args.tranche, require_prior_qualification=True
+    )
 
 
 def _review(args):

@@ -5,7 +5,7 @@ import polars as pl
 import pytest
 from test_scale_ledger import CODES, dispatch, ingest, response, run  # noqa: F401
 from test_scale_release import checked
-from test_scale_review import complete_tranche
+from test_scale_review import complete_tranche, review_inputs  # noqa: F401
 
 from labor_market_embeddings.synthetic_naics import scale_cli
 from labor_market_embeddings.synthetic_naics.cli import _hash, _json
@@ -160,3 +160,174 @@ def test_unqualified_leaf_cannot_rewrite_a_reviewed_rows_activity(run):  # noqa:
     with pytest.raises(ValueError, match="batch"):
         publish_local(run)
     assert not (run.root / "assemblies").exists()
+
+
+def published_report(ledger):
+    from labor_market_embeddings.synthetic_naics.scale_release import publish_local
+
+    assembly = publish_local(ledger)
+    directory = publish_local(ledger, report=True)
+    return assembly, json.loads((directory / "report.json").read_bytes())
+
+
+def test_pending_review_stages_bind_counts_and_outcomes(review_inputs):  # noqa: F811
+    ledger, args, payload, write, decisions = review_inputs
+    stages = []
+    for phase in ("secondary", "primary"):
+        rows = [r for r in decisions if r["review_pass"] == phase]
+        if phase == "secondary":
+            rows[0]["assigned_code"] = CODES[1]
+        scale_cli.main(
+            [
+                "lock-pass",
+                *args,
+                "--pass",
+                phase,
+                "--judgments",
+                write(phase + ".jsonl", rows),
+            ]
+        )
+        assembly, result = published_report(ledger)
+        stages.append(assembly)
+        assert result["counts"]["secondary_reviews"] == 4
+        assert result["counts"]["reviewed"] == (25 if phase == "primary" else 0)
+        assert result["counts"]["disagreements"] == (1 if phase == "primary" else 0)
+        assert result["pending_review"]["passes"]["secondary"]["outcomes"] == {
+            "exact": 3,
+            "different_code": 1,
+        }
+        assert result["counts"]["reconciled"] == 0 and result["counts"]["admitted"] == 0
+        assert result["review_outcomes"] == {}
+    assert not payload("review-disagreements", "receipt.json").exists()
+    scale_cli.main(["qualify", *args])
+    assembly, result = published_report(ledger)
+    stages.append(assembly)
+    assert (
+        result["counts"]["disagreements"] == 1
+        and result["counts"]["adjudications"] == 0
+    )
+    dispute = json.loads(payload("review-disagreements", "packet.jsonl").read_bytes())
+    resolutions = write(
+        "fixed.jsonl",
+        [
+            {
+                "review_id": dispute["review_id"],
+                "assigned_code": None,
+                "rationale": "fixture ambiguity",
+                "resolver_id": "third team",
+            }
+        ],
+    )
+    scale_cli.main(["qualify", *args, "--resolutions", resolutions])
+    assembly, result = published_report(ledger)
+    stages.append(assembly)
+    assert (
+        result["counts"]["reconciled"] == 25 and result["counts"]["adjudications"] == 1
+    )
+    assert result["review_outcomes"] == {"exact": 24, "broader_ambiguous": 1}
+    assert result["admitted"] == 0 and result["status"] == "partial"
+    assert len(set(stages)) == 4
+    assert not payload("qualifications", "receipt.json").exists()
+    saved = payload("review-labels", "judged.jsonl")
+    rows = [json.loads(line) for line in saved.read_bytes().splitlines()]
+    rows[0]["assigned_code"] = "999999"
+    saved.write_bytes(
+        b"".join(json.dumps(r, sort_keys=True).encode() + b"\n" for r in rows)
+    )
+    receipt_path = payload("review-labels", "receipt.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["files"]["judged.jsonl"] = _hash(saved.read_bytes())
+    receipt_path.write_bytes(_json(receipt))
+    with pytest.raises(ValueError, match="recomputation"):
+        published_report(ledger)
+
+
+def test_latest_screen_cannot_omit_prior_qualification(run):  # noqa: F811
+    for wave in (1, 2):
+        batch, req = dispatch(run, wave=wave)
+        ingest(run, batch, response(req))
+        run.screen(wave, 1, "initial")
+        if wave == 1:
+            complete_tranche(run, 1, 1)
+    receipt_path = run.root / "screens" / "w002-r1-initial" / "receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    assert receipt["review_evidence"]
+    receipt["review_evidence"] = {}
+    receipt_path.write_bytes(_json(receipt))
+    with pytest.raises(ValueError, match="evidence"):
+        published_report(run)
+
+
+@pytest.mark.parametrize(
+    ("stage", "field"),
+    [("requests", "attempted"), ("responses", "attempted"), ("responses", "generated")],
+)
+def test_pending_receipt_scalars_must_match_payload(stage, field, run):  # noqa: F811
+    batch, req = dispatch(run)
+    if stage == "responses":
+        ingest(run, batch, response(req, errors=[1, 2]))
+    node = batch if stage == "responses" else "w001-r1-initial"
+    receipt_path = run.root / stage / node / "receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt[field] += 1
+    receipt_path.write_bytes(_json(receipt))
+    with pytest.raises(ValueError, match="count"):
+        published_report(run)
+    assert not (run.root / "assemblies").exists()
+
+
+def test_assembly_and_ingest_publish_one_consistent_pending_view(run, monkeypatch):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from queue import Queue
+    from threading import current_thread, main_thread
+
+    from labor_market_embeddings.synthetic_naics import scale_release
+
+    batch, req = dispatch(run)
+    original_pending = scale_release._pending_batches
+    lock = run._publication_lock
+    publish = run._publish_node
+    events = Queue()
+
+    @contextmanager
+    def notify_lock():
+        if current_thread() is not main_thread():
+            events.put("lock")
+        with lock():
+            yield
+
+    def notify_publish(key, *args):
+        if key.startswith("responses/"):
+            events.put("publish")
+        return publish(key, *args)
+
+    monkeypatch.setattr(run, "_publication_lock", notify_lock)
+    monkeypatch.setattr(run, "_publish_node", notify_publish)
+    with ThreadPoolExecutor(1) as pool:
+
+        def begin_ingest(*args):
+            pool.submit(ingest, run, batch, response(req))
+            assert events.get(timeout=5) == "lock"
+            return original_pending(*args)
+
+        monkeypatch.setattr(scale_release, "_pending_batches", begin_ingest)
+        snapshot = scale_release.publish_local(run)
+    meta = json.loads((snapshot / "receipt.json").read_bytes())
+    assert not any(k.startswith("responses/") for k in meta["pending_batches"])
+    monkeypatch.setattr(scale_release, "_pending_batches", original_pending)
+    assert published_report(run)[1]["counts"]["generated"] == 25
+
+
+def test_cli_screen_waits_for_prior_qualification(run):  # noqa: F811
+    batch, req = dispatch(run)
+    ingest(run, batch, response(req, errors=[1]))
+    args = ["--run-dir", str(run.root), "--wave", "1", "--round"]
+    scale_cli.main(["screen", *args, "1"])
+    batch, req = dispatch(run, round=2)
+    ingest(run, batch, response(req, text="fresh output"))
+    with pytest.raises(ValueError, match="qualif"):
+        scale_cli.main(["screen", *args, "2"])
+    scale_cli.main(["screen", *args, "1"])
+    complete_tranche(run, 1, 1)
+    scale_cli.main(["screen", *args, "2"])
