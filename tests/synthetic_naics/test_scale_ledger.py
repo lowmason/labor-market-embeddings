@@ -182,9 +182,11 @@ def test_late_same_code_duplicate_preserves_reviewed_incumbent(run):
         ["same_code_duplicate"]
     ]
     # Even if two prior candidates collide, review priority overrides ordinary ID order.
-    pair = history.filter(
-        pl.col("normalized_text") == f"output for {CODES[0]} part 2"
-    ).drop("active", "mechanically_eligible", "rejection_reasons")
+    pair = history.filter(pl.col("normalized_text") == f"output for {CODES[0]} part 2")
+    repeated = screen_snapshot(pair, run.references, confirmed_ids={incumbent})
+    assert repeated.select("example_id", "active", "rejection_reasons").equals(
+        pair.select("example_id", "active", "rejection_reasons")
+    )
     newcomer = request["example_id"].item()
     preferred = screen_snapshot(pair, run.references, confirmed_ids={newcomer})
     assert preferred.filter(pl.col("mechanically_eligible"))[
@@ -368,6 +370,8 @@ def test_repair_designates_fresh_cited_contrast_without_changing_carried_plan(ru
     frozen, slots, _, _ = run.read_requests(1, 2)
     assert frozen == run.config["pilot_cohort"]
     assert slots[0]["contrast"] == contrast
+    _, replay = dispatch(run, round=2)
+    assert replay.equals(repair)
 
 
 def test_gate_and_repair_preferences_require_a_locked_review_receipt(run):
@@ -385,3 +389,34 @@ def test_first_publication_rechecks_prepare_digest(run):
     with pytest.raises(ValueError, match="Digest mismatch"):
         run.requests(1, 1, "initial", {})
     assert not (run.root / "requests").exists()
+
+
+def test_nonpilot_repair_preserves_the_original_wave_design(run):
+    first_batch, first_request = dispatch(run)
+    ingest(run, first_batch, response(first_request))
+    run.screen(1, 1, "initial")
+    run.review_state = lambda ledger, latest: reviewed_state(ledger, released_wave=2)
+    second_batch, second_request = dispatch(run, wave=2)
+    ingest(run, second_batch, response(second_request, errors=[3]))
+    run.screen(2, 1, "initial")
+    original, _, _, original_digest = run.read_requests(2, 1)
+    changed = plan(*reversed(CODES))
+    changed["activities"]["a"] = "different work under the same identifier"
+    with pytest.raises(ValueError, match="round-one design"):
+        run.requests(2, 2, "repair", {CODES[1]: changed})
+    assert not (run.root / "requests/w002-r2-repair").exists()
+    repair = run.requests(2, 2, "repair", original)
+    assert repair["parents"]["requests/w002-r1-initial"] == original_digest
+    assert run.requests(2, 2, "repair", original) == repair
+
+    # Earlier receipts reached the opening design transitively through their screen.
+    directory = run.root / "requests/w002-r2-repair"
+    del repair["parents"]["requests/w002-r1-initial"]
+    (directory / "receipt.json").write_bytes(_json(repair))
+    assert run.read_requests(2, 2, "repair")[0] == original
+    changed_raw = _json({CODES[1]: changed})
+    (directory / "design.json").write_bytes(changed_raw)
+    repair["files"]["design.json"] = _hash(changed_raw)
+    (directory / "receipt.json").write_bytes(_json(repair))
+    with pytest.raises(ValueError, match="round-one design"):
+        run.read_requests(2, 2, "repair")

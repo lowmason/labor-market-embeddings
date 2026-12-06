@@ -43,6 +43,13 @@ def _dispatch(wave, round_no, tranche):
     return f"w{wave:03d}-r{round_no}-{tranche}"
 
 
+def _round_one_parent(wave, design_hash, verified):
+    key = f"requests/{_dispatch(wave, 1, 'initial')}"
+    if key not in verified or verified[key][0]["files"]["design.json"] != design_hash:
+        raise ValueError("Replacement requires the original verified round-one design")
+    return key, verified[key][1]
+
+
 def _ndjson(raw):
     return pl.read_ndjson(raw, infer_schema_length=None)
 
@@ -178,6 +185,15 @@ def screen_snapshot(
     candidates: pl.DataFrame, references: pl.DataFrame, *, confirmed_ids: set[str]
 ) -> pl.DataFrame:
     """Screen every attempt. Resolve same-label ties by review, wave, round and ID."""
+    candidates = candidates.drop(
+        "active",
+        "mechanically_eligible",
+        "normalized_text",
+        "rejection_reasons",
+        "match_type",
+        "match_locator",
+        strict=False,
+    )
     _validate_error_rows(candidates)
     ids = candidates["example_id"].to_list()
     if len(ids) != len(set(ids)) or not confirmed_ids <= set(ids):
@@ -343,14 +359,22 @@ class ScaleLedger:
                 raise ValueError("Invalid dispatch identity")
             if stage == "requests":
                 batches = receipt["batches"]
+                screen_parents = {p for p in parents if p.startswith("screens/")}
+                allowed_parents = set(screen_parents)
+                if receipt["round"] > 1:
+                    allowed_parents.add(
+                        f"requests/{_dispatch(receipt['wave'], 1, 'initial')}"
+                    )
+                    if not screen_parents:
+                        raise ValueError("Replacement requires a parent screen")
                 if (
                     not batches
                     or any(
                         not re.fullmatch(r"[0-9]{6}", code) or batch != f"{name}.{code}"
                         for batch, code in batches.items()
                     )
-                    or len(parents) > 1
-                    or any(not parent.startswith("screens/") for parent in parents)
+                    or len(screen_parents) > 1
+                    or not parents <= allowed_parents
                 ):
                     raise ValueError("Invalid request batches or parent lineage")
                 filenames = {
@@ -375,6 +399,8 @@ class ScaleLedger:
         seen[key] = receipt, digest
         for parent, checksum in receipt["parents"].items():
             self._verify(parent, checksum, seen=seen)
+        if stage == "requests" and receipt["round"] > 1:
+            _round_one_parent(receipt["wave"], receipt["files"]["design.json"], seen)
         if stage == "screens":
             batch_names = seen[f"requests/{name}"][0]["batches"]
             expected_parents = {
@@ -570,6 +596,10 @@ class ScaleLedger:
                     raise ValueError("Conflicting frozen design")
                 return receipt
             latest, seen = self._history()
+            parents = {f"screens/{latest[1]}": latest[3]} if latest else {}
+            if round_no > 1:
+                original, digest = _round_one_parent(wave, _hash(_json(cohort)), seen)
+                parents[original] = digest
             state = self._state(latest)
             slots = self._schedule(wave, round_no, cohort, latest, state, seen)
             frame = freeze_requests(
@@ -599,7 +629,7 @@ class ScaleLedger:
                     "tranche": tranche,
                     "batches": batches,
                     "attempted": frame.height,
-                    "parents": {f"screens/{latest[1]}": latest[3]} if latest else {},
+                    "parents": parents,
                     "review_evidence": dict(state.evidence),
                 },
                 files,
@@ -659,16 +689,7 @@ class ScaleLedger:
                         latest[2]["files"]["screened.jsonl"],
                     )
                 )
-                frames.append(
-                    previous.drop(
-                        "active",
-                        "mechanically_eligible",
-                        "normalized_text",
-                        "rejection_reasons",
-                        "match_type",
-                        "match_locator",
-                    )
-                )
+                frames.append(previous)
             for batch_id in sorted(request["batches"]):
                 parent = f"responses/{batch_id}"
                 if not (self.root / parent).is_dir():
