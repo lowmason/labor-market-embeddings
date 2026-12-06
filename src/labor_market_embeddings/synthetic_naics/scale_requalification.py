@@ -55,6 +55,21 @@ PARENT_ROUNDS = (COHORT, "w001-r2-repair", STOP)
 AUDIT = f"design-audits/{COHORT}"
 
 
+def _owned_path(root, relative):
+    path = root / relative
+    if path.resolve() != root.resolve() / relative:
+        raise ValueError("Frozen evidence is outside its expected location")
+    return path
+
+
+def _read_locked_audit(run):
+    audit = Path(AUDIT)
+    receipt_path = _owned_path(run, audit / "receipt.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    payload = _owned_path(run, audit / "audit.json")
+    return _verified(payload.parent, payload.name, receipt["files"]["audit.json"])
+
+
 def _release_lineage(parent, pins):
     release = parent.root / "releases" / pins["release_id"]
     receipt = json.loads(_verified(release, "receipt.json", pins["snapshot_sha256"]))
@@ -296,12 +311,8 @@ class _ContinuationLedger(ScaleLedger):
 
     def _check_roles(self, pending_key=None, pending_metadata=None, pending_files=None):
         """Validate the complete actor sets, both before publication and on replay."""
-        audit = self.root / AUDIT
-        evidence = json.loads((audit / "receipt.json").read_bytes())
         design_auditor = _identity(
-            json.loads(_verified(audit, "audit.json", evidence["files"]["audit.json"]))[
-                "auditor_id"
-            ]
+            json.loads(_read_locked_audit(self.root))["auditor_id"]
         )
         generation = self.planned_generators.copy()
         for code in TARGETS:
@@ -486,7 +497,7 @@ def open_continuation(parent_run: Path, run: Path, *, policy: dict) -> ScaleLedg
     ledger, packet = _open_inputs(parent_run, run, policy)
     with ledger._publication_lock():
         if _cohort_exists(ledger):
-            raw = (run / AUDIT / "audit.json").read_bytes()
+            raw = _read_locked_audit(run)
             _validate_audit(json.loads(raw), packet)
             _publish_cohort(ledger, packet, raw)
             ledger.verify_progress()
@@ -857,7 +868,6 @@ def assemble_requalification(parent_run: Path, run: Path, *, policy: dict) -> Pa
 
 def _verified_node(ledger, key, metadata, files):
     """Compare canonical receipts and all payloads to the independently rebuilt node."""
-    directory = ledger.root / key
     expected = {
         "schema_version": 1,
         "stage": key.split("/")[0],
@@ -869,9 +879,8 @@ def _verified_node(ledger, key, metadata, files):
         "receipt.json": _hash(_json(expected)),
         **expected["files"],
     }.items():
-        if (directory / name).resolve() != ledger.root.resolve() / key / name:
-            raise ValueError("Frozen evidence is outside its expected location")
-        _verified(directory, name, digest)
+        path = _owned_path(ledger.root, Path(key) / name)
+        _verified(path.parent, path.name, digest)
     return expected
 
 
@@ -908,7 +917,7 @@ def _qualification_snapshot(parent_run, run, policy, *, publish):
         )
         if not _cohort_exists(ledger):
             raise ValueError("Missing frozen request cohort")
-        raw = (run / AUDIT / "audit.json").read_bytes()
+        raw = _read_locked_audit(run)
         _validate_audit(json.loads(raw), packet)
         _publish_cohort(ledger, packet, raw)
         ledger.verify_progress()
@@ -974,11 +983,16 @@ def publish_qualification(
     parent_run: Path, run: Path, *, comparison_path: Path | None, policy: dict
 ) -> Path:
     """Freeze a counts-only comparison, aggregate report and bound decision atomically."""
-    comparison = (
-        json.loads(comparison_path.read_bytes())
-        if comparison_path is not None
-        else None
-    )
+    comparison = None
+    if comparison_path is not None:
+        try:
+            raw = comparison_path.read_bytes()
+        except FileNotFoundError:
+            pass
+        else:
+            comparison = json.loads(raw)
+            if comparison is None:
+                raise ValueError("Expected a counts-only comparison object")
     with _qualification_snapshot(parent_run, run, policy, publish=True) as snapshot:
         ledger = snapshot[0]
         key, metadata, files = _qualification_contents(snapshot, comparison)
@@ -1001,8 +1015,17 @@ def verify_resume(
         raise ValueError("Qualification does not belong to this continuation")
     with _qualification_snapshot(parent_run, run, policy, publish=False) as snapshot:
         ledger = snapshot[0]
-        _verified(path.parent, "receipt.json", expected_sha256)
-        comparison = json.loads((path.parent / "comparison.json").read_bytes())
+        receipt = json.loads(_verified(path.parent, "receipt.json", expected_sha256))
+        comparison_path = _owned_path(
+            run, path.parent.relative_to(run.resolve()) / "comparison.json"
+        )
+        comparison = json.loads(
+            _verified(
+                comparison_path.parent,
+                comparison_path.name,
+                receipt["files"]["comparison.json"],
+            )
+        )
         key, metadata, files = _qualification_contents(snapshot, comparison)
         if path.parent != run.resolve() / key:
             raise ValueError("Qualification differs from the rebuilt decision")

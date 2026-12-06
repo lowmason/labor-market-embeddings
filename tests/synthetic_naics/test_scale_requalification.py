@@ -1947,3 +1947,96 @@ def test_resume_rejects_self_consistent_forged_pass(
             expected_sha256=_hash(_json(node)),
             policy=policy,
         )
+
+
+@pytest.mark.parametrize(
+    "relative", ["comparison.json", "audit.json", "audit-receipt.json"]
+)
+def test_resume_checks_ownership_before_opening_evidence(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch, relative
+):
+    from pathlib import Path
+
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    counts = tmp_path / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=counts, policy=policy
+    )
+    digest = _hash(receipt.read_bytes())
+    target = {
+        "comparison.json": receipt.parent / "comparison.json",
+        "audit.json": run / rq.AUDIT / "audit.json",
+        "audit-receipt.json": run / rq.AUDIT / "receipt.json",
+    }[relative]
+    outside = target.rename(tmp_path / "fictional-foreign-evidence")
+    target.symlink_to(outside)
+    original_open = Path.open
+
+    def guard(path, *args, **kwargs):
+        if path.resolve() == outside.resolve():
+            pytest.fail(f"Opened foreign {relative} before verifying ownership")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guard)
+    with pytest.raises(ValueError, match="location"):
+        rq.verify_resume(parent, run, receipt, expected_sha256=digest, policy=policy)
+
+
+@pytest.mark.parametrize("relative", ["comparison.json", "audit.json"])
+def test_resume_checks_digest_before_parsing_evidence(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch, relative
+):
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    counts = tmp_path / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=counts, policy=policy
+    )
+    digest = _hash(receipt.read_bytes())
+    directory = receipt.parent if relative == "comparison.json" else run / rq.AUDIT
+    different = b'{"fictional": "unverified bytes"}'
+    (directory / relative).write_bytes(different)
+    original_loads = json.loads
+
+    def guard(raw, *args, **kwargs):
+        if raw == different:
+            pytest.fail(f"Parsed unverified {relative}")
+        return original_loads(raw, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", guard)
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        rq.verify_resume(parent, run, receipt, expected_sha256=digest, policy=policy)
+
+
+def test_resume_named_missing_comparison_records_pending_hold(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, run, _ = resume_case(stopped_parent, frozen_resume_case, tmp_path)
+    comparison = tmp_path / "not-yet-exported.json"
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=comparison, policy=policy
+    )
+    report = json.loads((receipt.parent / "report.json").read_bytes())
+    assert report["comparison_status"] == "pending" and report["decision"] == "hold"
+    assert not comparison.exists()
+    with pytest.raises(ValueError, match="hold"):
+        rq.verify_resume(
+            parent,
+            run,
+            receipt,
+            expected_sha256=_hash(receipt.read_bytes()),
+            policy=policy,
+        )
+    comparison.write_bytes(b"not JSON")
+    with pytest.raises(json.JSONDecodeError):
+        rq.publish_qualification(parent, run, comparison_path=comparison, policy=policy)
+    comparison.write_bytes(b"null")
+    with pytest.raises(ValueError, match="comparison"):
+        rq.publish_qualification(parent, run, comparison_path=comparison, policy=policy)
+    with pytest.raises(IsADirectoryError):
+        rq.publish_qualification(parent, run, comparison_path=tmp_path, policy=policy)
