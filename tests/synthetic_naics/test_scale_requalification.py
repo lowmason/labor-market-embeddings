@@ -1572,3 +1572,378 @@ def test_fresh_gates_reject_duplicate_slots_with_correct_format_totals():
     )
     with pytest.raises(ValueError, match="frozen 25 slots"):
         rq.score_cohort(misplaced, judges)
+
+
+def fixture_comparison(assembly):
+    comparison = json.loads((assembly / "comparison-template.json").read_bytes())
+    for arm in ("baseline", "augmented"):
+        comparison[arm].update(
+            role_counts={"validation": 4042, "test": 3013},
+            match_counts={
+                role: {"exact": 0, "near_duplicate": 0}
+                for role in ("validation", "test")
+            },
+            status="clear",
+        )
+    return comparison
+
+
+@pytest.fixture(scope="module")
+def frozen_resume_case(stopped_parent, fresh_cohort, tmp_path_factory):
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path_factory.mktemp("resume"))
+    reviewed_child(ledger)
+    assembly = rq.assemble_requalification(parent, ledger.root, policy=policy)
+    return ledger.root, assembly.name
+
+
+def resume_case(stopped_parent, frozen_resume_case, tmp_path):
+    parent, policy = stopped_parent
+    child, assembly = frozen_resume_case
+    run = tmp_path / "run"
+    shutil.copytree(child, run)
+    return parent, policy, run, run / "assemblies" / assembly
+
+
+def artifact_hashes(root):
+    return {
+        str(p.relative_to(root)): _hash(p.read_bytes())
+        for p in root.rglob("*")
+        if p.is_file()
+    }
+
+
+def test_complete_offline_replay_is_stable_and_parent_stays_stopped(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch, capsys
+):
+    from labor_market_embeddings.synthetic_naics import requalification_cli as cli
+
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    prior = artifact_hashes(parent)
+    counts = fixture_comparison(assembly)
+    comparison = tmp_path / "counts.json"
+    comparison.write_bytes(_json(counts))
+    pinned_parent_stop = policy["parent"]["stop_sha256"]
+    config = tmp_path / "policy.json"
+    config.write_bytes(_json(policy))
+    monkeypatch.setattr(cli, "POLICY", config)
+    args = ["--parent-run-dir", str(parent), "--run-dir", str(run)]
+    passing_receipt = rq.publish_qualification(
+        parent, run, comparison_path=comparison, policy=policy
+    )
+    digest = _hash(passing_receipt.read_bytes())
+    receipt = json.loads(passing_receipt.read_bytes())
+    report = json.loads((passing_receipt.parent / "report.json").read_bytes())
+    assert receipt["decision"] == "pass"
+    assert receipt["superseded_parent_stop_sha256"] == pinned_parent_stop
+    assert receipt["assembly_sha256"] == assembly.name
+    assert receipt["assembly_receipt_sha256"] == _hash(
+        (assembly / "receipt.json").read_bytes()
+    )
+    assert receipt["comparison_sha256"] == _hash(_json(counts))
+    assert receipt["report_sha256"] == _hash(_json(report))
+    assert report["comparison_status"] == "clear"
+    assert report["inventory_status"] == "partial"
+    assert report["fitting_status"] == "out_of_scope"
+    assert report["counts"]["attempted"] == 50 and report["counts"]["admitted"] == 49
+    assert (
+        report["historical_first_round"]
+        == json.loads((assembly / "summary.json").read_bytes())[
+            "historical_first_round"
+        ]
+    )
+    assert report["deficits"] == [
+        {"code": TOURS, "format": "short_phrase", "deficit": 1}
+    ]
+    assert report["activity_audit_rejections"] == {TOURS: 0, WATER: 0}
+    assert report["per_code_deficits"][TOURS] == 1
+    first_run_hashes = artifact_hashes(run)
+    cli.main(["report", *args, "--comparison", str(comparison)])
+    assert capsys.readouterr().out.strip() == str(passing_receipt)
+    comparison.unlink()
+    result = rq.verify_resume(
+        parent, run, passing_receipt, expected_sha256=digest, policy=policy
+    )
+    assert result["next_eligible_wave"] == 2
+    assert result["parent_stop_sha256"] == pinned_parent_stop
+    assert result["continuation_sha256"] == _hash((run / "receipt.json").read_bytes())
+    cli.main(
+        [
+            "verify-resume",
+            *args,
+            "--qualification",
+            str(passing_receipt),
+            "--sha256",
+            digest,
+        ]
+    )
+    assert json.loads(capsys.readouterr().out) == result
+    replayed_hashes = artifact_hashes(run)
+    assert replayed_hashes == first_run_hashes
+    parent_ledger = scale_cli.open_ledger(parent)
+    wave2_design = {}
+    for code in set(DEFS) - set(TARGETS):
+        plan = deepcopy(parent_ledger.config["pilot_cohort"][WATER])
+        plan["activity_locators"] = {k: [definition(code)] for k in plan["activities"]}
+        for contrast in plan["contrasts"]:
+            contrast.update(
+                alternative_code=WATER,
+                source_locators=[definition(code), definition(WATER)],
+            )
+        wave2_design[code] = plan
+    with pytest.raises(ValueError, match="stopped"):
+        parent_ledger.requests(2, 1, "initial", wave2_design)
+    assert artifact_hashes(parent) == prior
+
+
+def test_resume_rejects_stale_comparison_and_sibling_receipt(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    comparison = tmp_path / "counts.json"
+    counts = fixture_comparison(assembly)
+    comparison.write_bytes(_json(counts))
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=comparison, policy=policy
+    )
+    digest = _hash(receipt.read_bytes())
+
+    with pytest.raises(ValueError):
+        rq.verify_resume(parent, run, receipt, expected_sha256="0" * 64, policy=policy)
+    sibling = tmp_path / "sibling"
+    shutil.copytree(run, sibling)
+    with pytest.raises(ValueError):
+        rq.verify_resume(
+            parent, sibling, receipt, expected_sha256=digest, policy=policy
+        )
+    link = sibling / receipt.relative_to(run)
+    link.unlink()
+    link.symlink_to(receipt)
+    with pytest.raises(ValueError):
+        rq.verify_resume(parent, sibling, link, expected_sha256=digest, policy=policy)
+
+    for arm, key, value in [
+        (None, "assembly_sha256", policy["parent"]["assembly_sha256"]),
+        (None, "baseline_sha256", "0" * 64),
+        (None, "input_sha256", {}),
+        ("baseline", "candidate_sha256", counts["augmented"]["candidate_sha256"]),
+        ("augmented", "candidate_sha256", counts["baseline"]["candidate_sha256"]),
+        ("baseline", "role_counts", {"validation": 4041, "test": 3013}),
+        ("augmented", "role_counts", {"validation": 4042, "test": 3012}),
+        ("augmented", "method_revision", "other-method"),
+        ("baseline", "role_table_sha256", "0" * 64),
+        ("augmented", "extra_text", "fixture"),
+    ]:
+        stale = deepcopy(counts)
+        (stale[arm] if arm else stale)[key] = value
+        comparison.write_bytes(_json(stale))
+        with pytest.raises(ValueError):
+            rq.publish_qualification(
+                parent, run, comparison_path=comparison, policy=policy
+            )
+    assert len(list((run / "requalifications").iterdir())) == 1
+
+
+@pytest.mark.parametrize(
+    "arm,role,match",
+    [
+        (None, None, None),
+        ("baseline", "validation", "exact"),
+        ("augmented", "test", "near_duplicate"),
+    ],
+)
+def test_resume_requires_clear_comparison(
+    stopped_parent, frozen_resume_case, tmp_path, arm, role, match
+):
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    comparison = None
+    if arm:
+        counts = fixture_comparison(assembly)
+        counts[arm]["match_counts"][role][match] = 1
+        counts[arm]["status"] = "issue"
+        comparison = tmp_path / "counts.json"
+        comparison.write_bytes(_json(counts))
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=comparison, policy=policy
+    )
+    report = json.loads((receipt.parent / "report.json").read_bytes())
+    assert report["comparison_status"] == ("issue" if arm else "pending")
+    assert json.loads(receipt.read_bytes())["superseded_parent_stop_sha256"] is None
+    assert report["decision"] == "hold"
+    with pytest.raises(ValueError, match="hold"):
+        rq.verify_resume(
+            parent,
+            run,
+            receipt,
+            expected_sha256=_hash(receipt.read_bytes()),
+            policy=policy,
+        )
+
+
+@pytest.mark.parametrize("gate", ["activity", "confusion", "exact", "mechanical"])
+def test_resume_requires_each_precomparison_gate(
+    stopped_parent, fresh_cohort, tmp_path, gate
+):
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    reviewed_child(ledger, keep_carbonated=1 if gate == "activity" else None, hold=gate)
+    assembly = rq.assemble_requalification(parent, ledger.root, policy=policy)
+    comparison = tmp_path / "counts.json"
+    comparison.write_bytes(_json(fixture_comparison(assembly)))
+    receipt = rq.publish_qualification(
+        parent, ledger.root, comparison_path=comparison, policy=policy
+    )
+    report = json.loads((receipt.parent / "report.json").read_bytes())
+    assert report["comparison_status"] == "clear" and report["decision"] == "hold"
+    assert not report[f"{gate}_pass"]
+    with pytest.raises(ValueError, match="hold"):
+        rq.verify_resume(
+            parent,
+            ledger.root,
+            receipt,
+            expected_sha256=_hash(receipt.read_bytes()),
+            policy=policy,
+        )
+
+
+def test_resume_rechecks_evidence_without_repair(
+    stopped_parent, frozen_resume_case, tmp_path, monkeypatch
+):
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    comparison = tmp_path / "counts.json"
+    comparison.write_bytes(_json(fixture_comparison(assembly)))
+    hidden = assembly.rename(tmp_path / "unfrozen")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        rq.publish_qualification(parent, run, comparison_path=comparison, policy=policy)
+    assert not assembly.exists()
+    hidden.rename(assembly)
+    receipt = rq.publish_qualification(
+        parent, run, comparison_path=comparison, policy=policy
+    )
+    digest = _hash(receipt.read_bytes())
+    copy = tmp_path / "local-parent"
+    shutil.copytree(parent, copy)
+
+    # Replay must not enter the scale writer, even for byte-identical publications.
+    def reject_writes(*args, **kwargs):
+        pytest.fail("read-only verifier invoked a writer")
+
+    monkeypatch.setattr(rq.ScaleLedger, "_publish_node", reject_writes)
+    monkeypatch.setattr(rq.ScaleLedger, "_publication_lock", reject_writes)
+    assert (
+        rq.verify_resume(copy, run, receipt, expected_sha256=digest, policy=policy)[
+            "next_eligible_wave"
+        ]
+        == 2
+    )
+    for file in (
+        copy / "qualifications" / rq.STOP / "receipt.json",
+        run / rq.AUDIT / "audit.json",
+        run / "qualifications" / rq.COHORT / "activities.jsonl",
+        assembly / "corpus.parquet",
+        receipt.parent / "report.json",
+        receipt.parent / "comparison.json",
+    ):
+        original = file.read_bytes()
+        file.write_bytes(original + b" ")
+        with pytest.raises((ValueError, FileNotFoundError)):
+            rq.verify_resume(copy, run, receipt, expected_sha256=digest, policy=policy)
+        file.write_bytes(original)
+    hidden = assembly.rename(tmp_path / "missing")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        rq.verify_resume(copy, run, receipt, expected_sha256=digest, policy=policy)
+    assert not assembly.exists()
+    hidden.rename(assembly)
+
+
+def test_resume_receipt_prevents_reopening_lost_cohort(
+    stopped_parent, fresh_cohort, tmp_path
+):
+    parent, policy = stopped_parent
+    run = tmp_path / "run"
+    shutil.copytree(fresh_cohort, run)
+    audit = run / rq.AUDIT / "audit.json"
+    shutil.rmtree(run / "requests")
+    (run / "requalifications" / ("a" * 64)).mkdir(parents=True)
+    with pytest.raises(ValueError, match="Missing request cohort"):
+        rq.freeze_cohort(parent, run, audit, policy=policy)
+    assert not (run / "requests").exists()
+
+
+def test_resume_binds_each_source_and_rejects_foreign_publication(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, run, assembly = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    sibling_dir = tmp_path / "sibling-outputs"
+    sibling_dir.mkdir()
+    (run / "requalifications").symlink_to(sibling_dir, target_is_directory=True)
+    with pytest.raises(ValueError, match="location"):
+        rq.publish_qualification(parent, run, comparison_path=None, policy=policy)
+    assert not list(sibling_dir.iterdir())
+    (run / "requalifications").unlink()
+    path = rq.publish_qualification(parent, run, comparison_path=None, policy=policy)
+    receipt = json.loads(path.read_bytes())
+    assert receipt["parent_pins"] == policy["parent"]
+    evidence = receipt["child_evidence_sha256"]
+    nodes = [
+        rq.AUDIT,
+        f"requests/{rq.COHORT}",
+        f"screens/{rq.COHORT}",
+        *(f"responses/{rq.COHORT}.{code}" for code in TARGETS),
+        *(f"{stage}/{rq.COHORT}" for stage in rq.REVIEW_STAGE_FILES),
+    ]
+    assert evidence == {
+        f"{node}/receipt.json": _hash((run / node / "receipt.json").read_bytes())
+        for node in nodes
+    }
+    assembly_receipt = json.loads((assembly / "receipt.json").read_bytes())
+    assert receipt["assembly_inputs"] == {
+        k: v
+        for k, v in assembly_receipt.items()
+        if k not in {"stage", "schema_version", "files"}
+    }
+
+
+def test_resume_rejects_self_consistent_forged_pass(
+    stopped_parent, frozen_resume_case, tmp_path
+):
+    parent, policy, run, _ = resume_case(
+        stopped_parent, frozen_resume_case, tmp_path
+    )
+    receipt = rq.publish_qualification(parent, run, comparison_path=None, policy=policy)
+    node = json.loads(receipt.read_bytes())
+    report = json.loads((receipt.parent / "report.json").read_bytes())
+    claim = {
+        "decision": "pass",
+        "superseded_parent_stop_sha256": policy["parent"]["stop_sha256"],
+    }
+    node.update(claim)
+    report.update(claim, comparison_status="clear")
+    node["report_sha256"] = node["files"]["report.json"] = _hash(_json(report))
+    metadata = {
+        k: v
+        for k, v in node.items()
+        if k not in {"schema_version", "stage", "prepare_sha256", "files"}
+    }
+    forged = receipt.parent.parent / _hash(_json(metadata))
+    shutil.copytree(receipt.parent, forged)
+    (forged / "report.json").write_bytes(_json(report))
+    (forged / "receipt.json").write_bytes(_json(node))
+    with pytest.raises(ValueError, match="rebuilt decision"):
+        rq.verify_resume(
+            parent,
+            run,
+            forged / "receipt.json",
+            expected_sha256=_hash(_json(node)),
+            policy=policy,
+        )

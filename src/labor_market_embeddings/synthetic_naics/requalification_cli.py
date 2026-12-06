@@ -10,6 +10,8 @@ from .scale_requalification import (
     freeze_cohort,
     open_continuation,
     prepare_continuation,
+    publish_qualification,
+    verify_resume,
 )
 from .scale_review import export_review, lock_pass, qualify
 
@@ -36,6 +38,11 @@ def main(argv=None):
     qualification.add_argument("--resolutions", type=Path)
     qualification.add_argument("--activities", type=Path)
     assemble = commands.add_parser("assemble")
+    report = commands.add_parser("report")
+    report.add_argument("--comparison", type=Path)
+    resume = commands.add_parser("verify-resume")
+    resume.add_argument("--qualification", type=Path, required=True)
+    resume.add_argument("--sha256", required=True)
     for command in (
         prepare,
         requests,
@@ -45,6 +52,8 @@ def main(argv=None):
         lock,
         qualification,
         assemble,
+        report,
+        resume,
     ):
         command.add_argument("--parent-run-dir", type=Path, required=True)
         command.add_argument("--run-dir", type=Path, required=True)
@@ -63,6 +72,26 @@ def main(argv=None):
         print(
             assemble_requalification(args.parent_run_dir, args.run_dir, policy=policy)
         )
+        return
+    if args.command == "report":
+        print(
+            publish_qualification(
+                args.parent_run_dir,
+                args.run_dir,
+                comparison_path=args.comparison,
+                policy=policy,
+            )
+        )
+        return
+    if args.command == "verify-resume":
+        result = verify_resume(
+            args.parent_run_dir,
+            args.run_dir,
+            args.qualification,
+            expected_sha256=args.sha256,
+            policy=policy,
+        )
+        print(json.dumps(result, sort_keys=True))
         return
     ledger = open_continuation(args.parent_run_dir, args.run_dir, policy=policy)
     cohort = (1, 1, "initial")

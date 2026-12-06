@@ -1,8 +1,11 @@
 """Bind the targeted wave-one continuation to its stopped parent and design audit."""
 
+import fcntl
 import io
 import json
+import os
 from collections import Counter
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,7 +28,13 @@ from .scale_ledger import (
     freeze_requests,
     screen_snapshot,
 )
-from .scale_release import QUOTAS, candidate_bytes, comparison_template, select_corpus
+from .scale_release import (
+    QUOTAS,
+    _comparison,
+    candidate_bytes,
+    comparison_template,
+    select_corpus,
+)
 from .scale_review import _FILES as REVIEW_STAGE_FILES
 from .scale_review import (
     ReviewHistory,
@@ -102,11 +111,15 @@ def _release_lineage(parent, pins):
     return assembly
 
 
-def _verify_parent(parent_run, run, pins):
+def _separate_roots(parent_run, run):
     if run.resolve().is_relative_to(
         parent_run.resolve()
     ) or parent_run.resolve().is_relative_to(run.resolve()):
         raise ValueError("Parent and continuation roots must be separate")
+
+
+def _verify_parent(parent_run, run, pins):
+    _separate_roots(parent_run, run)
     prepared = load_prepared(parent_run, expected_receipt_sha256=pins["prepare_sha256"])
     parent = ScaleLedger(parent_run, prepared, review_state)
     _verified(parent_run, "manifest.parquet", pins["manifest_sha256"])
@@ -438,13 +451,13 @@ class _ContinuationLedger(ScaleLedger):
         raise ValueError("Continuation requests require the audited fixed cohort")
 
 
-def _open_inputs(parent_run, run, policy):
+def _open_inputs(parent_run, run, policy, *, ledger_type=_ContinuationLedger):
     files, parent, history, digest = _prepare_inputs(parent_run, run, policy)
     prepared = load_prepared(run, expected_receipt_sha256=_hash(files["receipt.json"]))
     packet = json.loads(
         _verified(run, "audit-packet.json", _hash(files["audit-packet.json"]))
     )
-    ledger = _ContinuationLedger(run, prepared, parent, history, digest, packet)
+    ledger = ledger_type(run, prepared, parent, history, digest, packet)
     return ledger, packet
 
 
@@ -455,7 +468,14 @@ def _cohort_exists(ledger):
         raise ValueError("Unexpected request tranche in fixed continuation")
     if COHORT in requests:
         return True
-    downstream = ("responses", "screens", *REVIEW_STAGE_FILES, "assemblies", "releases")
+    downstream = (
+        "responses",
+        "screens",
+        *REVIEW_STAGE_FILES,
+        "assemblies",
+        "releases",
+        "requalifications",
+    )
     if any(ledger._names(stage) for stage in downstream):
         raise ValueError("Missing request cohort for existing downstream evidence")
     return False
@@ -785,46 +805,212 @@ def _assembly_summary(
     }
 
 
+def _build_assembly(ledger, policy):
+    full = ledger.read_full_screen()
+    screen, screen_sha = ledger.read_screen_receipt(1, 1, "initial")
+    parent = read_review_history(ledger.parent, require_latest=True)
+    child = read_review_history(ledger, require_latest=True)
+    corpus, coverage, pairs = _reconcile_selection(
+        full,
+        parent,
+        child,
+        ledger.manifest,
+        tour_scope_exception=policy["design"][TOURS]["scope_exception"],
+    )
+    pins = policy["parent"]
+    summary = _assembly_summary(
+        ledger, full, parent, child, corpus, coverage, pairs, screen, pins
+    )
+    buffer = io.BytesIO()
+    corpus.write_parquet(buffer)
+    files = {
+        "corpus.parquet": buffer.getvalue(),
+        "candidates.jsonl": candidate_bytes(corpus),
+        "summary.json": _json(summary),
+    }
+    identity = {
+        "prepare_sha256": ledger.prepare_sha256,
+        "parent_stop_sha256": pins["stop_sha256"],
+        "design_audit_sha256": screen["review_evidence"][f"{AUDIT}/receipt.json"],
+        "screen_sha256": screen_sha,
+        "full_screen_sha256": screen["full_screen_sha256"],
+        "parent_review_sha256": dict(parent.evidence),
+        "child_review_sha256": dict(child.evidence),
+        "corpus_sha256": _hash(files["corpus.parquet"]),
+        "candidate_sha256": _hash(files["candidates.jsonl"]),
+        "summary_sha256": _hash(files["summary.json"]),
+    }
+    assembly = _hash(_json(identity))
+    files["comparison-template.json"] = _json(comparison_template(corpus, assembly))
+    return assembly, identity, files, corpus, summary
+
+
 def assemble_requalification(parent_run: Path, run: Path, *, policy: dict) -> Path:
     """Freeze the verified joint selection, fresh cohort gates and isolated handoff."""
     ledger = open_continuation(parent_run, run, policy=policy)
     with ledger._publication_lock():
-        full = ledger.read_full_screen()
-        screen, screen_sha = ledger.read_screen_receipt(1, 1, "initial")
-        parent = read_review_history(ledger.parent, require_latest=True)
-        child = read_review_history(ledger, require_latest=True)
-        corpus, coverage, pairs = _reconcile_selection(
-            full,
-            parent,
-            child,
-            ledger.manifest,
-            tour_scope_exception=policy["design"][TOURS]["scope_exception"],
-        )
-        pins = policy["parent"]
-        summary = _assembly_summary(
-            ledger, full, parent, child, corpus, coverage, pairs, screen, pins
-        )
-        buffer = io.BytesIO()
-        corpus.write_parquet(buffer)
-        files = {
-            "corpus.parquet": buffer.getvalue(),
-            "candidates.jsonl": candidate_bytes(corpus),
-            "summary.json": _json(summary),
-        }
-        identity = {
-            "prepare_sha256": ledger.prepare_sha256,
-            "parent_stop_sha256": pins["stop_sha256"],
-            "design_audit_sha256": screen["review_evidence"][f"{AUDIT}/receipt.json"],
-            "screen_sha256": screen_sha,
-            "full_screen_sha256": screen["full_screen_sha256"],
-            "parent_review_sha256": dict(parent.evidence),
-            "child_review_sha256": dict(child.evidence),
-            "corpus_sha256": _hash(files["corpus.parquet"]),
-            "candidate_sha256": _hash(files["candidates.jsonl"]),
-            "summary_sha256": _hash(files["summary.json"]),
-        }
-        assembly = _hash(_json(identity))
-        files["comparison-template.json"] = _json(comparison_template(corpus, assembly))
+        assembly, identity, files, _, _ = _build_assembly(ledger, policy)
         key = f"assemblies/{assembly}"
         ledger._publish_node(key, identity, files)
         return run / key
+
+
+def _verified_node(ledger, key, metadata, files):
+    """Compare canonical receipts and all payloads to the independently rebuilt node."""
+    directory = ledger.root / key
+    expected = {
+        "schema_version": 1,
+        "stage": key.split("/")[0],
+        "prepare_sha256": ledger.prepare_sha256,
+        **metadata,
+        "files": {name: _hash(raw) for name, raw in files.items()},
+    }
+    for name, digest in {
+        "receipt.json": _hash(_json(expected)),
+        **expected["files"],
+    }.items():
+        if (directory / name).resolve() != ledger.root.resolve() / key / name:
+            raise ValueError("Frozen evidence is outside its expected location")
+        _verified(directory, name, digest)
+    return expected
+
+
+class _FrozenContinuation(_ContinuationLedger):
+    """Direct the existing cohort and response rebuilds to a verification-only sink."""
+
+    def _publish_node(self, key, metadata, files):
+        return _verified_node(self, key, metadata, files)
+
+    def publish_final(self, key, metadata, files):
+        destination = self.root / key
+        if destination.resolve() != self.root.resolve() / key:
+            raise ValueError("Qualification is outside its expected location")
+        if destination.exists():
+            return _verified_node(self, key, metadata, files)
+        return super()._publish_node(key, metadata, files)
+
+
+@contextmanager
+def _qualification_snapshot(parent_run, run, policy, *, publish):
+    """Hold both existing roots stable while verifying lineage and the frozen handoff."""
+    _separate_roots(parent_run, run)
+    locks = {
+        parent_run.resolve(): fcntl.LOCK_SH,
+        run.resolve(): fcntl.LOCK_EX if publish else fcntl.LOCK_SH,
+    }
+    with ExitStack() as stack:
+        for root in sorted(locks):
+            fd = os.open(root, os.O_RDONLY)
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, locks[root])
+        ledger, packet = _open_inputs(
+            parent_run, run, policy, ledger_type=_FrozenContinuation
+        )
+        if not _cohort_exists(ledger):
+            raise ValueError("Missing frozen request cohort")
+        raw = (run / AUDIT / "audit.json").read_bytes()
+        _validate_audit(json.loads(raw), packet)
+        _publish_cohort(ledger, packet, raw)
+        ledger.verify_progress()
+        assembly, identity, files, corpus, summary = _build_assembly(ledger, policy)
+        receipt = _verified_node(ledger, f"assemblies/{assembly}", identity, files)
+        yield ledger, assembly, receipt, corpus, summary
+
+
+def _child_receipts(ledger):
+    nodes = [
+        AUDIT,
+        f"requests/{COHORT}",
+        *(f"responses/{COHORT}.{code}" for code in TARGETS),
+        f"screens/{COHORT}",
+        *(f"{stage}/{COHORT}" for stage in REVIEW_STAGE_FILES),
+    ]
+    return {
+        f"{node}/receipt.json": _hash(
+            (ledger.root / node / "receipt.json").read_bytes()
+        )
+        for node in nodes
+    }
+
+
+def _qualification_contents(snapshot, comparison):
+    ledger, assembly, receipt, corpus, summary = snapshot
+    status, evidence = _comparison(corpus, assembly, comparison)
+    decision = "pass" if summary["precomparison_pass"] and status == "clear" else "hold"
+    stop = receipt["parent_stop_sha256"]
+    binding = {
+        "run_id": ledger.config["run_id"],
+        "parent_pins": ledger.config["continuation"],
+        "assembly_inputs": {
+            k: v
+            for k, v in receipt.items()
+            if k not in {"stage", "schema_version", "files"}
+        },
+        "child_evidence_sha256": _child_receipts(ledger),
+        "continuation_sha256": ledger.prepare_sha256,
+        "parent_stop_sha256": stop,
+        "superseded_parent_stop_sha256": stop if decision == "pass" else None,
+        "assembly_sha256": assembly,
+        "assembly_receipt_sha256": _hash(_json(receipt)),
+        "comparison_sha256": _hash(_json(evidence)),
+        "decision": decision,
+    }
+    deficits = dict.fromkeys(summary["activity_coverage"], 0)
+    for row in summary["deficits"]:
+        deficits[row["code"]] += row["deficit"]
+    report = {
+        **summary,
+        **binding,
+        "comparison_status": status,
+        "inventory_status": "partial",
+        "per_code_deficits": deficits,
+    }
+    files = {"report.json": _json(report), "comparison.json": _json(evidence)}
+    metadata = {**binding, "report_sha256": _hash(files["report.json"])}
+    return f"requalifications/{_hash(_json(metadata))}", metadata, files
+
+
+def publish_qualification(
+    parent_run: Path, run: Path, *, comparison_path: Path | None, policy: dict
+) -> Path:
+    """Freeze a counts-only comparison, aggregate report and bound decision atomically."""
+    comparison = (
+        json.loads(comparison_path.read_bytes())
+        if comparison_path is not None
+        else None
+    )
+    with _qualification_snapshot(parent_run, run, policy, publish=True) as snapshot:
+        ledger = snapshot[0]
+        key, metadata, files = _qualification_contents(snapshot, comparison)
+        ledger.publish_final(key, metadata, files)
+        return run / key / "receipt.json"
+
+
+def verify_resume(
+    parent_run: Path,
+    run: Path,
+    qualification: Path,
+    *,
+    expected_sha256: str,
+    policy: dict,
+) -> dict:
+    """Rebuild the named continuation decision from frozen evidence without publishing."""
+    collection = run.resolve() / "requalifications"
+    path = qualification.resolve()
+    if path.parent.parent != collection or path.name != "receipt.json":
+        raise ValueError("Qualification does not belong to this continuation")
+    with _qualification_snapshot(parent_run, run, policy, publish=False) as snapshot:
+        ledger = snapshot[0]
+        _verified(path.parent, "receipt.json", expected_sha256)
+        comparison = json.loads((path.parent / "comparison.json").read_bytes())
+        key, metadata, files = _qualification_contents(snapshot, comparison)
+        if path.parent != run.resolve() / key:
+            raise ValueError("Qualification differs from the rebuilt decision")
+        _verified_node(ledger, key, metadata, files)
+        if metadata["decision"] != "pass":
+            raise ValueError("Continuation qualification is on hold")
+        return {
+            "continuation_sha256": ledger.prepare_sha256,
+            "parent_stop_sha256": metadata["parent_stop_sha256"],
+            "next_eligible_wave": 2,
+        }
