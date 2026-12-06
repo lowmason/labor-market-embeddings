@@ -225,7 +225,7 @@ The final corpus status is **partial** and the Census comparison status is **iss
 
 | Final evidence | SHA-256 |
 | --- | --- |
-| Wave 3 initial qualification receipt | `dfdc7f162fe5af402293b3ad60a5687a545ab8f15b049fbcefffefa14d40a487` |
+| Wave 3 initial qualification receipt | `dfdc7f162fe5af402293b3ad60a5687a545ab8f15b049fbccfffefa14d40a487` |
 | Wave 3 first replacement qualification receipt | `c5d4912159e8150f6d8588780f84e5f431a7c63cd509f2deb43989bbb9627f14` |
 | Wave 3 stop receipt | `9d462534f382283e5c31614b753bbe180fc5bc3c0dda703b47dd535d98a7ebb5` |
 | Final assembly receipt | `63269210343722ef36cf080244d9c4f687a7f3d12a424ab1d079b06ff7bb67da` |
@@ -235,3 +235,32 @@ The final corpus status is **partial** and the Census comparison status is **iss
 | Snapshot receipt | `23fbfc827a71a0da0c71a19add2f9c4fa500b547a5219edec98f5a8640d086cb` |
 
 The final snapshot directory is `releases/ac8bde1c1b1f9990ffa59040b71aab3e0fd9525ca212e4e44a8dbbc72bb03483/` under `artifacts/synthetic-naics/scale-2022-resume-wave-2/`. The final comparison is `operator/comparison-final-wave-3.json`. Report replay with the same comparison receipt reproduced the corpus, report and receipt byte for byte. Independent verification checked normalized uniqueness, exact review and activity lineage, code and format totals, and the complete set of quota gaps. The stopped parent, historical held child, and passing child together retained all 1,417 file hashes checked before the resume. The repository suite passed 392 tests using the locked environment, and `git diff --check` passed.
+
+## Wave 3 requalification
+
+The independent design audit approved two activities and three close-code distinctions for each target. The bounded cohort used 25 requests per code, with eight short phrases, nine compact descriptions, five owner-style descriptions and three close-code descriptions. It generated all 50 responses. All 50 passed mechanical screening, received exact blind labels and passed the independent activity audit. The two blind passes agreed on all eight independently reviewed rows. There were no adjudications, top-ups or additional ordinary repair rounds.
+
+| Code | Selected activities | Fresh admitted |
+| --- | --- | ---: |
+| `481212` | 13 aircraft cargo charters and 12 spacecraft freight descriptions | 25 |
+| `561320` | 13 temporary worker supply and 12 employer-sponsored outplacement descriptions | 25 |
+
+The stopped comparison replayed byte for byte with two exact validation hits in the augmented arm. The bounded isolated pass excluded two synthetic rows from the new proposal. The final comparison covered 4,042 validation and 3,013 test queries in each arm and returned zero exact and near-duplicate hits in both roles in both arms. The audit retained aggregate counts and artifact digests. The ordinary surviving selection preserves every required activity and the resolved recurring confusion witness.
+
+The passing continuation is local and partial, with 7,468 admissions across 300 codes. That leaves 32 quota gaps across the first three waves and 17,800 slots for waves 4–11. Model fitting was out of scope. The closed wave 3 histories and first-round denominators remain in the original run roots.
+
+| Requalification evidence | SHA-256 |
+| --- | --- |
+| Cohort request receipt | `5025099fef0faf4c699436a4724090fac8c06e39b2704d1420b97bb7d0f375bd` |
+| Counts-only remediation | `00035019b9dab41644cfcb6954e88f954a4c11a00b0dd8178dba5de14689f8f1` |
+| Final counts-only comparison | `e70a5b3590d510ee370e7660228d6f9658b4419eda9a8c09fd668c107953bd49` |
+| Final assembly receipt | `4954d1e7cd549d275b015b041312f0b0af5ced96531e1c35d8b04342046650a1` |
+| Corpus Parquet | `a11d47d681db04cedf34f7d63539e60123958b75faca8d4e9b1183e43454e49d` |
+| Report JSON | `e4e91d6f0bee12670c024523aea79c43950ef2a3e1351f9721781a72778c2a01` |
+| Qualification receipt | `3c434aea0131a1374c0ed61d48791ce8ecd271c5ddc83a6ced4db40a8cd639c7` |
+
+The continuation root is `artifacts/synthetic-naics/scale-2022-wave3-requalification/` in the main checkout. The assembly ID is `c10d4c800c0505e8230b8236c6b026053db0dfbf0f9195e0ccdc154442086b3e`. The qualification directory is `cohort/requalifications/6c88ba9451010a68abae85cd5eb9160c3553d2e31bc201b73c703b343a290c32/`.
+
+The standard resume command rebuilt the corpus, report and qualification receipt byte for byte. Independent readback verified normalized uniqueness, the exact judgment and activity lineage of all 7,468 admissions, the 32 quota gaps, all 3,436 historical files and four source files. The complete locked test suite passed 401 tests, and `git diff --check` passed before dispatch.
+
+The standard request command consumed the verified qualification and opened wave 4. The request receipt at `dispatch/requests/w004-r1-initial/receipt.json` has SHA-256 `a977228e9c1ffa7af20906c668478051382e23a0710f2fdb76493cd43f1a15b4`. Readback verified 100 batches, 2,500 initial slots and all 102 request files in the frozen manifest order. The wave 4 checkpoint is at request export. [Plan 6](plans/completed/6-synthetic-naics-2022-wave-3-requalification.md)

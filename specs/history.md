@@ -39,3 +39,11 @@ Plan: specs/plans/completed/5-synthetic-naics-2022-wave-1-requalification.md · 
 - The independent audit confirmed both bottled-water activities and the tour exception. The frozen eligible Census evidence fell short on the flavored-still-water contrast, so the cohort held before request export. Source: specs/synthetic-naics-2022-wave-1-requalification-findings.md.
 - Deviation (Task 5): Ran the same pytest suite with the worktree's Python 3.12 virtual environment because the default uv cache was write-restricted. All 390 tests passed.
 - The original scale backlog item remains open. Source: specs/deferred_items.md, § 4-synthetic-naics-2022-pairs.
+
+## 6-synthetic-naics-2022-wave-3-requalification — 2026-12-06
+
+[Plan](plans/completed/6-synthetic-naics-2022-wave-3-requalification.md)
+
+- The independent design and activity audits confirmed both approved activities for each target. All 50 requests yielded exact, activity-confirmed admissions.
+- The isolated process excluded two synthetic rows and verified zero exact and near-duplicate hits in both roles and both arms. The 7,468-row corpus and its qualification replayed byte for byte.
+- The standard dispatcher consumed the verified pass and opened wave 4 with 100 batches and 2,500 initial request slots. Subsequent scale work remains on the existing deferred item. [Scale findings](synthetic-naics-2022-scale-findings.md#wave-3-requalification) · [Deferred work](deferred_items.md#4-synthetic-naics-2022-pairs--2026-12-06)
