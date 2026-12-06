@@ -58,7 +58,8 @@ about sparse and unseen combinations.
   - **ROUTING** brainstorming.
 
   > Stage 2: COMPLETE (2026-12-05) — implemented by plan 2 (specs/plans/completed/2-state-naics-employment-growth.md).
-  > Next: resume the roadmap.
+
+  - **Pilot decision** Retain the selected reference for both evaluation regimes. Across seven forecast origins, the joint model lowered RMSE by 0.00125% for known pairs and 0.00245% for held-out combinations. Both gains fell below the 2% threshold. [Stage 2 results](labor-market-embeddings-stage-2-findings.md#paired-forecast-errors-and-decisions)
 
 ## Ranked list — Track A
 
