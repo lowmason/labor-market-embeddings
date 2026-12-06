@@ -207,3 +207,43 @@ def test_collision_resolution_requires_group_membership_and_rationale(tmp_path):
     for invalid in ({"same": "old"}, {"foreign": "new"}):
         with pytest.raises(ValueError):
             screen_candidates(rows, refs, resolutions=invalid)
+
+
+def test_eight_of_nine_is_below_threshold_even_with_shared_prefix():
+    refs = pl.DataFrame(
+        {
+            "code": ["111111"],
+            "kind": ["title"],
+            "text": ["a b c d e f g h i"],
+            "locator": ["r"],
+        }
+    )
+    candidate = pl.DataFrame(
+        {
+            "code": ["111111"],
+            "example_id": ["x"],
+            "description": ["a b c d e f g h"],
+            "response_status": ["generated"],
+        }
+    )
+    assert screen_candidates(candidate, refs)["mechanically_eligible"].item()
+
+
+def test_comparison_rejects_partial_or_substituted_role_coverage():
+    rows = pl.DataFrame(
+        {
+            "example_id": ["x"],
+            "description": ["sample"],
+            "active": [True],
+            "mechanically_eligible": [True],
+        }
+    )
+    coverage = {"validation": 3, "test": 4}
+    for checked in ({"validation": 3}, {"validation": 2, "test": 4}):
+        evidence = comparison_receipt(rows, coverage) | {
+            "status": "clear",
+            "role_counts": checked,
+            "match_counts": {k: {"exact": 0, "near_duplicate": 0} for k in checked},
+        }
+        with pytest.raises(ValueError):
+            comparison_receipt(rows, coverage, evidence)
