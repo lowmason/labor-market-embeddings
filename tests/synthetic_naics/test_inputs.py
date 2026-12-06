@@ -176,9 +176,10 @@ def test_definition_sections_keep_physical_locators(sources):
     ]
 
 
-def test_whitespace_only_phrase_keeps_later_physical_role_ids(sources):
+@pytest.mark.parametrize("phrase", ["   ", "\u00a0"], ids=["ascii-space", "nonbreaking-space"])
+def test_whitespace_only_phrase_keeps_later_physical_role_ids(sources, phrase):
     descriptions, index, roles, config, _ = sources
-    write_index_fixture(index, discarded_row=("311113", "   "))
+    write_index_fixture(index, discarded_row=("311113", phrase))
     config["sources"]["index_2022"]["sha256"] = digest(index)
 
     projected = load_eligible_inputs(descriptions, index, roles, config)
