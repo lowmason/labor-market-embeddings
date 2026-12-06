@@ -49,6 +49,13 @@ def test_sample_is_seeded_blind_and_stratified():
     assert first.columns == second.columns == ["review_id", "description"]
     assert first.height == 144 and second.height == key["needs_second_review"].sum()
     assert set(first["review_id"]).isdisjoint(second["review_id"])
+    assert first["review_id"].to_list() != key["review_id"].to_list()
+    assert (
+        first.filter(pl.col("description").is_in(second["description"].to_list()))[
+            "description"
+        ].to_list()
+        != second["description"].to_list()
+    )
     excluded = joined["normalized_text"][0]
     retry = draw_review_sample(rows, seed=42, prior_reviewed_texts={excluded})
     assert excluded not in retry.join(rows, on="example_id")["normalized_text"]
@@ -143,6 +150,30 @@ def test_sample_publication_verifies_history_and_survives_deficit(
     assert set(
         pl.read_csv(run / "review/references.csv", infer_schema=False)["code"]
     ) == set(codes)
+    instructions = (run / "review/instructions.txt").read_text()
+    for detail in (
+        "distinct reviewers",
+        "broader/ambiguous",
+        "rationale",
+        "Census locator",
+        "reviewer_id",
+    ):
+        assert detail in instructions
+    pending = json.loads((run / "screening/index_comparison.json").read_text())
+    roles = {"validation": 4042, "test": 3013}
+    complete = dict(
+        pending,
+        status="clear",
+        role_counts=roles,
+        match_counts={k: {"exact": 0, "near_duplicate": 0} for k in roles},
+    )
+    evidence = tmp_path / "counts.json"
+    evidence.write_text(json.dumps(complete))
+    cli.main(["sample", "--run-dir", str(run), "--comparison-receipt", str(evidence)])
+    assert (
+        json.loads((run / "index-comparison/index_comparison.json").read_text())
+        == complete
+    )
     key, screened = cli.verified_review(run)
     assert key.height == 12 and screened.height == 50
     prepare(retry, "--previous-run", str(run), "--replace-codes", code)
@@ -152,6 +183,12 @@ def test_sample_publication_verifies_history_and_survives_deficit(
     history = pl.read_parquet(retry / "screening/candidates.parquet")
     assert history.height == 75 and history["active"].sum() == 50
     assert (retry / "screening/yield.csv").exists() and not (retry / "review").exists()
+    yield_rows = pl.read_csv(retry / "screening/yield.csv", infer_schema=False)
+    duplicate = yield_rows.filter(
+        (pl.col("rejection_reasons") == "same_code_duplicate")
+        & (pl.col("active") == "true")
+    )
+    assert duplicate["reason_count"].cast(pl.Int64).sum() == 24
     fresh = tmp_path / "fresh"
     prepare(fresh, "--previous-run", str(run), "--replace-codes", code)
     ingest(fresh, descriptions)
