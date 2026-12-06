@@ -83,3 +83,28 @@ checkpoints beside the forecast directory. Scoring checks the qualification and
 forecast identities before joining outcomes. The results receipt indexes paired
 contrasts, standalone coverage, origin losses, strata and sensitivity tables.
 Choose a fresh qualification, forecast or score directory for each new run.
+
+## Statewide NAICS employment growth
+
+The statewide pilot backtests annual state–industry employment growth on the common 2022 NAICS classification. It uses archived 2012–2025 QCEW files, the Stage 1 qualification receipt and its adjacent bridge and codebook tables, the pinned state reference CSV, and the frozen Stage 1 industry vectors. Historical archive bytes and codebook availability at every origin would be needed to establish real-time performance.
+
+Set `archive_dir` to the directory containing `2012.zip` through `2025.zip` from the pinned catalog, `state_ref` to the qualified `states.csv`, and `frozen` to the qualified Stage 1 checkpoint's `frozen.parquet`. Use a fresh directory for each output. Keep thread settings fixed for both fit stages.
+
+```sh
+base=artifacts/state-naics-growth
+export POLARS_MAX_THREADS=4 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run --locked state-naics-growth qualify \
+  --catalog config/state_naics_sources.json --archives "$archive_dir" \
+  --stage1 artifacts/naics-growth/qualified/qualification.json \
+  --state-reference "$state_ref" --out "$base/qualified"
+uv run --locked state-naics-growth references \
+  --qualification "$base/qualified/qualification.json" --frozen "$frozen" --out "$base/references"
+uv run --locked state-naics-growth forecast \
+  --qualification "$base/qualified/qualification.json" --frozen "$frozen" \
+  --references "$base/references/references.json" --out "$base/forecast"
+uv run --locked state-naics-growth score \
+  --qualification "$base/qualified/qualification.json" \
+  --forecasts "$base/forecast/forecasts.json" --out "$base/scored"
+```
+
+Fitting runs one partition at a time by default. Set `STATE_NAICS_GROWTH_WORKERS` to 2–6 to use isolated worker processes when memory permits. Each stage publishes a JSON receipt with relative paths and SHA-256 digests. Qualification saves coverage by scope and separate dated keys and labels by split. Forecast partitions contain predictions, selected families, trials, support, failures, pair vectors and portable model arrays. The scored directory contains `coverage.parquet`, `failures.parquet` and `decisions.parquet`, with the remaining paired errors and sensitivity tables indexed by `results.json`. The recent full-codebook window reports descriptive simple forecasts.

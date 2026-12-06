@@ -1,6 +1,6 @@
 # Stage 2 design for state × six-digit NAICS employment growth
 
-**Status · December 5, 2026.** Proposed modeling and evaluation design for the owner-selected state panel. Coverage qualification is complete. [Roadmap][roadmap] · [Coverage findings][coverage]
+**Status · December 5, 2026.** Complete. [Recorded findings][coverage] · [Roadmap][roadmap]
 
 ## 1. Question and scope
 
@@ -103,13 +103,13 @@ Verify source and key parity with the qualification counts. On fixtures, check l
 
 > Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 2 — on plan completion, tick the stage and re-validate later stages against what shipped.
 
-[roadmap]: labor-market-embeddings-roadmap.md#stages
-[project]: labor-market-embeddings.md#9-investigate-industryplace-embeddings
-[domain-adr]: adr/0001-keep-embedding-spaces-separate-by-domain.md
-[coverage]: labor-market-embeddings-stage-2-findings.md
-[national]: labor-market-embeddings-stage-1-findings.md
-[national-text]: labor-market-embeddings-stage-1-findings.md#text-inputs-and-model-budget
-[national-width]: labor-market-embeddings-stage-1-findings.md#embedding-width
+[roadmap]: ../labor-market-embeddings-roadmap.md#stages
+[project]: ../labor-market-embeddings.md#9-investigate-industryplace-embeddings
+[domain-adr]: ../adr/0001-keep-embedding-spaces-separate-by-domain.md
+[coverage]: ../labor-market-embeddings-stage-2-findings.md
+[national]: ../labor-market-embeddings-stage-1-findings.md
+[national-text]: ../labor-market-embeddings-stage-1-findings.md#text-inputs-and-model-budget
+[national-width]: ../labor-market-embeddings-stage-1-findings.md#embedding-width
 [levels]: https://www.bls.gov/cew/classifications/aggregation/agg-level-titles.htm
 [layout]: https://www.bls.gov/cew/about-data/downloadable-file-layouts/annual/naics-based-annual-layout.htm
 [schedule]: https://www.bls.gov/opub/hom/cew/presentation.htm#publications
