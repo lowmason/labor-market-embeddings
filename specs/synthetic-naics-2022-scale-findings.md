@@ -90,3 +90,37 @@ Local artifacts are under `artifacts/synthetic-naics/scale-2022/` in the main ch
 - `operator/final-release-path.txt` points to the snapshot directory. `operator/final-validation.json` records aggregate integrity, comparison and timing results, along with all three qualification receipt digests.
 - `qualifications/w001-r1-initial/`, `qualifications/w001-r2-repair/` and `qualifications/w001-r3-repair/` contain the immutable qualification summaries and receipts.
 - `assemblies/771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1/` contains the frozen assembly. `operator/census-comparison-771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1.json` is the counts-only comparison receipt.
+
+## Resumed run
+
+The verified ice-contrast requalification cleared the opening gate for the resumed ledger on 2026-12-06. The original stop is recorded in the parent ledger. The resumed ledger retains the earlier attempts, the original first-round review denominators, and the chronological record of the stop and the later pass. It uses the revised selection for the two requalified codes. [Wave 1 requalification findings](synthetic-naics-2022-wave-1-requalification-findings.md#revised-packet-with-the-ice-manufacturing-contrast)
+
+### Verified opening checkpoint
+
+The resumed opening checkpoint admits **2,481 descriptions across 100 codes**. Across the parent and revised cohort, 2,758 attempts generated 2,758 descriptions. The mechanical screen retained 2,756, all of which received a reconciled model-assisted judgment. Reviewers assigned 2,630 exact labels, 115 broader or ambiguous labels, and 11 different-code labels. The secondary pass covered 506 descriptions, with 499 initial agreements and seven adjudications. The parent used 208 repair attempts. The separate requalification used 50 attempts and retained 45 descriptions.
+
+| Code | Short phrase gaps | Compact description gaps | Owner-style gaps | Close-code gaps | Total gaps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `111160` | 1 | 0 | 0 | 0 | 1 |
+| `312112` | 4 | 0 | 0 | 0 | 4 |
+| `522180` | 1 | 0 | 0 | 0 | 1 |
+| `561510` | 0 | 3 | 1 | 0 | 4 |
+| `561520` | 1 | 0 | 0 | 0 | 1 |
+| `721191` | 3 | 4 | 1 | 0 | 8 |
+| **Opening-wave gaps** | **10** | **7** | **2** | **0** | **19** |
+| **Opening-wave admissions** | **790** | **893** | **498** | **300** | **2,481** |
+
+The resumed opening checkpoint is partial. The 19 gaps are within the opening wave, and the remaining waves account for 22,800 target slots. The isolated Census comparison was clear on 4,042 validation and 3,013 test entries per arm, with zero exact or near-duplicate matches. The checkpoint replay reproduced the corpus, report, and receipt byte for byte. Per-code and per-format quotas, normalized uniqueness, and exact review and activity lineage passed verification. Model fitting is out of scope.
+
+| Opening checkpoint evidence | SHA-256 |
+| --- | --- |
+| Parent stop receipt | `5babc6691f1e9ce2eb98dd8620debb8b6152d214fa785b06f4326f4779731bfc` |
+| Passing requalification receipt | `0733539d9e0ee58181dbee48ce3b76e72af7d0b938c6ddeedd959826cfa84eee` |
+| Resume binding | `a40c576bc8cf0ee937659e834534abbcf35801478315be083f7de3169a8adb93` |
+| Assembly receipt | `ccb27412cbf15eea14f8f0a559aab818b04a7a6d3de6048d402b3f8ae3366f8e` |
+| Counts-only Census comparison | `7fd84d99f80f7adc28dad95cd59120f2e1b9367c5c3f04f066cbf20737479406` |
+| Corpus Parquet | `2814838662d2b390b08804886220d49ef03eb25152c16f98a612cfa093fbe6ff` |
+| Report JSON | `768243f0bd9c2a2f55755a3b934c262dc29ca34ca0cc17894717d6a425135086` |
+| Snapshot receipt | `fa38e02927998e1604b44bbb21106ab09ebf7e34f60521367e413a8b99f58ced` |
+
+The opening checkpoint is `releases/6b112b01b589b3075b5efeeeb7bea8413d8f61084025b82014f1cb476b18a456/` under `artifacts/synthetic-naics/scale-2022-resume-wave-2/` in the main checkout. The verified binding and dispatcher opened wave 2 with 100 code batches and 2,500 quota slots. The request receipt is `requests/w002-r1-initial/receipt.json` and has SHA-256 `95069dd6eaa3acae86f384873757c9a61270c467377a5be212266546d065d727`.
