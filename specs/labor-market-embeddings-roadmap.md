@@ -46,7 +46,7 @@ about sparse and unseen combinations.
 
   - **Known-industry follow-ups** At 16 PCA components, training on all 20,788 pairs improved RMSE by 0.0161% over the four-pair recipe, with a sign reversal when one origin was omitted. In the width sweep, four-pair adaptation at 32 components had the lowest embedding-arm RMSE (8.23345), 1.05% below one-hot ridge and above zero growth (8.22891). The Stage 1 decision remains inconclusive. [Follow-up findings](labor-market-embeddings-stage-1-findings.md#known-industry-follow-ups)
 
-- [ ] Stage 2 — Industry–place features for local growth
+- [x] Stage 2 — Industry–place features for local growth
   - **Objective** Test whether one vector per industry–place pair adds value to a local employment-growth model.
   - **Outcomes** O2.
   - **Track** B.
@@ -56,6 +56,9 @@ about sparse and unseen combinations.
   - **Exit** Record observed coverage and chosen grain, paired forecast errors and elapsed run time on qualified data. Distinguish future observations of known pairs from held-out combinations. If the data cannot support a comparison, report the measured coverage and the specific evidence needed to proceed.
   - **Leaves out** Versioned releases and automated reruns go to O3 and O4 after both pilots.
   - **ROUTING** brainstorming.
+
+  > Stage 2: COMPLETE (2026-12-05) — implemented by plan 2 (specs/plans/completed/2-state-naics-employment-growth.md).
+  > Next: resume the roadmap.
 
 ## Ranked list — Track A
 
