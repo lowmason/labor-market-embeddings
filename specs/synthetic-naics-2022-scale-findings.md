@@ -174,3 +174,64 @@ The checkpoint status is **partial**. The isolated Census comparison returned an
 | Snapshot receipt | `67d04c9f21eaa58353fe1914723d5b0bfc484d65538119edcc311fc88ab53977` |
 
 The checkpoint is `releases/022d53cbbd35ee9717c9b8d137c300e0d44ce77eb151f8777b6d07f33f9872f0/` under the bound resume root. The corpus, report, and receipt reproduced byte for byte on replay. Model fitting is out of scope.
+
+### Wave 3 first-round quality
+
+All 2,500 initial requests returned descriptions and passed the combined mechanical screen. The screen preserved every previously active row. Primary reviewers classified all 2,500 eligible descriptions. The independent secondary review covered 400 rows, with 396 initial agreements and four independently adjudicated disagreements.
+
+| Wave 3 format | Exact | Reviewed | Exact rate | Required rate |
+| --- | ---: | ---: | ---: | ---: |
+| Short activity phrase | 733 | 800 | 91.63% | 80% |
+| Compact directory description | 891 | 900 | 99.00% | 80% |
+| Owner-style description | 491 | 500 | 98.20% | 80% |
+| Close-code description | 298 | 300 | 99.33% | 80% |
+| **Overall** | **2,413** | **2,500** | **96.52%** | **90%** |
+
+The reviewed denominator includes 85 broader or ambiguous judgments and two different-code judgments. The two misses were `423390` assigned to `423310` and `423440` assigned to `423620`. Neither pair recurred. The activity audit confirmed 2,333 first-round descriptions and rejected 80 exact-labeled rows whose text lacked the assigned work or a required close-code distinction. Auditors supported ten cited single-activity exceptions.
+
+The first-round qualification required repairs for `481212` and `561320`. The plan's `481212` exception covered nonscheduled aircraft freight, while the eligible Census index also lists spacecraft freight. The plan's `561320` exception covered temporary labor supplied by an employing agency, while eligible index entries also list intermediary staffing platforms and outplacement consulting. Auditors retained the supported activity judgments within each frozen plan and declined both exceptions.
+
+The initial generation phase took 347.4 seconds from request receipt publication to the last response-file write. Two worker-side edits to drafts for `513120` and `541219` landed after ingestion started. The screen and both blind passes used the descriptions bound to the immutable response receipts. The secondary review file used a different key for its item rationale. The controller mapped that field name before locking the pass and preserved the original assignments, rationales and submission bytes.
+
+### Wave 3 repairs and approved stop
+
+| Tranche | Attempted and generated | Mechanically eligible and primary-reviewed | Exact labels | Secondary-reviewed | Initial agreements | Adjudications |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,500 | 2,413 | 400 | 396 | 4 |
+| Replacement 1 | 141 | 141 | 136 | 67 | 66 | 1 |
+| Replacement 2 | 38 | 38 | 37 | 17 | 17 | 0 |
+| **Wave 3** | **2,679** | **2,679** | **2,586** | **484** | **479** | **5** |
+
+The first replacement audit confirmed 126 new rows. The second confirmed 36. Both rounds preserved the initial rate denominators and all earlier active rows. The 179 replacements ran within the five-attempt per-code per-round limit. Generation used three independent Codex collaboration dispatches per tranche with `gpt-6.2-sol` at medium effort. Primary review, adjudication, and activity audit used distinct `gpt-6.2-astra` high-effort dispatches. Secondary review used independent `gpt-6.1-sol` medium-effort dispatches.
+
+**Wave 3 stopped after the second replacement round.** Both `481212` and `561320` exhausted their repair budgets with unsupported single-activity exceptions. The `481212` repairs supported nonscheduled aircraft freight. The eligible index also covers spacecraft freight (Index row 15036). The `561320` repairs supported temporary labor supplied by the workers' employer. The eligible index also includes intermediary online staffing and outplacement consulting (rows 17419 and 17420). The frozen activities in each code covered a single operating model. Both codes filled their 25 quota slots with rows that met the individual admission requirements. The code-level diversity gate still failed. All first-round numerical gates cleared, and the previously resolved `561510`–`561599` pair stayed resolved. The manifest's waves 4–11 remain unopened.
+
+The final selection retains 45 independently supported single-activity exceptions. Wave 1 has 14, comprising the 13 original exceptions and the approved tour-assembly exception for `561520`. Wave 2 has 21 (`111310`, `111331`, `111333`, `221111`, `221116`, `221118`, `325315`, `326160`, `326212`, `445131`, `445132`, `445250`, `486990`, `488111`, `512132`, `522210`, `522291`, `531312`, `531320`, `541830`, `711211`). Wave 3 has 10 (`111930`, `111991`, `237210`, `445292`, `455110`, `481112`, `482112`, `483111`, `532112`, `722410`).
+
+### Final local snapshot and comparison
+
+The resumed run ends with **7,470 admitted descriptions across 300 codes**. Across the historical opening wave, the separate 50-row requalification, and waves 2 and 3, all 8,056 requests produced a description, including 506 attempts from the original replacement budgets. The mechanical screen retained 8,037, all with reconciled judgments. It excluded 19. The resolved review totals are 7,762 exact, 259 broader or ambiguous, and 16 different-code judgments. Secondary reviewers issued 1,448 judgments, with 1,433 initial agreements and 15 independent adjudications. The reviewed rates reflect model-assisted 2022 NAICS classification on these mechanically eligible descriptions.
+
+| Opened wave | Short phrase | Compact description | Owner-style | Close-code | Admitted | Open gaps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Revised opening wave | 790 | 893 | 498 | 300 | 2,481 | 19 |
+| Wave 2 | 800 | 898 | 498 | 299 | 2,495 | 5 |
+| Wave 3 | 799 | 896 | 500 | 299 | 2,494 | 6 |
+| **Total** | **2,389** | **2,687** | **1,496** | **898** | **7,470** | **30** |
+
+The 19 opening-wave shortages and five `522299` shortages remain as listed above. The wave 3 shortages are one short phrase (`423390`), one close-code description (`541219`), and four compact descriptions (`561421` one, `611630` one, and `621410` two). The unopened 712 codes account for another 17,800 quota slots, so the full report records 17,830 remaining targets. If those waves open in a later run, their initial passes would contain 17,800 requests and up to 2,848 secondary judgments under the same review policy, in addition to repairs and activity review.
+
+The final corpus status is **partial** and the Census comparison status is **issue**. The final isolated run compared 4,042 validation and 3,013 test entries per arm. The baseline returned zero exact matches and zero near duplicates. The augmented arm returned two exact validation matches, zero validation near duplicates, and zero test matches. The isolated process ran the pinned upstream method against digest-verified inputs and exported counts and digests. Model fitting remains out of scope.
+
+| Final evidence | SHA-256 |
+| --- | --- |
+| Wave 3 initial qualification receipt | `dfdc7f162fe5af402293b3ad60a5687a545ab8f15b049fbcefffefa14d40a487` |
+| Wave 3 first replacement qualification receipt | `c5d4912159e8150f6d8588780f84e5f431a7c63cd509f2deb43989bbb9627f14` |
+| Wave 3 stop receipt | `9d462534f382283e5c31614b753bbe180fc5bc3c0dda703b47dd535d98a7ebb5` |
+| Final assembly receipt | `63269210343722ef36cf080244d9c4f687a7f3d12a424ab1d079b06ff7bb67da` |
+| Final counts-only Census comparison | `d90770539c857d1eb29975061a8036b108dd40c75736c8e5c309b1c455deaceb` |
+| Corpus Parquet | `9a4fc3509e5f5804e63f82b17fa19faff8df3eff5eb985d76c38103282e0131c` |
+| Report JSON | `43e9637fc309e63eb9d99af3f70c9f1368221075fe8d1d0d1b16f35f057d5a9c` |
+| Snapshot receipt | `23fbfc827a71a0da0c71a19add2f9c4fa500b547a5219edec98f5a8640d086cb` |
+
+The final snapshot directory is `releases/ac8bde1c1b1f9990ffa59040b71aab3e0fd9525ca212e4e44a8dbbc72bb03483/` under `artifacts/synthetic-naics/scale-2022-resume-wave-2/`. The final comparison is `operator/comparison-final-wave-3.json`. Report replay with the same comparison receipt reproduced the corpus, report and receipt byte for byte. Independent verification checked normalized uniqueness, exact review and activity lineage, code and format totals, and the complete set of quota gaps. The stopped parent, historical held child, and passing child together retained all 1,417 file hashes checked before the resume. The repository suite passed 392 tests using the locked environment, and `git diff --check` passed.
