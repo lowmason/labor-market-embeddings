@@ -117,7 +117,7 @@ def stopped_parent(tmp_path_factory):
     return build_stopped_parent(tmp_path_factory.mktemp("parent"))
 
 
-def build_stopped_parent(root, *, unresolved=TARGETS):
+def build_stopped_parent(root, *, unresolved=TARGETS, opening_codes=TARGETS):
     refs = [(c, "definition", f"Fictional definition {c}", definition(c)) for c in DEFS]
     refs.extend(
         [
@@ -148,7 +148,7 @@ def build_stopped_parent(root, *, unresolved=TARGETS):
             {
                 "code": c,
                 "sector_code": "31-33" if c.startswith("31") else c[:2],
-                "wave": 1 if c in TARGETS else 2,
+                "wave": 1 if c in opening_codes else 2,
             }
             for c in DEFS
         ]
@@ -167,7 +167,7 @@ def build_stopped_parent(root, *, unresolved=TARGETS):
                 for i in range(3)
             ],
         }
-        for code in TARGETS
+        for code in opening_codes
     }
     config = json.loads(scale_cli.SCALE_CONFIG.read_bytes())
     config["pilot_cohort"] = design
@@ -1085,9 +1085,7 @@ def test_fresh_gates_use_fixed_and_reconciled_denominators():
         rq.score_cohort(full[:-1], judges[:-1])
 
 
-def reviewed_child(
-    ledger, *, keep_carbonated=None, cross_label_collision=False, hold=None
-):
+def reviewed_child(ledger, *, keep_carbonated=None, collision_code=None, hold=None):
     """Complete one fictional cohort with locked labels and an independent audit."""
     args = (ledger, 1, 1, "initial")
     mislabels = {}
@@ -1109,9 +1107,9 @@ def reviewed_child(
                 mislabels = {
                     r["description"]: wrong for r, wrong in zip(rows[8:], wrong_codes)
                 }
-            if cross_label_collision:
+            if collision_code is not None:
                 prior, _ = ledger.parent.read_screen(1, 3, "repair")
-                rows[1]["description"] = prior.filter(pl.col("code") == WATER)[
+                rows[1]["description"] = prior.filter(pl.col("code") == collision_code)[
                     "description"
                 ][0]
         ingest_rows(ledger, code, rows)
@@ -1386,7 +1384,7 @@ def test_selected_evidence_carries_only_quota_deficits(
 ):
     parent, policy = stopped_parent
     ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
-    reviewed_child(ledger, cross_label_collision=True)
+    reviewed_child(ledger, collision_code=WATER)
     root = rq.assemble_requalification(parent, ledger.root, policy=policy)
     summary = json.loads((root / "summary.json").read_bytes())
     assert summary["precomparison_pass"]
@@ -1500,3 +1498,45 @@ def test_selected_evidence_each_failing_gate_yields_a_diagnostic_assembly(
         (pair,) = summary["recurring_pairs"]
         assert pair["codes"] == ["561510", TOURS]
         assert pair["status"] == "open"
+
+
+def test_selected_evidence_carries_identical_parent_rows_after_a_new_collision(
+    tmp_path,
+):
+    from labor_market_embeddings.synthetic_naics.scale_release import CORPUS_SCHEMA
+
+    agent = "561510"
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    _, policy = build_stopped_parent(parent, opening_codes=(*TARGETS, agent))
+    run = tmp_path / "child"
+    rq.prepare_continuation(parent, run, policy=policy)
+    audit = tmp_path / "design-audit.json"
+    audit.write_bytes(
+        _json(positive_audit(json.loads((run / "audit-packet.json").read_bytes())))
+    )
+    rq.freeze_cohort(parent, run, audit, policy=policy)
+    ledger = rq.open_continuation(parent, run, policy=policy)
+    reviewed_child(ledger, collision_code=agent)
+    assembly = rq.assemble_requalification(parent, run, policy=policy)
+    summary = json.loads((assembly / "summary.json").read_bytes())
+    assert summary["counts"]["admitted"] == 48 and summary["assembly_admitted"] == 72
+    assert summary["precomparison_pass"]
+    assert summary["activity_coverage"][agent]["passes"]
+    (collided,) = [
+        r for r in summary["cross_code_quarantines"] if r["origin"] == "parent"
+    ]
+    assert collided["code"] == agent
+    assert {"code": agent, "slot": collided["slot"]} in summary["reopened_slots"]
+    incumbent = pl.read_parquet(
+        parent / "releases" / policy["parent"]["release_id"] / "corpus.parquet"
+    )
+    expected = incumbent.filter(
+        (pl.col("code") == agent) & (pl.col("example_id") != collided["example_id"])
+    )
+    carried = pl.read_parquet(assembly / "corpus.parquet").filter(
+        pl.col("origin") == "parent"
+    )
+    assert (
+        carried.select(list(CORPUS_SCHEMA)).sort("slot").equals(expected.sort("slot"))
+    )
