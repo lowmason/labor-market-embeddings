@@ -1,0 +1,24 @@
+{
+  "sources": {
+    "descriptions_2022": {
+      "sha256": "6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c",
+      "sheet": "2022_NAICS_Descriptions",
+      "code_count": 1012
+    },
+    "index_2022": {
+      "sha256": "6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63",
+      "sheet": "2022NAICS",
+      "entry_count": 20373,
+      "code_count": 1010
+    },
+    "index_roles": {
+      "sha256": "05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a",
+      "counts": {
+        "examples": 6118,
+        "training": 7200,
+        "validation": 4042,
+        "test": 3013
+      }
+    }
+  }
+}

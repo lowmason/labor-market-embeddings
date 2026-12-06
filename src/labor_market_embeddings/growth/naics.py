@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -85,8 +86,10 @@ class BridgeResult:
     excluded: pl.DataFrame
 
 
-def _sheet(path: Path, sheet: str | int, header_row: int) -> tuple[pl.DataFrame, str]:
-    workbook = fastexcel.read_excel(path)
+def _sheet(
+    path: Path, sheet: str | int, header_row: int, *, content: bytes | None = None
+) -> tuple[pl.DataFrame, str]:
+    workbook = fastexcel.read_excel(path if content is None else content)
     name = workbook.sheet_names[sheet] if isinstance(sheet, int) else sheet
     records = workbook.load_sheet(sheet, header_row=header_row, dtypes="string").to_polars()
     return records, f"{path.name}:{name}"
@@ -224,6 +227,15 @@ def _read_concordance(
     return pl.DataFrame(rows, schema=_LINK_SCHEMA, orient="row")
 
 
+def _description_lines(description: str | None, section: str) -> Iterator[tuple[str, str]]:
+    for line in (description or "").splitlines():
+        heading = _DESCRIPTION_HEADING.match(line)
+        if heading:
+            section = "example" if heading[1].casefold() == "illustrative examples" else "excluded"
+            line = line[heading.end():]
+        yield section, _clean(line)
+
+
 def _read_descriptions(path: Path, leaves: set[str]) -> tuple[dict[str, str], list]:
     sheet, locator = _sheet(path, "2022_NAICS_Descriptions", 0)
     definitions = defaultdict(list)
@@ -237,12 +249,7 @@ def _read_descriptions(path: Path, leaves: set[str]) -> tuple[dict[str, str], li
             section = "definition"
         if active_code not in leaves:
             continue
-        for line in (description or "").splitlines():
-            heading = _DESCRIPTION_HEADING.match(line)
-            if heading:
-                section = "example" if heading[1].casefold() == "illustrative examples" else "excluded"
-                line = line[heading.end():]
-            text = _clean(line)
+        for section, text in _description_lines(description, section):
             if text and section == "definition":
                 definitions[active_code].append(text)
             if text and section == "example":
