@@ -951,3 +951,69 @@ def test_review_only_bound_response_candidates_when_resuming_before_screen(
     with pytest.raises(ValueError):
         rq.open_continuation(parent, ledger.root, policy=policy)
     assert not (ledger.root / "screens").exists()
+
+
+def test_history_blocks_reference_copies_and_retired_cross_label_repeats():
+    definition_text = "Purifying filtering mineral supplies for delivery in reusable sealed storage containers"
+    refs = pl.DataFrame(
+        [
+            (WATER, "definition", definition_text, "fixture-locator"),
+            (TOURS, "definition", "Other fictional work", "other-locator"),
+        ],
+        schema=["code", "kind", "text", "locator"],
+        orient="row",
+    )
+
+    def row(eid, code, text):
+        return {
+            "example_id": eid,
+            "code": code,
+            "description": text,
+            "response_status": "generated",
+            "wave": 1,
+            "round": 1,
+            "slot": 1,
+        }
+
+    historical = pl.DataFrame([row("retired", WATER, "Regional work")]).with_columns(
+        pl.lit(False).alias("active")
+    )
+    fresh = pl.DataFrame(
+        [
+            row("same", WATER, "Regional Work!"),
+            row("cross", TOURS, "regional work"),
+            row("near", WATER, definition_text.replace("supplies", "supplyes")),
+            row("exact", WATER, definition_text),
+        ]
+    )
+    result = rq.screen_requalification(historical, fresh, refs, confirmed_ids=set())
+    for candidate in result.iter_rows(named=True):
+        assert not candidate["mechanically_eligible"]
+        if candidate["example_id"] in ("near", "exact"):
+            assert candidate["match_type"] == candidate["example_id"]
+            assert candidate["match_locator"] == "fixture-locator"
+        else:
+            assert "cross_code_collision" in candidate["rejection_reasons"]
+
+
+def test_review_only_available_close_rows_without_nonclose_pool(
+    stopped_parent, fresh_cohort, tmp_path
+):
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    for c in TARGETS:
+        rows = fixture_responses(ledger, c)
+        for row in rows[:-1] if c == WATER else rows:
+            row.update(
+                response_status="generation_error",
+                description=None,
+                diagnostic="fixture failure",
+            )
+        if c == WATER:
+            close_text = rows[-1]["description"]
+        ingest_rows(ledger, c, rows)
+    ledger.screen(1, 1, "initial")
+    export_review(ledger, 1, 1, "initial")
+    for phase in ("primary", "secondary"):
+        path = ledger.root / f"review-{phase}" / rq.COHORT / "packet.jsonl"
+        packet = [json.loads(line) for line in path.read_text().splitlines()]
+        assert [r["description"] for r in packet] == [close_text]
