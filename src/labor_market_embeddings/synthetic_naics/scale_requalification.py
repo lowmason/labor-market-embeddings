@@ -10,6 +10,7 @@ from .cli import _hash, _json, _publish, _verified
 from .scale_cli import SCALE_CONFIG, load_prepared
 from .scale_design import validate_design
 from .scale_ledger import SLOT_FORMAT, ScaleLedger, _dump, freeze_requests
+from .scale_review import _FILES as REVIEW_STAGE_FILES
 from .scale_review import read_review_history, review_state
 
 POLICY = SCALE_CONFIG.with_name("synthetic_naics_wave1_requalification.json")
@@ -221,16 +222,27 @@ def _open_inputs(parent_run, run, policy):
         _verified(run, "audit-packet.json", _hash(files["audit-packet.json"]))
     )
     ledger = _ContinuationLedger(run, prepared, review_state)
-    if set(ledger._names("requests")) - {COHORT}:
-        raise ValueError("Unexpected request tranche in fixed continuation")
     return ledger, packet
+
+
+def _cohort_exists(ledger):
+    """Check published nodes under the lock before interpreting a missing cohort."""
+    requests = ledger._names("requests")
+    if set(requests) - {COHORT}:
+        raise ValueError("Unexpected request tranche in fixed continuation")
+    if COHORT in requests:
+        return True
+    downstream = ("responses", "screens", *REVIEW_STAGE_FILES, "assemblies", "releases")
+    if any(ledger._names(stage) for stage in downstream):
+        raise ValueError("Missing request cohort for existing downstream evidence")
+    return False
 
 
 def open_continuation(parent_run: Path, run: Path, *, policy: dict) -> ScaleLedger:
     """Revalidate the stopped parent, full child inventory and any locked cohort."""
     ledger, packet = _open_inputs(parent_run, run, policy)
     with ledger._publication_lock():
-        if (run / "requests" / COHORT).exists():
+        if _cohort_exists(ledger):
             raw = (run / AUDIT / "audit.json").read_bytes()
             _validate_audit(json.loads(raw), packet)
             _publish_cohort(ledger, packet, raw)
@@ -354,4 +366,5 @@ def freeze_cohort(
     raw = audit_path.read_bytes()
     _validate_audit(json.loads(raw), packet)
     with ledger._publication_lock():
+        _cohort_exists(ledger)
         return _publish_cohort(ledger, packet, raw)

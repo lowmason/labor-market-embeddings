@@ -119,6 +119,17 @@ def stopped_parent(tmp_path_factory):
 
 def build_stopped_parent(root, *, unresolved=TARGETS):
     refs = [(c, "definition", f"Fictional definition {c}", definition(c)) for c in DEFS]
+    refs.extend(
+        [
+            (WATER, "title", "Fictional title", definition(WATER)),
+            (
+                WATER,
+                "index",
+                "Uncited fictional eligible index",
+                "fixture-uncited-index",
+            ),
+        ]
+    )
     for code, indices in ((WATER, [3234, 3236]), (TOURS, [17520, 17521])):
         refs += [
             (
@@ -436,3 +447,112 @@ def test_prepare_cli_loads_tracked_policy(stopped_parent, tmp_path, monkeypatch)
     )
     requalification_cli.main(["requests", *args, "--audit", str(audit)])
     assert (child / "requests/w001-r1-initial/receipt.json").is_file()
+
+
+def test_prepare_missing_parent_leaves_no_child(stopped_parent, tmp_path):
+    _, policy = stopped_parent
+    child = tmp_path / "child"
+    with pytest.raises(FileNotFoundError):
+        rq.prepare_continuation(tmp_path / "absent-parent", child, policy=policy)
+    assert not child.exists()
+
+
+def test_audit_water_rejection_with_approved_tour(stopped_parent, tmp_path):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    audit = positive_audit(json.loads((child / "audit-packet.json").read_bytes()))
+    audit["decisions"][WATER]["approved"] = False
+    path = tmp_path / "audit.json"
+    path.write_bytes(_json(audit))
+    with pytest.raises(ValueError, match=WATER):
+        rq.freeze_cohort(parent, child, path, policy=policy)
+    assert not (child / "requests").exists()
+
+
+def test_audit_packet_has_exact_cited_eligible_rows(stopped_parent, tmp_path):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    packet = json.loads((child / "audit-packet.json").read_bytes())
+    expected = [
+        (code, "definition", definition(code), f"Fictional definition {code}")
+        for code in DEFS
+    ]
+    for code, indices in [(WATER, [3234, 3236]), (TOURS, [17520, 17521])]:
+        expected.extend(
+            (
+                code,
+                "index",
+                f"2022_NAICS_Index_File.xlsx:2022NAICS!{i}",
+                f"Fictional index {i}",
+            )
+            for i in indices
+        )
+    assert sorted(
+        (row["code"], row["kind"], row["locator"], row["text"])
+        for row in packet["evidence"]
+    ) == sorted(expected)
+
+
+@pytest.mark.parametrize("remove_audit", [False, True])
+def test_fixed_cohort_response_blocks_lost_requests(
+    stopped_parent, tmp_path, remove_audit
+):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    audit = positive_audit(json.loads((child / "audit-packet.json").read_bytes()))
+    path = tmp_path / "audit.json"
+    path.write_bytes(_json(audit))
+    rq.freeze_cohort(parent, child, path, policy=policy)
+    ledger = rq.open_continuation(parent, child, policy=policy)
+    batch = f"w001-r1-initial.{WATER}"
+    responses = [
+        {
+            "example_id": eid,
+            "response_status": "generated",
+            "description": f"Fixture sample {eid[:10]}",
+        }
+        for eid in ledger.read_batch(batch)[0]["example_id"]
+    ]
+    ledger.ingest(
+        batch,
+        pl.DataFrame(responses).write_ndjson().encode(),
+        "fixture-model",
+        {"worker_id": "fixture-generator"},
+    )
+    (child / "requests" / rq.COHORT).rename(tmp_path / "lost-requests")
+    if remove_audit:
+        (child / rq.AUDIT).rename(tmp_path / "lost-audit")
+        path.write_bytes(_json({**audit, "auditor_id": "second-auditor"}))
+    with pytest.raises(ValueError, match="cohort"):
+        rq.open_continuation(parent, child, policy=policy)
+    with pytest.raises(ValueError, match="cohort"):
+        rq.freeze_cohort(parent, child, path, policy=policy)
+    assert not (child / "requests" / rq.COHORT).exists()
+    assert (child / rq.AUDIT).exists() == (not remove_audit)
+
+
+def test_fixed_cohort_retries_after_audit_only(stopped_parent, tmp_path, monkeypatch):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    path = tmp_path / "audit.json"
+    path.write_bytes(
+        _json(positive_audit(json.loads((child / "audit-packet.json").read_bytes())))
+    )
+    publish = rq.ScaleLedger._publish_node
+
+    def interrupt(ledger, key, metadata, files):
+        if key.startswith("requests/"):
+            raise OSError("Interrupted before first request publication")
+        return publish(ledger, key, metadata, files)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rq.ScaleLedger, "_publish_node", interrupt)
+        with pytest.raises(OSError, match="Interrupted"):
+            rq.freeze_cohort(parent, child, path, policy=policy)
+    assert (child / rq.AUDIT / "receipt.json").is_file()
+    assert not (child / "requests" / rq.COHORT).exists()
+    assert rq.freeze_cohort(parent, child, path, policy=policy)["attempted"] == 50
