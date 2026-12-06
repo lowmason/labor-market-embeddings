@@ -776,6 +776,12 @@ def _assembly_summary(
         "deficits": deficits,
         "reopened_slots": [{"code": c, "slot": s} for c, s in sorted(reopened)],
         "fitting_status": "out_of_scope",
+        "activity_audit_rejections": {
+            code: len(rejected)
+            for code, rejected in child.activities.select(
+                "code", "rejected_review_ids"
+            ).iter_rows()
+        },
     }
 
 

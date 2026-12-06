@@ -1540,3 +1540,35 @@ def test_selected_evidence_carries_identical_parent_rows_after_a_new_collision(
     assert (
         carried.select(list(CORPUS_SCHEMA)).sort("slot").equals(expected.sort("slot"))
     )
+
+
+def test_selected_evidence_counts_fresh_activity_audit_rejections(
+    stopped_parent, fresh_cohort, tmp_path
+):
+    parent, policy = stopped_parent
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    reviewed_child(ledger, keep_carbonated=1)
+    assembly = rq.assemble_requalification(parent, ledger.root, policy=policy)
+    summary = json.loads((assembly / "summary.json").read_bytes())
+    assert summary["counts"]["exact"] == 49
+    assert summary["counts"]["admitted"] == 38
+    assert summary["activity_audit_rejections"] == {WATER: 11, TOURS: 0}
+
+
+def test_fresh_gates_reject_duplicate_slots_with_correct_format_totals():
+    from test_scale_release import example, frames
+
+    fresh, judges, _ = frames([example(c, s) for c in TARGETS for s in range(1, 26)])
+    misplaced = fresh.with_columns(
+        pl.when((pl.col("code") == WATER) & (pl.col("slot") == 2))
+        .then(1)
+        .otherwise(pl.col("slot"))
+        .alias("slot")
+    )
+    assert misplaced.height == misplaced["example_id"].n_unique() == 50
+    assert misplaced.select("code", "format").equals(fresh.select("code", "format"))
+    assert (
+        misplaced.filter((pl.col("code") == WATER) & (pl.col("slot") == 1)).height == 2
+    )
+    with pytest.raises(ValueError, match="frozen 25 slots"):
+        rq.score_cohort(misplaced, judges)
