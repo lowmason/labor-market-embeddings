@@ -191,3 +191,32 @@ def test_ingest_rejects_incomplete_or_foreign_batch(design, tmp_path, monkeypatc
         requests["example_id"]
     )
     assert (revised / "batches" / CODES[0] / "receipt.json").read_bytes() == receipt
+
+
+def test_revised_guidance_and_format_instructions(design):
+    config, refs = design
+    plan = config["cohort"][CODES[0]]
+    plan.update(
+        prompt_revision="new-version", prompt_guidance="Focus on the production site."
+    )
+    requests = build_requests(refs, config, pilot_id="fixture", attempt=2)
+    formats = {
+        "close_code": "distinction",
+        "short_phrase": "concise activity phrase",
+        "compact_description": "compact directory entry",
+        "owner_style": "from an owner",
+    }
+    for row in requests.iter_rows(named=True):
+        assert row["example_id"].startswith("fixture.2.")
+        assert formats[row["format"]] in row["prompt"]
+        assert (
+            "only its description" in row["prompt"]
+            and "original wording" in row["prompt"]
+        )
+        assert (
+            config["cohort"][row["code"]]["activities"][row["activity_id"]]
+            in row["prompt"]
+        )
+        revised = row["code"] == CODES[0]
+        assert (row["prompt_revision"] == "new-version") == revised
+        assert ("Focus on the production site." in row["prompt"]) == revised
