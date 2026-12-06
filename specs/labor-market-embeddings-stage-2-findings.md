@@ -207,36 +207,40 @@ forecasts covered every scoreable row. A single available training year preclude
 The full bilinear and rank-eight joint fits are **complete estimators** with their own penalties,
 initialization and fitting procedures. At width 16 the interaction had 320 bilinear coefficients
 or 288 factor entries. Across the 42 outer refits, the recorded interaction fit times summed to
-0.71 s for bilinear and 2.84 s for joint. Their 735 inner trial records apiece summed to
-2.64 s and 9.30 s. These timers cover the recorded arm operations and exclude shared transforms
+3.06 s for bilinear and 6.37 s for joint. Their 735 inner trial records apiece summed to
+12.42 s and 22.34 s. These timers cover the recorded arm operations and exclude shared transforms
 and upstream fits. The full end-to-end timings below include that shared work. The joint estimator
 improved slightly on full bilinear in both regimes. This comparison does not isolate rank as
 the source of the difference.
 
 All runs used the locked CPU environment on an Apple M4 Max with 14 cores and 36 GB of memory,
 macOS arm64, Python 3.12.12, NumPy 2.5.5, SciPy 1.18.1, scikit-learn 1.9.1 and Polars 2.2.0.
-Both fitting stages used six split workers, two Polars threads per worker and one numerical-library
-thread. Scoring used one Polars thread. The fitting recipe fixed float64, rank eight, at most
+The reference stage used six split workers and the final combined stage used three. Both
+used two Polars threads per worker and one numerical-library thread. Scoring used one Polars thread. The fitting recipe fixed float64, rank eight, at most
 30 alternating sweeps and penalties 0.0001, 0.001, 0.01, 0.1 and 1.
 
 | Published stage | Receipt elapsed (s) | CLI wall (s) | Maximum child-process RSS (GiB) |
 | --- | ---: | ---: | ---: |
 | Qualification | 21.09 | 21.92 | unavailable |
 | References | 1,361.14 | 1,361.78 | 3.50 |
-| Combined forecasts, including reference replay | 1,473.83 | 1,474.82 | 3.19 |
-| Score | 4.99 | 5.95 | 3.45 |
-| Score repeat | 4.93 | 5.59 | 3.45 |
+| Combined forecasts, including reference replay | 5,050.06 | 5,053.45 | 2.49 |
+| Score | 8.56 | 11.20 | 1.54 |
+| Score repeat | 8.11 | 9.12 | 1.39 |
 
 RSS is the Darwin child-process high-water mark. Concurrent workers can consume more memory
 in aggregate. Qualification's sandboxed timing utility could report elapsed time only for the
 resource comparison. The complete disk footprints were about 758 MiB for qualification, 250 MiB
-for references, 331 MiB for forecasts and 420 KiB per score run.
+for references, 332 MiB for forecasts and 420 KiB per score run.
 
 The reference stage completed first with 132 partitions and 19,845 inner trial records. The
 combined stage reproduced its predictions and selections at the prescribed tolerances and added
 2,205 joint trial records, for 22,050 total. The primary folds supplied 2,205 full-bilinear
-trials. All 126 outer joint fits converged in 3–8 sweeps with finite, nonincreasing logged
-objectives. Each fitted factor pair had rank-eight dimensions. There were zero failed trials,
+trials. The saved objective sequences reproduced the solver's stopping decisions on all
+2,205 inner joint trials. All 735 width-16 trials converged in 3–20 sweeps. At width 32,
+725 converged and 10 used the full 30-sweep budget before reaching tolerance. At width 64,
+680 converged and 55 used the full budget before reaching tolerance. All 126 outer joint fits
+converged in 3–8 sweeps. Every recorded inner and outer objective was finite, and every update
+passed the prespecified objective-increase tolerance. Each fitted factor pair had rank-eight dimensions. There were zero failed trials,
 outer fit failures, fallback predictions or scoring failures. All ten scoring tables had
 identical SHA-256 hashes in two fresh directories. Independently joining the frozen forecasts to
 the checkpoint employment observations and reconstructing next-year growth reproduced the
@@ -251,7 +255,16 @@ Replaying the affected outer split with only the saved coordinates restored all 
 reference predictions exactly. Commit `9394967` retained the formula and fixed accumulation
 order. Fresh references and combined forecasts used the original qualification, thresholds
 and numerical environment. The earlier reference receipt recorded 1,787.53 s, and its combined
-attempt stopped after 71.12 s wall time. The table above reports the successful study.
+attempt stopped after 71.12 s wall time.
+
+Commit `2f06651` added the objective history, sweep count and stopping reason to each inner
+joint trial record. The final replay used the same qualification and reference receipts.
+Under host memory pressure, a six-worker attempt stopped after eight completed partitions,
+and the combined stage restarted with three workers. The timings above reflect that final run.
+Compared with the archived forecast made before inner-objective logging, seven of the ten
+score tables were byte-identical, including the summaries and decisions. The largest absolute
+floating-point change in the other three tables was 2.27 × 10⁻¹³. Keys, counts, categories,
+decision guards and decisions matched exactly.
 
 | Input or local evidence | SHA-256 |
 | --- | --- |
@@ -264,9 +277,12 @@ attempt stopped after 71.12 s wall time. The table above reports the successful 
 | `qualified/qualification.json` | `751af132ddd57bbea39da8fdb9c64e4774a627083d070a7381a16a850c027849` |
 | Superseded `references-before-deterministic-profiles/references.json` | `ba2105d4b0aaa27ee9fc175e77f161dd94398aaccb6f964e35ce8435a69657ff` |
 | `references/references.json` | `57725dd498307aacc6f5651856cc7bd829b5d419b4d542c7a64950203521e43f` |
-| `forecast/forecasts.json` | `f6c4dd0ed6dae2182cddba7a5eeb2569485a8d64d7a3d519651586a082b1573c` |
-| `scored/results.json` | `74290293c472a5fe880fa5432b40804d2927a3f808d7fdbdea97a4d9ceedebc0` |
-| `scored-repeat/results.json` | `4064905b4fce74d04c10a6ee49b9a97b9c2c97738af0f6c97c0a89a4bfebd4e5` |
+| `forecast-before-inner-objective-logging/forecasts.json` | `f6c4dd0ed6dae2182cddba7a5eeb2569485a8d64d7a3d519651586a082b1573c` |
+| `forecast/forecasts.json` | `24e9698a40096eb24b22f26df5ff581a5fc1c4d4c131255adda7d134c46192db` |
+| `scored-before-inner-objective-logging/results.json` | `74290293c472a5fe880fa5432b40804d2927a3f808d7fdbdea97a4d9ceedebc0` |
+| `scored/results.json` | `c0822a0bbb56993382ef1b5396f62c0a3010cccf21bdeea818a19551f3abbbad` |
+| `scored-repeat-before-inner-objective-logging/results.json` | `4064905b4fce74d04c10a6ee49b9a97b9c2c97738af0f6c97c0a89a4bfebd4e5` |
+| `scored-repeat/results.json` | `8a101d050c85912b2625f1ad8206b141ea8dbe7c0bd7dd03cbb6a589005c7f4a` |
 | `scored/summary.parquet` | `d3d27608a8d7acb8f37ca72f89fd37eaa07358901db88b139849662e6551f94d` |
 | `scored/decisions.parquet` | `7de22defe2c812cc5c105c22e99eb5ecbfede1d675e007bc9fda027e978cde6e` |
 
