@@ -124,3 +124,53 @@ The resumed opening checkpoint is partial. The 19 gaps are within the opening wa
 | Snapshot receipt | `fa38e02927998e1604b44bbb21106ab09ebf7e34f60521367e413a8b99f58ced` |
 
 The opening checkpoint is `releases/6b112b01b589b3075b5efeeeb7bea8413d8f61084025b82014f1cb476b18a456/` under `artifacts/synthetic-naics/scale-2022-resume-wave-2/` in the main checkout. The verified binding and dispatcher opened wave 2 with 100 code batches and 2,500 quota slots. The request receipt is `requests/w002-r1-initial/receipt.json` and has SHA-256 `95069dd6eaa3acae86f384873757c9a61270c467377a5be212266546d065d727`.
+
+### Wave 2 first-round quality
+
+All 2,500 requests returned a description. The combined screen retained **2,492 (99.68%)**. It rejected seven exact copies and one near copy of eligible Census references. No wave 2 row triggered a cross-code quarantine. All 2,492 eligible descriptions received a primary judgment. The secondary pass covered 299 close-code descriptions and 100 non-close descriptions sampled across the opened codes. The two reviewers initially agreed on 397 of 399 paired judgments (99.50%). Independent adjudication resolved both disagreements.
+
+| Wave 2 format | Exact | Reviewed | Exact rate | Required rate |
+| --- | ---: | ---: | ---: | ---: |
+| Short activity phrase | 756 | 798 | 94.74% | 80% |
+| Compact directory description | 892 | 897 | 99.44% | 80% |
+| Owner-style description | 491 | 498 | 98.59% | 80% |
+| Close-code description | 299 | 299 | 100.00% | 80% |
+| **Overall** | **2,438** | **2,492** | **97.83%** | **90%** |
+
+The reviewed denominator includes 52 broader or ambiguous judgments and two different-code judgments. The two different-code outcomes involved `111333` assigned to `111419` and `326291` assigned to `339991`. Neither pair recurred in this tranche. The rates describe the reconciled model-assisted labels on mechanically eligible synthetic descriptions. Admission also requires a confirmed activity and current mechanical eligibility.
+
+The elapsed time from publication of the initial request receipt to the last response write was 330.3 seconds. The combined screen took 8.1 seconds after receipt-bound ingestion. Generation used three Codex collaboration workers with dispatch settings `gpt-6.2-sol` at medium effort. Three primary reviewers used `gpt-6.2-astra` at high effort. The independent secondary reviewer used `gpt-6.1-sol` at medium effort, and an independent adjudicator used `gpt-6.2-astra` at high effort. The runtime did not expose sampling settings.
+
+| Wave 2 first-round evidence | SHA-256 |
+| --- | --- |
+| Request receipt | `95069dd6eaa3acae86f384873757c9a61270c467377a5be212266546d065d727` |
+| Screen receipt | `9f8d7087b801fc215cdde2f18f12cc89cde3e664d1c036e36d3c802a45229b2a` |
+| Locked primary receipt | `3e797bbb8eed8061c053ee954ccac7430b9c40eabfc3cb34b64a3955c6f4c072` |
+| Locked secondary receipt | `349d8ac305717fd0cad8798f23bc0ac778128d2a7593d6c2f0069ec71db07378` |
+| Reconciled labels receipt | `7dbf7616a3361e025c2b94dba93e8714d415b316c1dc5f1e3e24f3437f6d9e33` |
+
+### Wave 2 repairs and checkpoint
+
+| Tranche | Attempted and generated | Mechanically eligible and primary-reviewed | Exact labels | Secondary-reviewed | Initial agreements | Adjudications |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,492 | 2,438 | 399 | 397 | 2 |
+| Replacement 1 | 106 | 102 | 100 | 54 | 53 | 1 |
+| Replacement 2 | 13 | 8 | 8 | 5 | 5 | 0 |
+| **Wave 2** | **2,619** | **2,602** | **2,546** | **458** | **455** | **3** |
+
+An independent activity audit confirmed 2,388 first-round descriptions and rejected 50 exact-labeled rows that lacked the assigned activity detail. Twenty-one codes met cited scope exceptions. Biomass power generation (`221117`) and intercity express delivery (`492110`) needed diversity repair. The first replacement round confirmed all 100 new exact-labeled rows. It established both on-site conversion of food waste to biogas for power and direct firing of woody biomass for `221117`. The second round confirmed all eight eligible replacements. The selected `492110` description identifies separate road-only document runs and air-and-ground merchandise express. This establishes distinct transport work and clears the diversity gate. No new recurring confusion pair opened. The opening-wave `561510`–`561599` resolution remained in effect.
+
+Wave 2 passed after both replacement rounds. The local checkpoint admits **4,976 descriptions across 200 codes**, including 2,495 from wave 2. Wave 2 retains five gaps for `522299`, comprising two compact descriptions, two owner-style descriptions, and one close-code description. The original 19 opening-wave gaps carry forward. No active prior row was deactivated during wave 2 screening. The unopened waves at this checkpoint account for 20,300 slots. Across the opening history, requalification, and wave 2, 5,377 requests produced 5,377 descriptions. Screening retained 5,358, all with reconciled judgments. There were 5,176 exact labels, 168 broader or ambiguous judgments, 14 different-code judgments, 964 secondary judgments, and 10 independent adjudications.
+
+The checkpoint status is **partial**. The isolated Census comparison returned an **issue**. The baseline had zero matches. The augmented arm had two exact validation matches and zero near-duplicate matches. Both arms had zero test matches. Coverage was 4,042 validation entries and 3,013 test entries per arm. The comparison returned counts and digests. The checkpoint records the comparison under the corpus completion gate. The qualification evidence governs the subsequent wave dispatch.
+
+| Wave 2 checkpoint evidence | SHA-256 |
+| --- | --- |
+| Final wave 2 qualification receipt | `e22a7917563d6fb28ae8389a0efdcaacc32ef860d33202fa25a9cd8376408d68` |
+| Assembly receipt | `39b9caaf5bc78e085646a234fbe312e4a10094ae6cdcdfe1c787257e779c81e5` |
+| Counts-only Census comparison | `d3d93739d7fda12c6955ce980324315183c275e29e6db1b72fae8ea07e86c333` |
+| Corpus Parquet | `c256984dba2e482dc5bcde90b9c082bb16c6eb76572b03cb75350d7c6f20a4b2` |
+| Report JSON | `5f81f4f922fde2bcad623e8f3faafffb7a9b42cfe7d754c1415dc229d6abb853` |
+| Snapshot receipt | `67d04c9f21eaa58353fe1914723d5b0bfc484d65538119edcc311fc88ab53977` |
+
+The checkpoint is `releases/022d53cbbd35ee9717c9b8d137c300e0d44ce77eb151f8777b6d07f33f9872f0/` under the bound resume root. The corpus, report, and receipt reproduced byte for byte on replay. Model fitting is out of scope.
