@@ -10,6 +10,7 @@ import polars as pl
 from .cli import _hash, _json, _publish, _verified, screening_directory
 from .inputs import load_eligible_inputs
 from .scale_design import build_manifest, pilot_design
+from .scale_ledger import ScaleLedger
 
 _CONFIG_DIR = Path(__file__).resolve().parents[3] / "config"
 PILOT_CONFIG = _CONFIG_DIR / "synthetic_naics_pilot.json"
@@ -149,6 +150,31 @@ def load_prepared(
     )
 
 
+def open_ledger(run: Path) -> ScaleLedger:
+    """Open a ledger rooted in the verified prepare inputs."""
+    return ScaleLedger(run, load_prepared(run))
+
+
+def _requests(args):
+    receipt = open_ledger(args.run_dir).requests(
+        args.wave, args.round, args.tranche, json.loads(args.design.read_bytes())
+    )
+    print(json.dumps(receipt["batches"], sort_keys=True))
+
+
+def _ingest(args):
+    open_ledger(args.run_dir).ingest(
+        args.batch_id,
+        args.responses.read_bytes(),
+        args.model_version,
+        json.loads(args.generation_config.read_bytes()),
+    )
+
+
+def _screen(args):
+    open_ledger(args.run_dir).screen(args.wave, args.round, args.tranche)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -156,6 +182,23 @@ def main(argv=None) -> None:
     for name in ("descriptions", "index", "roles", "pilot-run-dir", "run-dir"):
         prepare.add_argument(f"--{name}", type=Path, required=True)
     prepare.set_defaults(handler=_prepare)
+    requests = commands.add_parser("requests")
+    requests.add_argument("--design", type=Path, required=True)
+    requests.set_defaults(handler=_requests)
+    screen = commands.add_parser("screen")
+    screen.set_defaults(handler=_screen)
+    for command in (requests, screen):
+        command.add_argument("--wave", type=int, required=True)
+        command.add_argument("--round", type=int, required=True)
+        command.add_argument("--tranche", default="initial")
+    ingest = commands.add_parser("ingest")
+    ingest.set_defaults(handler=_ingest)
+    ingest.add_argument("--batch-id", required=True)
+    ingest.add_argument("--responses", type=Path, required=True)
+    ingest.add_argument("--model-version", required=True)
+    ingest.add_argument("--generation-config", type=Path, required=True)
+    for command in (requests, screen, ingest):
+        command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     args.handler(args)
 
