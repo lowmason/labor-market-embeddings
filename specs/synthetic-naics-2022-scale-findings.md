@@ -1,0 +1,92 @@
+# Synthetic 2022 NAICS scale findings
+
+The approved stop rule fired after both replacement rounds for wave 1. The local snapshot is **partial**, with **2,486 admitted descriptions across 100 six-digit codes**. Wave 1 passed every frozen first-round quality gate. Two codes still failed the activity-diversity requirement after exhausting their repair budget, so waves 2–11 remained unopened. The held-out Census comparison is **clear**. Model fitting was out of scope.
+
+## Opening-wave quality
+
+The frozen manifest covers 1,012 six-digit codes across 20 sectors, with 25 slots per code and 25,300 slots overall. The Census index supplied 20,373 entries across 1,010 codes, of which 13,318 were eligible examples- or training-role entries. Definition-only grounding was allowed. Wave 1 included all 20 sectors and the 24 pilot codes, with new synthetic descriptions for every opening-wave code.
+
+All 2,500 initial slots generated a response. The first screen retained 2,499 (99.96%), above the 2,000-row (80%) mechanical gate. The independent activity audit confirmed 2,309 of the 2,390 exact-labeled first-round rows, filling 92.36% of the opening-wave slots before replacements. The label-rate denominators below include all first-round reviewed outcomes, including broader or ambiguous labels and different-code labels. Both repairs preserved these metrics.
+
+| Wave 1 format | Exact | Reviewed | Exact rate | Required rate |
+| --- | ---: | ---: | ---: | ---: |
+| Short activity phrase | 731 | 799 | 91.49% | 80% |
+| Compact directory description | 881 | 900 | 97.89% | 80% |
+| Owner-style description | 482 | 500 | 96.40% | 80% |
+| Close-code description | 296 | 300 | 98.67% | 80% |
+| **Overall** | **2,390** | **2,499** | **95.64%** | **90%** |
+
+| Tranche | Attempted, generated and screened each | Eligible and primary-reviewed each | Secondary-reviewed | Initial agreement on paired reviews | Adjudications |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,499 | 400 | 396/400 (99.00%) | 4 |
+| Replacement 1 | 175 | 174 | 77 | 74/77 (96.10%) | 3 |
+| Replacement 2 | 33 | 33 | 21 | 21/21 (100.00%) | 0 |
+| **Total** | **2,708** | **2,706** | **498** | **491/498 (98.59%)** | **7** |
+
+The two replacements accounted for 208 retry attempts. Screening rejected one near-copy of an eligible Census reference and one same-code duplicate. All 2,706 mechanically eligible candidates had reconciled judgments, with 2,580 exact labels, 115 broader or ambiguous labels, and 11 different-code labels. No review remained pending. Admission required current mechanical eligibility, a reconciled exact label, and a confirmed activity. Normalized uniqueness and exact review lineage passed final validation.
+
+## Activity diversity and remaining slots
+
+The final audit cleared 98 of the 100 opened codes, including **13 independently verified, cited single-activity scope exceptions**. Those exceptions were for `112130`, `221113`, `221114`, `221115`, `311830`, `325193`, `424410`, `485510`, `486110`, `541213`, `551111`, `561613`, and `621492`.
+
+- **312112, Bottled Water Manufacturing.** The audit found that the proposed naturally carbonated water activity overlapped with the general purification and bottling activity. The retained examples did not establish two distinct kinds of work or output.
+- **561520, Tour Operators.** Both proposed activities assembled tours. The remaining distinction was the channel used to sell the tours, which did not establish different assembly work.
+- **561510 and 561599, Travel Agencies and All Other Travel Arrangement and Reservation Services.** This was the only recurring label-confusion pair. The initial tranche contained eight distinct misses, and one new miss in replacement 1 kept the pair open. Replacement 2 supplied fresh exact-labeled and independently second-reviewed close-code evidence for the affected intended code, `561510`. The verified boundary was the agency’s role selling transportation on behalf of travel providers. The pair closed with no unresolved confusion.
+
+The corpus retained all 25 slots for 96 opened codes, including the two with unresolved diversity. Four other codes account for the **14 opening-wave quota deficits**.
+
+| Opened code | Short phrase | Compact description | Owner-style | Close-code | Total deficit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `111160` | 1 | 0 | 0 | 0 | 1 |
+| `522180` | 1 | 0 | 0 | 0 | 1 |
+| `561510` | 0 | 3 | 1 | 0 | 4 |
+| `721191` | 3 | 4 | 1 | 0 | 8 |
+| **Opening-wave deficit** | **5** | **7** | **2** | **0** | **14** |
+| **Admitted** | **795** | **893** | **498** | **300** | **2,486** |
+
+Waves 2–11 account for another 912 codes and 22,800 unopened slots, bringing the full-target deficit to **22,814 slots**. The report records full inventory, quota slots, activity coverage and wave qualification as blocking gates. Of the 914 codes listed without cleared activity coverage, 912 were unopened and two exhausted the diversity repair budget.
+
+## Runner settings and workload
+
+The run used Codex collaboration, the `scale-v1` prompt revision and review seed `20221205`. The runner did not expose sampling settings. Design used three concurrent `gpt-6.2-astra` workers at high effort for the 76 new code designs and carried forward the 24 pilot designs. Generation used three concurrent `gpt-6.2-sol` workers at medium effort in each tranche. The initial primary review used three `gpt-6.2-astra` workers at high effort, each with 833 judgments. One `gpt-6.1-sol` worker at medium effort handled the secondary review and overlapped with the end of the primary pass. The repairs used two primary workers and one secondary worker at the same settings. Independent adjudication used a `gpt-6.2-astra` worker at high effort as needed. Three independent activity auditors used `gpt-6.2-astra` at high effort. Generation, primary review, secondary review, adjudication and activity audit used distinct actor IDs.
+
+Blind reviewers had access to a deterministic text lookup over the full permitted codebook, with intended labels withheld. The secondary pass covered every eligible close-code candidate and one sampled non-close candidate per code per tranche when available. The exact-label rates and paired agreement describe model-assisted judgments on synthetic descriptions. The Census check measures exact and near-duplicate overlap with the two held-out groups.
+
+| Measured phase | Opening first-round wall time | Projected wall time for unopened first rounds |
+| --- | ---: | ---: |
+| Generation | 5.46 min | 49.8 min |
+| Primary review through lock | 8.19 min | 74.7 min |
+| Both blind passes through lock, including primary | 11.90 min | 108.6 min |
+| Adjudication | 1.35 min | 12.4 min |
+| Activity audit | 3.84 min | 35.0 min |
+
+Generation averaged 458 descriptions per wall-minute at three concurrent workers. Both blind passes averaged 244 judgments per wall-minute, including scheduling and lock time. At the same concurrency and per-code workload, scaling these measurements by 22,800 / 2,500 gives about **3.4 hours of first-round phase wall time** for the unopened waves, counting the combined review phase once. This scenario covers 912 generation batches, up to 22,800 primary judgments, up to 3,648 secondary judgments and 912 code-level activity audits. Design, screening, other between-stage overhead, replacement rounds and final comparison and reporting are beyond that projection. The observed interval from initial prepare through final qualification, including both replacement rounds, was 37.31 minutes.
+
+## Held-out comparison and provenance
+
+The isolated Census comparison used `naics_embedder.panels.index_roles.verify_role_leakage` at `2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9`. It returned counts for 4,042 validation entries and 3,013 test entries in each arm. The baseline included no synthetic candidates. The augmented arm added all 2,486 admitted descriptions.
+
+| Arm | Validation exact | Validation near-duplicate | Test exact | Test near-duplicate |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 0 | 0 | 0 | 0 |
+| Augmented | 0 | 0 | 0 | 0 |
+
+| Input or artifact | SHA-256 |
+| --- | --- |
+| 2022 Census descriptions workbook | `6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c` |
+| 2022 Census index workbook | `6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63` |
+| Frozen index roles | `05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a` |
+| Prepare receipt | `0f013224c58f57eb56b386ce678232185ae9aa48f991d6aa32e6afd3c0f98ed8` |
+| Wave manifest | `baab91ca3dcfe053d6f40fefd58bd30f911a9fdcc14e1a13621711d37ce76195` |
+| Candidate assembly | `771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1` |
+| Assembly receipt | `91b3d986ba685134da4d1d3c15098f558187a4d7dda25e9692368fc2cc7c1dea` |
+| Census comparison | `f4cca7ae388e159fb4a8d23fd6eb35bf9630539dbe0e4519aa16e52688f02e7f` |
+| Corpus Parquet | `be724313796dfd0c934acbd93bf7270939046557f83620fa54f70ffc71dd7d8d` |
+| Report JSON | `b4495be4be58b03bc64e3ab126a412e680918e5ed2f016f1c3115a8a5aa961b3` |
+| Snapshot receipt | `a5f05ade258aa1681ced43bac0b3567f8c92dc1c5852fc7d77f6d84639246dfc` |
+
+Local artifacts are under `artifacts/synthetic-naics/scale-2022/` in the main checkout. The versioned snapshot directory is `releases/437a5db8ff805fe1b473aecb8625703468804b336a6b8907ed6e10adcdcda2ae/` under that root. It contains `corpus.parquet`, `report.json` and `receipt.json`. Replay with identical inputs reproduced all three hashes.
+
+- `operator/final-release-path.txt` points to the snapshot directory. `operator/final-validation.json` records aggregate integrity, comparison and timing results, along with all three qualification receipt digests.
+- `qualifications/w001-r1-initial/`, `qualifications/w001-r2-repair/` and `qualifications/w001-r3-repair/` contain the immutable qualification summaries and receipts.
+- `assemblies/771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1/` contains the frozen assembly. `operator/census-comparison-771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1.json` is the counts-only comparison receipt.
