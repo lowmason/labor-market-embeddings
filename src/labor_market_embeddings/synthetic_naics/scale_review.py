@@ -748,10 +748,18 @@ def review_state(ledger, latest):
         return ReviewState()
     last = history.qualifications[-1]
     current = latest[0] in history.sequences
+    code_waves = dict(ledger.manifest.select("code", "wave").iter_rows())
+    stopped_waves = set()
+    for qualification in history.qualifications:
+        stopped_waves.update(int(w) for w in qualification["failed_rate_waves"])
+        stopped_waves.update(
+            code_waves[c] for c in qualification["exhausted_semantic_codes"]
+        )
+    first_stopped_wave = min(stopped_waves, default=None)
     released = 1
     repairs = ()
     if current:
-        if last["decision"] == "pass":
+        if last["decision"] == "pass" and first_stopped_wave is None:
             released = max(int(w) for w in last["wave_rates"]) + 1
         repairs = tuple(Repair(**r) for r in last["repairs"])
     exact = (
@@ -764,7 +772,7 @@ def review_state(ledger, latest):
         frozenset(exact),
         repairs,
         tuple(history.evidence),
-        stopped=any(q["decision"] == "stop" for q in history.qualifications),
+        first_stopped_wave=first_stopped_wave,
     )
 
 

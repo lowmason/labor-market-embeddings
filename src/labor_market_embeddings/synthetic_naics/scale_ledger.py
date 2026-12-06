@@ -262,7 +262,7 @@ class ReviewState:
     repairs: tuple[Repair, ...] = ()
     # Paths relative to the run directory and SHA-256 of locked review receipts.
     evidence: tuple[tuple[str, str], ...] = ()
-    stopped: bool = False
+    first_stopped_wave: int | None = None
 
 
 def _mechanical_only(ledger, latest):
@@ -631,9 +631,12 @@ class ScaleLedger:
                     raise ValueError(
                         "Complete the latest qualification before dispatching replacements"
                     )
-                if state.stopped:
+                if (
+                    state.first_stopped_wave is not None
+                    and wave >= state.first_stopped_wave
+                ):
                     raise ValueError(
-                        "Replacement dispatch is stopped by wave qualification"
+                        f"Replacement dispatch is stopped from wave {state.first_stopped_wave}"
                     )
             slots = self._schedule(wave, round_no, cohort, latest, state, seen)
             frame = freeze_requests(

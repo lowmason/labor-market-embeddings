@@ -380,3 +380,80 @@ def test_cli_replacements_require_current_qualification(run, stopped):  # noqa: 
         before = receipt.read_bytes()
         scale_cli.main(args)
         assert receipt.read_bytes() == before
+
+
+def test_later_wave_stop_permits_earlier_collision_repair(run):  # noqa: F811
+    batch, request = dispatch(run)
+    ingest(run, batch, response(request))
+    run.screen(1, 1, "initial")
+    assert complete_tranche(run, 1, 1).qualifications[-1]["decision"] == "pass"
+
+    batch, request = dispatch(run, wave=2)
+    rows = response(request, text=f"Output for {CODES[0]} part 2", errors=range(2, 8))
+    ingest(run, batch, rows)
+    run.screen(2, 1, "initial")
+    stop = complete_tranche(run, 2, 1).qualifications[-1]
+    assert stop["decision"] == "stop" and stop["failed_rate_waves"] == ["2"]
+    assert {"code": CODES[0], "slot": 2} in stop["quota_deficits"]
+
+    def request_replacement(wave):
+        design, _, _, _ = run.read_requests(wave, 1)
+        path = run.root / f"design-{wave}.json"
+        path.write_bytes(_json(design))
+        scale_cli.main(
+            [
+                "requests",
+                "--run-dir",
+                str(run.root),
+                "--wave",
+                str(wave),
+                "--round",
+                "2",
+                "--design",
+                str(path),
+            ]
+        )
+
+    with pytest.raises(ValueError, match="stop"):
+        request_replacement(2)
+    assert not (run.root / "requests/w002-r2-initial").exists()
+    request_replacement(1)
+    _, slots, frozen, digest = run.read_requests(1, 2)
+    assert [(s["slot"], s["repair_reason"]) for s in slots] == [(2, "quota")]
+    assert "qualifications/w002-r1-initial/receipt.json" in frozen["review_evidence"]
+    (batch,) = frozen["batches"]
+    rows = response(run.read_batch(batch)[0]).with_columns(
+        pl.lit("Fresh sphere work").alias("description")
+    )
+    ingest(run, batch, rows)
+    run.screen(1, 2, "initial")
+    final = complete_tranche(run, 1, 2).qualifications[-1]
+    assert final["decision"] == "stop" and final["failed_rate_waves"] == ["2"]
+    assert {"code": CODES[0], "slot": 2} not in final["quota_deficits"]
+    request_replacement(1)
+    assert run.read_requests(1, 2)[3] == digest
+    with pytest.raises(ValueError, match="stop"):
+        request_replacement(2)
+
+
+def test_exhausted_codes_original_wave_controls_replacement_stop(run):  # noqa: F811
+    def screened(wave, round_no, errors=(), collision=None):
+        batch, req = dispatch(run, wave=wave, round=round_no)
+        ingest(run, batch, response(req, errors=errors, text=collision))
+        run.screen(wave, round_no, "initial")
+
+    screened(1, 1, [1, 2])
+    complete_tranche(run, 1, 1)
+    for round_no in (1, 2, 3):
+        screened(2, round_no, [2] if round_no < 3 else [])
+        assert (
+            complete_tranche(run, 2, round_no).qualifications[-1]["decision"] == "pass"
+        )
+    screened(1, 2, [2], collision=f"Output for {CODES[1]} part 1")
+    final = complete_tranche(run, 1, 2, failed_diversity_code=CODES[1]).qualifications[
+        -1
+    ]
+    assert final["decision"] == "stop" and final["failed_rate_waves"] == []
+    assert final["exhausted_semantic_codes"] == [CODES[1]]
+    frozen = run.requests(1, 3, "repair", {}, require_prior_qualification=True)
+    assert list(frozen["batches"].values()) == [CODES[0]]

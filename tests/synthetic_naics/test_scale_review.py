@@ -395,7 +395,15 @@ def test_confusion_repair_requires_both_directions_and_reopens_on_later_distinct
     ]
 
 
-def complete_tranche(ledger, wave, round_no, wrong_texts=(), *, unsupported=False):
+def complete_tranche(
+    ledger,
+    wave,
+    round_no,
+    wrong_texts=(),
+    *,
+    unsupported=False,
+    failed_diversity_code=None,
+):
     args = [
         "--wave",
         str(wave),
@@ -453,7 +461,7 @@ def complete_tranche(ledger, wave, round_no, wrong_texts=(), *, unsupported=Fals
                 "rejected_review_ids": [],
                 "confirmed_activity_ids": sorted({r["activity_id"] for r in live}),
                 "scope_exception": None,
-                "diversity_verified": True,
+                "diversity_verified": c != failed_diversity_code,
                 "rationale": "different fictional outputs",
                 "boundary_review_ids": [
                     r["review_id"]
