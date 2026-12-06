@@ -580,11 +580,7 @@ def _sample(args):
 
 def _first_yield(chain, screened, references):
     first, _, _, prepare_hash = chain[0]
-    if len(chain) == 1:
-        frame = screened
-    elif (first / "review").is_dir():
-        _, frame = verified_review(first)
-    elif (first / "screening/receipt.json").exists():
+    if (first / "screening/receipt.json").exists():
         directory = first / "screening"
         receipt = json.loads((directory / "receipt.json").read_bytes())
         if receipt["parent_receipt_sha256"] != prepare_hash:
@@ -594,6 +590,8 @@ def _first_yield(chain, screened, references):
                 directory, "candidates.parquet", receipt["files"]["candidates.parquet"]
             )
         )
+    elif len(chain) == 1:
+        frame = screened
     else:
         history, _ = _candidate_history(chain[:1])
         frame = screen_candidates(history, references)

@@ -161,3 +161,35 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
         "unavailable",
     ]
     assert json.loads((run / "report.json").read_bytes()) == report
+
+
+def test_first_pass_yield_survives_same_run_adjudication(tmp_path):
+    from labor_market_embeddings.synthetic_naics.cli import _first_yield
+
+    run = tmp_path / "run"
+    original = pl.DataFrame(
+        [
+            {
+                "code": "111111",
+                "format": "short_phrase",
+                "origin_attempt": 1,
+                "active": True,
+                "mechanically_eligible": False,
+                "response_status": "generated",
+                "rejection_reasons": ["cross_code_collision"],
+            }
+        ]
+    )
+    current = original.with_columns(
+        pl.lit(True).alias("mechanically_eligible"),
+        pl.lit([]).alias("rejection_reasons"),
+    )
+    (run / "screening").mkdir(parents=True)
+    original.write_parquet(run / "screening/candidates.parquet")
+    digest = cli._hash((run / "screening/candidates.parquet").read_bytes())
+    (run / "screening/receipt.json").write_text(
+        json.dumps(
+            {"parent_receipt_sha256": "parent", "files": {"candidates.parquet": digest}}
+        )
+    )
+    assert _first_yield([(run, None, None, "parent")], current, None)["eligible"] == 0

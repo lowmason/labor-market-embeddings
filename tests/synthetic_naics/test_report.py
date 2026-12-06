@@ -305,6 +305,8 @@ def test_fresh_review_records_earlier_confusion_disposition():
     prior = {"codes": ["111111", "111112"], "count": 2}
     clean = score(data)
     assert confusion_followup([prior], clean)[0]["status"] == "resolved"
+    assign(data, ["111111-8"], None)
+    assert confusion_followup([prior], score(data))[0]["status"] == "requires_review"
     assign(data, ["111111-8", "111111-9"], "111112")
     assert confusion_followup([prior], score(data))[0]["status"] == "recurring"
     assign(data, ["111111-8", "111111-9"], None)
@@ -362,4 +364,25 @@ def test_sample_and_activity_registry_must_be_complete():
     data[5] = activities
     data[3] = data[3].slice(1)
     with pytest.raises(ValueError, match="25 active"):
+        score(data)
+
+
+def test_unrecognized_six_digit_single_pass_and_resolution():
+    data = inputs()
+    assign(data, ["111111-8"], "888888")
+    with pytest.raises(ValueError, match="Unknown assigned code"):
+        score(data)
+    data = inputs()
+    data[1] = data[1].with_columns(
+        pl.when(pl.col("review_id") == "s111111-0")
+        .then(pl.lit(None))
+        .otherwise(pl.col("assigned_code"))
+        .alias("assigned_code")
+    )
+    data[2] = pl.DataFrame(
+        [("p111111-0", "888888", "outside code", "Chris")],
+        schema=RESOLUTION,
+        orient="row",
+    )
+    with pytest.raises(ValueError, match="Unknown assigned code"):
         score(data)
