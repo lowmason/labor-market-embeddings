@@ -154,7 +154,10 @@ def load_prepared(
 
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
-    return ScaleLedger(run, load_prepared(run), review_state)
+    prepared = load_prepared(run)
+    if "continuation" in prepared[0]:
+        raise ValueError("Use the requalification CLI for a continuation run")
+    return ScaleLedger(run, prepared, review_state)
 
 
 def _requests(args):
