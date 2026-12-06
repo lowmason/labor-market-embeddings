@@ -176,6 +176,9 @@ def test_sample_publication_verifies_history_and_survives_deficit(
         match_counts={k: {"exact": 0, "near_duplicate": 0} for k in roles},
     )
     evidence = tmp_path / "counts.json"
+    evidence.write_text(json.dumps(pending))
+    cli.main(["sample", "--run-dir", str(run), "--comparison-receipt", str(evidence)])
+    assert not (run / "index-comparison").exists()
     evidence.write_text(json.dumps(complete))
     cli.main(["sample", "--run-dir", str(run), "--comparison-receipt", str(evidence)])
     assert (
@@ -262,3 +265,75 @@ def test_adjudicate_infeasible_screening_without_overwriting_initial_yield(
     with pytest.raises(ValueError, match="frozen"):
         cli.main([*args, "--collision-resolutions", str(path)])
     assert (run / "review/receipt.json").read_bytes() == packet
+
+
+def test_all_formats_five_eligible_preserves_yield_without_review(
+    tmp_path, prepared_batches
+):
+    cli, prepare, ingest, code, carried, _ = prepared_batches
+    run = tmp_path / "five"
+    prepare(run)
+    batch = pl.read_ndjson(run / "requests.jsonl").filter(pl.col("code") == code)
+    keep = {group["example_id"][0] for group in batch.partition_by("format")}
+    keep.add(batch.filter(pl.col("format") == "short_phrase")["example_id"][1])
+    ingest(
+        run,
+        [
+            f"realistic example {n}" if eid in keep else "?!"
+            for n, eid in enumerate(batch["example_id"])
+        ],
+    )
+    ingest(run, [f"another establishment {n}" for n in range(25)], batch=carried)
+    with pytest.raises(ValueError, match=f"{code}.*5 eligible.*6 required"):
+        cli.main(["sample", "--run-dir", str(run)])
+    yield_table = pl.read_csv(run / "screening/yield.csv", infer_schema=False)
+    by_format = yield_table.filter(pl.col("code") == code).unique("format")
+    assert set(by_format["format"]) == set(FORMATS)
+    assert by_format["eligible"].cast(pl.Int64).sum() == 5
+    assert not (run / "review").exists()
+
+
+def test_third_attempt_excludes_first_packet_even_when_second_omits_text(
+    tmp_path, prepared_batches
+):
+    from labor_market_embeddings.synthetic_naics.review import REVIEW_SEED
+
+    cli, prepare, ingest, code, other, _ = prepared_batches
+    runs = [tmp_path / str(n) for n in (1, 2, 3)]
+    old_text = None
+    for n, run in enumerate(runs):
+        extra = (
+            ["--previous-run", str(runs[n - 1]), "--replace-codes", f"{code},{other}"]
+            if n
+            else []
+        )
+        prepare(run, *extra)
+        batch = pl.read_ndjson(run / "requests.jsonl").filter(pl.col("code") == code)
+        descriptions = [f"shop produces family {n} product {s}" for s in batch["slot"]]
+        if n == 2:
+            # Put the old wording in a slot the seed would otherwise select.
+            nominal = batch.with_columns(
+                pl.lit(True).alias("mechanically_eligible"),
+                pl.Series("normalized_text", descriptions),
+            )
+            target = draw_review_sample(
+                nominal, seed=REVIEW_SEED, prior_reviewed_texts=set()
+            )["example_id"][0]
+            descriptions[batch["example_id"].to_list().index(target)] = old_text
+        ingest(run, descriptions)
+        ingest(
+            run,
+            [f"office performs service {n} number {s}" for s in range(25)],
+            batch=other,
+        )
+        cli.main(["sample", "--run-dir", str(run)])
+        key, screened = cli.verified_review(run)
+        selected = key.join(screened, on="example_id").filter(pl.col("code") == code)
+        if n == 0:
+            old_text = selected["description"][0]
+        else:
+            assert old_text not in selected["description"]
+        if n == 2:
+            assert screened.filter(
+                (pl.col("description") == old_text) & pl.col("active")
+            )["mechanically_eligible"].item()

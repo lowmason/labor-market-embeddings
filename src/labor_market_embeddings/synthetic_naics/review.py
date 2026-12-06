@@ -33,7 +33,11 @@ def draw_review_sample(
         for fmt in (*FORMATS, None, None):
             options = [r for r in pool if fmt is None or r["format"] == fmt]
             if not options:
-                raise ValueError(f"{code}: missing {fmt or 'six eligible examples'}")
+                if fmt is None:
+                    raise ValueError(
+                        f"{code}: {len(selected)} eligible examples, 6 required"
+                    )
+                raise ValueError(f"{code}: missing {fmt}")
             row = min(
                 options,
                 key=lambda r: (

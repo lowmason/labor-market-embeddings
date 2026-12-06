@@ -534,17 +534,18 @@ def _sample(args):
             json.loads(args.comparison_receipt.read_bytes()),
             role_table_sha256=role_digest,
         )
-        comparison_dir = (
-            run / "index-comparison-revisions" / revision
-            if revision
-            else run / "index-comparison"
-        )
-        comparison_dir.parent.mkdir(exist_ok=True)
-        _artifact_set(
-            comparison_dir,
-            screening_hash,
-            {"index_comparison.json": _json(evidence)},
-        )
+        if evidence["status"] != "unavailable":
+            comparison_dir = (
+                run / "index-comparison-revisions" / revision
+                if revision
+                else run / "index-comparison"
+            )
+            comparison_dir.parent.mkdir(exist_ok=True)
+            _artifact_set(
+                comparison_dir,
+                screening_hash,
+                {"index_comparison.json": _json(evidence)},
+            )
     key = draw_review_sample(
         screened, seed=REVIEW_SEED, prior_reviewed_texts=_prior_texts(chain[:-1])
     )
