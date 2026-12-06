@@ -141,19 +141,19 @@ def test_ingest_rejects_incomplete_or_foreign_batch(design, tmp_path, monkeypatc
     settings = tmp_path / "settings.json"
     settings.write_text('{"temperature": 0.7}')
 
-    def ingest(records):
+    def ingest(records, destination=run, model="model-1"):
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
         cli.main(
             [
                 "ingest",
                 "--run-dir",
-                str(run),
+                str(destination),
                 "--batch-id",
                 CODES[0],
                 "--responses",
                 str(path),
                 "--model-version",
-                "model-1",
+                model,
                 "--generation-config",
                 str(settings),
             ]
@@ -201,6 +201,15 @@ def test_ingest_rejects_incomplete_or_foreign_batch(design, tmp_path, monkeypatc
     assert set(updated.filter(pl.col("code") == CODES[1])["example_id"]).isdisjoint(
         requests["example_id"]
     )
+    assert (revised / "batches" / CODES[0] / "receipt.json").read_bytes() == receipt
+    ingest(rows, revised)
+    with pytest.raises(ValueError):
+        ingest([dict(rows[0], description="changed")] + rows[1:], revised)
+    with pytest.raises(ValueError):
+        ingest(rows, revised, model="model-2")
+    settings.write_text('{"temperature": 0}')
+    with pytest.raises(ValueError):
+        ingest(rows, revised)
     assert (revised / "batches" / CODES[0] / "receipt.json").read_bytes() == receipt
 
 
@@ -271,3 +280,91 @@ def test_receipt_tracks_origin_of_replaced_and_carried_batches(
     assert {code: b["origin_attempt"] for code, b in batches.items()} == {
         code: (2 if code == CODES[0] else 1) for code in CODES
     }
+
+
+def test_exact_format_quota_per_code(design):
+    config, refs = design
+    requests = build_requests(refs, config, pilot_id="fixture", attempt=1)
+    for batch in requests.partition_by("code"):
+        assert Counter(batch["format"]) == {
+            "short_phrase": 8,
+            "compact_description": 9,
+            "owner_style": 5,
+            "close_code": 3,
+        }
+
+
+def test_revision_rejects_carried_design_and_quota_drift(design, tmp_path, monkeypatch):
+    import copy
+
+    from labor_market_embeddings.synthetic_naics import generate
+
+    original, refs = design
+    monkeypatch.setattr(cli, "load_eligible_inputs", lambda *args: refs)
+    cfg = tmp_path / "config"
+    base = [
+        "prepare",
+        "--descriptions",
+        "d",
+        "--index",
+        "i",
+        "--roles",
+        "r",
+        "--config",
+        str(cfg),
+    ]
+    first = tmp_path / "first"
+    revised = tmp_path / "revised"
+    cfg.write_text(json.dumps(original))
+    cli.main([*base, "--run-dir", str(first)])
+    command = [
+        *base,
+        "--run-dir",
+        str(revised),
+        "--previous-run",
+        str(first),
+        "--replace-codes",
+        CODES[0],
+    ]
+    for change in ("activity", "rationale", "revision", "pins"):
+        changed = copy.deepcopy(original)
+        if change == "activity":
+            activities = changed["cohort"][CODES[1]]["activities"]
+            activities[next(iter(activities))] += " Changed."
+        elif change == "rationale":
+            changed["cohort"][CODES[1]]["rationale"] = "changed rationale"
+        elif change == "revision":
+            changed["prompt_revision"] = "global-v2"
+        else:
+            changed["sources"]["index_roles"]["sha256"] = "0" * 64
+        cfg.write_text(json.dumps(changed))
+        with pytest.raises(ValueError):
+            cli.main(command)
+        assert not revised.exists()
+    changed = copy.deepcopy(original)
+    changed["cohort"][CODES[0]].update(
+        prompt_revision="v2", prompt_guidance="Use the sales channel."
+    )
+    cfg.write_text(json.dumps(changed))
+    with monkeypatch.context() as m:
+        m.setattr(
+            generate,
+            "FORMATS",
+            tuple(
+                (
+                    name,
+                    count + {"short_phrase": 1, "compact_description": -1}.get(name, 0),
+                    instruction,
+                )
+                for name, count, instruction in generate.FORMATS
+            ),
+        )
+        with pytest.raises(ValueError):
+            cli.main([*command[:-1], ",".join(CODES)])
+    cli.main(command)
+    assert (
+        json.loads((revised / "receipt.json").read_bytes())["batches"][CODES[0]][
+            "prompt_revision"
+        ]
+        == "v2"
+    )

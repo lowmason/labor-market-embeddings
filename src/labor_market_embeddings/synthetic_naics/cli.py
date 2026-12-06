@@ -54,6 +54,38 @@ def _requests(run):
     return receipt, pl.read_ndjson(data, infer_schema_length=None), _hash(receipt_bytes)
 
 
+def _check_revision(config, prior_config, replaced, requests, previous):
+    if config["sources"] != prior_config["sources"]:
+        raise ValueError("Revision changed pinned sources")
+    quota_columns = ["code", "format"]
+
+    def quotas(frame):
+        return frame.group_by(quota_columns).len().sort(quota_columns)
+
+    if not quotas(requests).equals(quotas(previous)):
+        raise ValueError("Revision changed per-code format quotas")
+    def effective_plan(design, code):
+        return {"prompt_revision": design["prompt_revision"], **design["cohort"][code]}
+
+    for code in config["cohort"].keys() - replaced:
+        if effective_plan(config, code) != effective_plan(prior_config, code):
+            raise ValueError(f"Revision changed the carried design for {code}")
+
+    def carried(frame):
+        return (
+            frame.filter(~pl.col("code").is_in(replaced))
+            .drop("example_id")
+            .sort("code", "slot")
+        )
+
+    if not carried(requests).equals(carried(previous)):
+        raise ValueError("Revision changed frozen carried prompts or assignments")
+
+
+def _origin_parent(batch_record, prepare_hash):
+    return batch_record.get("origin_prepare_sha256", prepare_hash)
+
+
 def _prepare(args):
     config = json.loads(args.config.read_bytes())
     pilot_id = config["pilot_id"]
@@ -79,6 +111,10 @@ def _prepare(args):
     references = load_eligible_inputs(args.descriptions, args.index, args.roles, config)
     requests = build_requests(references, config, pilot_id=pilot_id, attempt=attempt)
     if prior:
+        prior_config = json.loads(
+            _verified(prior, "config.json", receipt["config_sha256"])
+        )
+        _check_revision(config, prior_config, replace, requests, previous)
         requests = pl.concat(
             [
                 requests.filter(pl.col("code").is_in(replace)),
@@ -102,9 +138,18 @@ def _prepare(args):
                 "example_ids": batch["example_id"].to_list(),
                 "prompt_revision": batch["prompt_revision"][0],
             }
+            if code not in replace:
+                batches[code]["origin_prepare_sha256"] = _origin_parent(
+                    receipt["batches"][code], previous_hash
+                )
             if prior and code not in replace and (prior / "batches" / code).is_dir():
                 source = prior / "batches" / code
                 frozen = json.loads((source / "receipt.json").read_bytes())
+                if (
+                    frozen["parent_receipt_sha256"]
+                    != batches[code]["origin_prepare_sha256"]
+                ):
+                    raise ValueError(f"Prior batch parent mismatch for {code}")
                 if frozen["request_subset_sha256"] != _hash(
                     batch.write_ndjson().encode()
                 ):
@@ -164,7 +209,9 @@ def _ingest(args):
             _json(
                 {
                     "schema_version": 1,
-                    "parent_receipt_sha256": parent_hash,
+                    "parent_receipt_sha256": _origin_parent(
+                        receipt["batches"][code], parent_hash
+                    ),
                     "origin_attempt": receipt["batches"][code]["origin_attempt"],
                     "batch_id": code,
                     "prompt_revision": batch["prompt_revision"][0],
