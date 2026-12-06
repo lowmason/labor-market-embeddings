@@ -1,6 +1,6 @@
 # Synthetic 2022 NAICS wave 1 requalification findings
 
-**Held before request export.** Independent auditor `rq_design_auditor` approved the tour-operator design and held the bottled-water design because one contrast lacked support in the frozen eligible Census projection. The hold applies to the full 50-slot cohort. The original wave 1 stop remains authoritative, and wave 2 remains closed. [Requalification spec](synthetic-naics-2022-wave-1-requalification.md)
+**Held before request export.** Independent auditor `rq_design_auditor` approved the tour-operator design and held the bottled-water design because one contrast lacked support in the frozen eligible Census projection. The hold applies to the full 50-slot cohort. The original wave 1 stop remains authoritative, and wave 2 remains closed. [Requalification spec](completed/synthetic-naics-2022-wave-1-requalification.md)
 
 ## Design audit
 
@@ -17,7 +17,7 @@ For `561520`, the auditor approved a single-activity exception for assembling co
 | `561520` | `561599` | Assembling a tour versus providing stand-alone arrangements or reservations | 1684, 1687 | Supported |
 | `561520` | `487110` | Assembling a tour with additional travel services versus providing a scenic land ride | 1283, 1684 | Supported |
 
-Descriptions and Index refer to the eligible excerpts from the two 2022 Census workbooks identified in the spec. A water single-activity exception would require explicit user approval and a new independent audit. [Activity design and audit rule](synthetic-naics-2022-wave-1-requalification.md#activity-designs)
+Descriptions and Index refer to the eligible excerpts from the two 2022 Census workbooks identified in the spec. A water single-activity exception would require explicit user approval and a new independent audit. [Activity design and audit rule](completed/synthetic-naics-2022-wave-1-requalification.md#activity-designs)
 
 ## Cohort and release disposition
 

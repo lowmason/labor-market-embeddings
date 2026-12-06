@@ -32,3 +32,10 @@ Differences from the design:
 - Deviation (Task 4): The isolated runner uses the pinned upstream method with digest-verified local incumbent Parquets and emits a counts-only envelope. Source: plan, Task 4.
 - The approved stop left a verified partial corpus of 2,486 descriptions and a clear Census comparison. Source: specs/synthetic-naics-2022-scale-findings.md.
 - Deferred: 1 item. Source: specs/deferred_items.md, § 4-synthetic-naics-2022-pairs.
+
+## 5-synthetic-naics-2022-wave-1-requalification — 2026-12-06
+Plan: specs/plans/completed/5-synthetic-naics-2022-wave-1-requalification.md · Spec: specs/completed/synthetic-naics-2022-wave-1-requalification.md (retired)
+
+- The independent audit confirmed both bottled-water activities and the tour exception. The frozen eligible Census evidence fell short on the flavored-still-water contrast, so the cohort held before request export. Source: specs/synthetic-naics-2022-wave-1-requalification-findings.md.
+- Deviation (Task 5): Ran the same pytest suite with the worktree's Python 3.12 virtual environment because the default uv cache was write-restricted. All 390 tests passed.
+- The original scale backlog item remains open. Source: specs/deferred_items.md, § 4-synthetic-naics-2022-pairs.

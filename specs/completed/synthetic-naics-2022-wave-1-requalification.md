@@ -1,12 +1,14 @@
 # Targeted synthetic 2022 NAICS wave 1 requalification
 
-Wave 1 stopped after both authorized repair rounds. Its initial screen retained 2,499 of 2,500 requests and reviewers assigned the exact label to 2,390 of the 2,499 eligible descriptions. The final snapshot admitted 2,486 rows across 100 codes, but the activity audits for `312112` and `561520` remained open. The approved approach is to requalify those two codes with 50 fresh requests in a continuation of the scale run. A full opening-wave rerun would repeat the review of 98 codes whose activity audits cleared. [Scale findings](synthetic-naics-2022-scale-findings.md)
+**Status: COMPLETE (2026-12-06)** — Plan 5 recorded a pre-generation audit hold. [Requalification findings](../synthetic-naics-2022-wave-1-requalification-findings.md)
 
-The scale target remains 25,300 synthetic descriptions. The 50 requests compete only for the two codes’ existing slots. Model fitting, embedding generation, ITA evaluation, dataset publication, and generation for waves 2–11 are outside this requalification. The continuation follows the approved scale plan wherever this spec gives no new rule. [Scale plan](plans/completed/4-synthetic-naics-2022-pairs.md)
+Wave 1 stopped after both authorized repair rounds. Its initial screen retained 2,499 of 2,500 requests and reviewers assigned the exact label to 2,390 of the 2,499 eligible descriptions. The final snapshot admitted 2,486 rows across 100 codes, but the activity audits for `312112` and `561520` remained open. The approved approach is to requalify those two codes with 50 fresh requests in a continuation of the scale run. A full opening-wave rerun would repeat the review of 98 codes whose activity audits cleared. [Scale findings](../synthetic-naics-2022-scale-findings.md)
+
+The scale target remains 25,300 synthetic descriptions. The 50 requests compete only for the two codes’ existing slots. Model fitting, embedding generation, ITA evaluation, dataset publication, and generation for waves 2–11 are outside this requalification. The continuation follows the approved scale plan wherever this spec gives no new rule. [Scale plan](../plans/completed/4-synthetic-naics-2022-pairs.md)
 
 ## Activity designs
 
-Use the scale run’s frozen eligible 2022 Census projection. The descriptions and eligible index entries supply generation grounding. Use the Census Manual to verify classification boundaries. Generation and review handoffs use the existing role and text restrictions, including NY DBE aggregate style guidance and the exclusion of protected Census phrases, benchmarks, and firm-authored text. [Parent design](completed/synthetic-naics-2022-pairs.md)
+Use the scale run’s frozen eligible 2022 Census projection. The descriptions and eligible index entries supply generation grounding. Use the Census Manual to verify classification boundaries. Generation and review handoffs use the existing role and text restrictions, including NY DBE aggregate style guidance and the exclusion of protected Census phrases, benchmarks, and firm-authored text. [Parent design](synthetic-naics-2022-pairs.md)
 
 In the tables below, **Descriptions** means `2022_NAICS_Descriptions.xlsx`, sheet `2022_NAICS_Descriptions`, and **Index** means `2022_NAICS_Index_File.xlsx`, sheet `2022NAICS`. [Census workbook directory](https://www.census.gov/naics/)
 
