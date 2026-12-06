@@ -15,7 +15,6 @@ from .scale_requalification import (
     _ContinuationLedger,
     _owned_path,
     _release_lineage,
-    _separate_roots,
     _verified_node,
 )
 from .scale_resume import _check_output_paths, open_resumed
@@ -23,6 +22,8 @@ from .scale_review import _identity, read_review_history
 
 TARGETS = ("481212", "561320")
 COHORT = "w003-r1-initial"
+WAVE4_DESIGN_SHA256 = "6a86bc495dd789336888127b41523089d669351a98a90e900efc69c5eeffe02d"
+COHORT_DIRECTORY = Path("scale-2022-wave3-requalification/cohort")
 AUDIT = f"design-audits/{COHORT}"
 STOP = "w003-r3-repair"
 PINS = {
@@ -281,9 +282,22 @@ def _cohort_nodes(ledger, inputs, *, verify):
     return node(f"requests/{COHORT}", *_cohort_contents(ledger, _hash(_json(audit))))
 
 
+def _require_cohort_root(parent_root, run):
+    expected = parent_root.resolve().parent / COHORT_DIRECTORY
+    if (
+        run.resolve() != expected
+        or run.name != COHORT_DIRECTORY.name
+        or run.is_symlink()
+        or run.parent.is_symlink()
+    ):
+        raise ValueError(
+            "Wave 3 requalification requires its canonical cohort directory"
+        )
+
+
 def prepare_cohort(parent_root: Path, run: Path):
     """Create the immutable child root and export precisely one audited two-code cohort."""
-    _separate_roots(parent_root, run)
+    _require_cohort_root(parent_root, run)
     if run.exists():
         binding = json.loads(_owned_path(run, "receipt.json").read_bytes())
         if binding.get("parent_dir") != str(parent_root.resolve()):
@@ -323,7 +337,7 @@ def open_cohort(run: Path):
     ):
         raise ValueError("Invalid or swapped wave 3 cohort binding")
     parent_root = Path(binding["parent_dir"])
-    _separate_roots(parent_root, run)
+    _require_cohort_root(parent_root, run)
     inputs = _read_preflight(run, binding["preflight_sha256"])
     ledger = _new_ledger(run, binding, _verified_parent(parent_root), inputs)
     _cohort_nodes(ledger, inputs, verify=True)

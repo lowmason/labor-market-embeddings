@@ -5,6 +5,7 @@ import re
 import shutil
 from copy import deepcopy
 from hashlib import sha256
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -2739,7 +2740,7 @@ def test_wave3_fictional_child_uses_full_history_and_standard_review(
     from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
 
     parent = wave3_fictional_parent(tmp_path, monkeypatch)
-    child = tmp_path / "continuation" / "cohort"
+    child = tmp_path / "scale-2022-wave3-requalification" / "cohort"
     wave3_fictional_preflight(child.parent, parent, monkeypatch)
     scale_cli.main(
         ["wave3-cohort", "--parent-run-dir", str(parent.root), "--run-dir", str(child)]
@@ -2754,6 +2755,17 @@ def test_wave3_fictional_child_uses_full_history_and_standard_review(
                 str(child),
             ]
         )
+    alias = child.with_name("cohort-retry")
+    with pytest.raises(ValueError, match="canonical"):
+        w3.prepare_cohort(parent.root, alias)
+    assert not alias.exists()
+    shutil.copytree(child, alias)
+    binding = json.loads((alias / "receipt.json").read_bytes())
+    (alias / "receipt.json").write_bytes(
+        _json({**binding, "run_dir": str(alias.resolve())})
+    )
+    with pytest.raises(ValueError, match="canonical"):
+        scale_cli.open_ledger(alias)
     ledger = scale_cli.open_ledger(child)
     req = ledger._verify(f"requests/{w3.COHORT}")[0]
     assert req["attempted"] == 50
@@ -2782,6 +2794,12 @@ def verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch):
     from labor_market_embeddings.synthetic_naics.scale_resume import WAVE3_PROOF
 
     parent = ledger.parent
+    monkeypatch.setattr(
+        w3,
+        "WAVE4_DESIGN_SHA256",
+        _hash(_json(parent._design(4, resume_design(parent, 4)))),
+        raising=False,
+    )
     pins = w3.PINS
     operator = ledger.root.parent / "operator"
     historical = operator / "historical" / "reproduction.json"
@@ -2946,6 +2964,7 @@ def verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch):
             == parent.manifest.filter(pl.col("wave") == 4)["code"].to_list()
         )
         assert rec["attempted"] == 25 * len(rec["manifest_order"])
+    check_wave4_batch_consumers(run, operator)
     check_rewritten_wave4_cache(run, operator / "wave-design.json")
     dispatch = scale_cli.open_ledger(run)
     assert dispatch.opening.screen.filter(pl.col("active"))[
@@ -3115,3 +3134,88 @@ def test_wave3_screen_wire_is_stable_across_input_column_order():
         first.filter(pl.col("origin") == "wave3_fresh").write_ndjson()
         == other.filter(pl.col("origin") == "wave3_fresh").write_ndjson()
     )
+
+
+def check_wave4_batch_consumers(run, operator):
+    """All ordinary consumers reject tampering before handing out a row or saving a response."""
+    ledger = scale_cli.open_ledger(run)
+    cache = run / "requests/w004-r1-initial"
+    receipt = cache / "receipt.json"
+    original = receipt.read_bytes()
+    code = json.loads(original)["manifest_order"][0]
+    batch = f"w004-r1-initial.{code}"
+    batch_file = cache / f"{code}.jsonl"
+    design_file = cache / "design.json"
+    batch_bytes = batch_file.read_bytes()
+    design_bytes = design_file.read_bytes()
+    requests = ledger.read_batch(batch)[0]
+    replies = [
+        {
+            "example_id": eid,
+            "response_status": "generated",
+            "description": f"Fictional wave four row {eid}",
+        }
+        for eid in requests["example_id"]
+    ]
+    responses = write_lines(operator / "fixture-responses.jsonl", replies)
+    settings = operator / "fixture-generator.json"
+    settings.write_bytes(_json({"worker_id": "fictional-generator"}))
+    for corruption in ("payload", "missing_evidence", "design"):
+        record = json.loads(original)
+        try:
+            if corruption == "payload":
+                forged = pl.read_ndjson(batch_bytes).with_columns(
+                    pl.lit("Forged prompt").alias("prompt")
+                )
+                batch_file.write_bytes(forged.write_ndjson().encode())
+                record["files"][batch_file.name] = _hash(batch_file.read_bytes())
+            elif corruption == "missing_evidence":
+                del record["review_evidence"]
+            else:
+                plan = json.loads(design_bytes)
+                plan[code]["prompt_guidance"] = "Fictional replacement design"
+                design_file.write_bytes(_json(plan))
+                record["files"][design_file.name] = _hash(design_file.read_bytes())
+            receipt.write_bytes(_json(record))
+            with pytest.raises(ValueError, match="[Dd]igest|design|qualification"):
+                ledger.read_batch(batch)
+            with pytest.raises(ValueError, match="[Dd]igest|design|qualification"):
+                scale_cli.main(
+                    [
+                        "ingest",
+                        "--run-dir",
+                        str(run),
+                        "--batch-id",
+                        batch,
+                        "--responses",
+                        str(responses),
+                        "--generation-config",
+                        str(settings),
+                        "--model-version",
+                        "fixture",
+                    ]
+                )
+            assert not (run / "responses" / batch).exists()
+        finally:
+            batch_file.write_bytes(batch_bytes)
+            design_file.write_bytes(design_bytes)
+            receipt.write_bytes(original)
+    published_proof = Path(
+        json.loads((run / "receipt.json").read_bytes())["qualification"]
+    )
+    comparison = published_proof.parent / "comparison.json"
+    saved = comparison.rename(operator / "temporarily-missing-comparison.json")
+    try:
+        with pytest.raises((FileNotFoundError, ValueError)):
+            ledger.read_batch(batch)
+        with pytest.raises((FileNotFoundError, ValueError)):
+            ledger.ingest(
+                batch,
+                responses.read_bytes(),
+                "fixture",
+                {"worker_id": "fictional-generator"},
+            )
+        assert not (run / "responses" / batch).exists()
+    finally:
+        saved.rename(comparison)
+    assert ledger.read_batch(batch)[0].equals(requests)

@@ -5,7 +5,9 @@ import json
 import os
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -271,6 +273,7 @@ def open_resumed(run: Path) -> ScaleLedger:
 
 
 WAVE3_PROOF = "opening/w003-requalified/receipt.json"
+_VERIFIED_DISPATCH = ContextVar("verified_wave3_dispatch", default=None)
 
 
 @contextmanager
@@ -416,12 +419,29 @@ class Wave3Dispatch(ScaleLedger):
         self.binding = binding
         self.opening = Wave3Opening(snapshot, binding["expected_sha256"])
 
+    @contextmanager
+    def _current_dispatch(self):
+        if _VERIFIED_DISPATCH.get() is self and self._source_locks_held:
+            yield self
+            return
+        with verified_wave3_dispatch(self.root) as current:
+            if current.prepare_sha256 != self.prepare_sha256:
+                raise ValueError("Dispatch binding differs from the opened ledger")
+            yield current
+
     def requests(
         self, wave, round_no, tranche, design, *, require_prior_qualification=True
     ):
-        _verified(self.root, "receipt.json", self.prepare_sha256)
-        with verified_wave3_dispatch(self.root) as current:
+        with self._current_dispatch() as current:
             return current._qualified_requests(wave, round_no, tranche, design)
+
+    def read_batch(self, batch_id):
+        with self._current_dispatch() as current:
+            return ScaleLedger.read_batch(current, batch_id)
+
+    def ingest(self, batch_id, raw, model_version, settings):
+        with self._current_dispatch() as current:
+            return ScaleLedger.ingest(current, batch_id, raw, model_version, settings)
 
     def _qualified_requests(self, wave, round_no, tranche, design):
         if (wave, round_no, tranche) != (4, 1, "initial"):
@@ -442,10 +462,39 @@ class Wave3Dispatch(ScaleLedger):
         return result
 
     def _design(self, wave, supplied):
+        from .scale_wave3 import WAVE4_DESIGN_SHA256
+
         checked = super()._design(wave, supplied)
+        if wave != 4 or _hash(_json(checked)) != WAVE4_DESIGN_SHA256:
+            raise ValueError("Wave 4 requires its approved manifest design")
         return {
             c: checked[c] for c in self.manifest.filter(pl.col("wave") == wave)["code"]
         }
+
+    @cached_property
+    def _wave4_request_sha256(self):
+        from .scale_wave3 import WAVE4_DESIGN_SHA256
+
+        key = "requests/w004-r1-initial"
+        directory = _owned_path(self.root, key)
+        design = json.loads(_verified(directory, "design.json", WAVE4_DESIGN_SHA256))
+        receipt = self._replay_request(key, 4, 1, "initial", self._design(4, design))
+        # One rendering establishes the immutable expected hash for every batch.
+        # The shared verifier still checks current receipt and payload bytes on each read.
+        return _hash(_json(receipt))
+
+    def _verify(self, key, expected=None, *, seen=None):
+        if key.startswith("requests/"):
+            if key != "requests/w004-r1-initial":
+                raise ValueError(
+                    "Wave 3 qualification releases only the wave 4 initial dispatch"
+                )
+            if expected is not None and expected != self._wave4_request_sha256:
+                raise ValueError(
+                    "Parent digest differs from the canonical wave 4 request"
+                )
+            expected = self._wave4_request_sha256
+        return super()._verify(key, expected, seen=seen)
 
     def _request_contents(
         self, name, wave, round_no, tranche, cohort, slots, parents, state
@@ -523,7 +572,14 @@ def verified_wave3_dispatch(run):
         raise ValueError("Invalid wave 3 dispatch binding")
     _verified(run, WAVE3_PROOF, binding["expected_sha256"])
     with _locked_wave3_sources(run, binding):
-        yield Wave3Dispatch(run, binding, _wave3_snapshot(run, binding))
+        ledger = Wave3Dispatch(run, binding, _wave3_snapshot(run, binding))
+        ledger._source_locks_held = True
+        token = _VERIFIED_DISPATCH.set(ledger)
+        try:
+            yield ledger
+        finally:
+            ledger._source_locks_held = False
+            _VERIFIED_DISPATCH.reset(token)
 
 
 def open_wave3_dispatch(run):

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -173,21 +174,26 @@ def open_ledger(run: Path) -> ScaleLedger:
     return ScaleLedger(run, prepared, review_state)
 
 
-def _requests(args):
-    run = args.run_dir
-    request = (
-        args.wave,
-        args.round,
-        args.tranche,
-        json.loads(args.design.read_bytes()),
-    )
+@contextmanager
+def _batch_ledger(run):
     if json.loads((run / "receipt.json").read_bytes()).get("stage") == "wave3-dispatch":
         from .scale_resume import verified_wave3_dispatch
 
         with verified_wave3_dispatch(run) as ledger:
-            receipt = ledger._qualified_requests(*request)
+            yield ledger
     else:
-        receipt = open_ledger(run).requests(*request, require_prior_qualification=True)
+        yield open_ledger(run)
+
+
+def _requests(args):
+    with _batch_ledger(args.run_dir) as ledger:
+        receipt = ledger.requests(
+            args.wave,
+            args.round,
+            args.tranche,
+            json.loads(args.design.read_bytes()),
+            require_prior_qualification=True,
+        )
     batches = receipt["batches"]
     if "manifest_order" in receipt:
         ordered = {code: batch for batch, code in batches.items()}
@@ -196,12 +202,13 @@ def _requests(args):
 
 
 def _ingest(args):
-    open_ledger(args.run_dir).ingest(
-        args.batch_id,
-        args.responses.read_bytes(),
-        args.model_version,
-        json.loads(args.generation_config.read_bytes()),
-    )
+    with _batch_ledger(args.run_dir) as ledger:
+        ledger.ingest(
+            args.batch_id,
+            args.responses.read_bytes(),
+            args.model_version,
+            json.loads(args.generation_config.read_bytes()),
+        )
 
 
 def _screen(args):
