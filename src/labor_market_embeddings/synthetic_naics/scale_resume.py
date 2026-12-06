@@ -1,8 +1,10 @@
 """Resume the ordinary scale ledger from one independently verified opening wave."""
 
+import fcntl
 import json
+import os
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,6 +32,8 @@ OPENING = "opening/w001-requalified/receipt.json"
 
 class Opening:
     """Read-only evidence reconstructed while the stopped and requalified roots are locked."""
+
+    wave = 1
 
     def __init__(self, snapshot, report, digest):
         ledger, _, _, corpus, _ = snapshot
@@ -264,3 +268,264 @@ def open_resumed(run: Path) -> ScaleLedger:
             _hash(raw),
         )
         return ResumedLedger(run, prepared, opening, binding)
+
+
+WAVE3_PROOF = "opening/w003-requalified/receipt.json"
+
+
+@contextmanager
+def _locked_wave3_sources(run, binding):
+    from .scale_wave3 import _read_preflight
+
+    child = Path(binding["continuation_dir"])
+    sources = json.loads(_read_preflight(child)["source-fingerprints.json"])
+    roots = {child.resolve(), *(Path(root).resolve() for root in sources["roots"])}
+    with ExitStack() as stack:
+        for root in sorted(roots):
+            _separate_roots(root, run)
+            descriptor = os.open(root, os.O_RDONLY)
+            stack.callback(os.close, descriptor)
+            fcntl.flock(descriptor, fcntl.LOCK_SH)
+        yield
+
+
+def _wave3_snapshot(run, binding):
+    from .scale_wave3 import open_cohort, verify_fingerprints
+    from .scale_wave3_selection import verified_qualification
+
+    if binding.get("run_dir") != str(run.resolve()):
+        raise ValueError("Wave 3 dispatch belongs to a different output directory")
+    child = Path(binding["continuation_dir"])
+    parent_dir = Path(binding["parent_dir"])
+    _separate_roots(child, run)
+    _separate_roots(parent_dir, run)
+    qualification = Path(binding["qualification"])
+    if qualification.resolve() != qualification or not qualification.is_relative_to(
+        child / "requalifications"
+    ):
+        raise ValueError("Qualification outside its bound continuation")
+    ledger = open_cohort(child)
+    if (
+        ledger.parent.root.resolve() != parent_dir
+        or ledger.prepare_sha256 != binding["cohort_sha256"]
+    ):
+        raise ValueError("Qualification belongs to a different stopped lineage")
+    verify_fingerprints(ledger)
+    corpus, report, history = verified_qualification(
+        ledger, qualification, binding["expected_sha256"]
+    )
+    if report.get("decision") != "pass" or report.get("comparison_status") != "clear":
+        raise ValueError("Wave 3 qualification is held")
+    return ledger, corpus, report, history
+
+
+class Wave3Opening(Opening):
+    wave = 3
+
+    def __init__(self, snapshot, digest):
+        ledger, corpus, report, history = snapshot
+        parent = ledger.parent
+        old = parent.opening
+        self.report = report
+        self.history = deepcopy(history)
+        self.history.evidence = [(WAVE3_PROOF, digest)]
+        self.sequence = max(ledger.parent_history.sequences.values()) + 1
+        last = self.history.qualifications[-1]
+        if last["decision"] != "pass" or set(last["wave_rates"]) != {"1", "2", "3"}:
+            raise ValueError("Missing cumulative wave 3 passing history")
+        self.screen = ledger.read_full_screen()
+        self.incumbents = set(self.screen["example_id"])
+        self.retired = self.incumbents - set(corpus["example_id"])
+        # Keep every historical text for the mechanical screen. Only the ordinary
+        # surviving selection is eligible to carry forward into another assembly.
+        self.screen = self.screen.with_columns(
+            (pl.col("active") & ~pl.col("example_id").is_in(self.retired)).alias(
+                "active"
+            )
+        )
+        self.plans = dict(old.plans)
+        for wave in (2, 3):
+            self.plans.update(parent.read_requests(wave, 1)[0])
+        self.plans.update(ledger.design)
+        self.original_request = old.original_request
+        self.spent = set(old.spent)
+        self.fresh_reviews = old.fresh_reviews | set(
+            history.judged.filter(
+                pl.col("example_id").is_in(
+                    ledger.read_screen(3, 1)[0]["example_id"].to_list()
+                )
+            )["review_id"]
+        )
+        self.request_order = dict(old.request_order)
+        self.source_roots = dict(old.source_roots)
+        for source in (parent, ledger):
+            for name in source._names("requests"):
+                req, sha = source._verify(f"requests/{name}")
+                self.spent.update(
+                    (req["round"], code) for code in req["batches"].values()
+                )
+                reviews = dict(ledger.parent_history.evidence)
+                sequence = (
+                    ledger.parent_history.sequences[name]
+                    if source is parent
+                    else self.sequence
+                )
+                self.request_order[sha] = (
+                    sequence,
+                    max(
+                        (
+                            ledger.parent_history.sequences.get(
+                                Path(k).parent.name, old.sequence
+                            )
+                            for k, d in req["review_evidence"].items()
+                            if reviews.get(k) == d
+                        ),
+                        default=self.sequence - 1 if source is ledger else old.sequence,
+                    ),
+                )
+            for name in source._names("responses"):
+                raw = (source.root / "responses" / name / "receipt.json").read_bytes()
+                self.source_roots[_hash(raw)] = source.root
+
+    def check_coverage(self, code, coverage, selected):
+        from .scale_wave3 import TARGETS as wave3_targets
+
+        super().check_coverage(code, coverage, selected)
+        if code in wave3_targets:
+            counts = Counter(row["activity_id"] for row in selected)
+            coverage["passes"] &= all(
+                counts[a] >= 2 for a in self.plans[code]["activities"]
+            )
+
+
+class Wave3Dispatch(ScaleLedger):
+    """Consume a current, replayed pass at the ordinary request boundary."""
+
+    def __init__(self, run, binding, snapshot):
+        ledger = snapshot[0]
+        super().__init__(
+            run,
+            (
+                ledger.parent.config,
+                ledger.references,
+                ledger.manifest,
+                _hash(_json(binding)),
+            ),
+            review_state,
+        )
+        self.binding = binding
+        self.opening = Wave3Opening(snapshot, binding["expected_sha256"])
+
+    def requests(
+        self, wave, round_no, tranche, design, *, require_prior_qualification=True
+    ):
+        _verified(self.root, "receipt.json", self.prepare_sha256)
+        with verified_wave3_dispatch(self.root) as current:
+            return current._qualified_requests(wave, round_no, tranche, design)
+
+    def _qualified_requests(self, wave, round_no, tranche, design):
+        if (wave, round_no, tranche) != (4, 1, "initial"):
+            raise ValueError(
+                "The wave 3 pass releases only the manifest wave 4 initial dispatch"
+            )
+        result = super().requests(
+            wave, round_no, tranche, design, require_prior_qualification=True
+        )
+        if (
+            result["review_evidence"] != {WAVE3_PROOF: self.binding["expected_sha256"]}
+            or result.get("manifest_order")
+            != self.manifest.filter(pl.col("wave") == wave)["code"].to_list()
+        ):
+            raise ValueError(
+                "Wave 4 request lacks the current manifest and requalification evidence"
+            )
+        return result
+
+    def _design(self, wave, supplied):
+        checked = super()._design(wave, supplied)
+        return {
+            c: checked[c] for c in self.manifest.filter(pl.col("wave") == wave)["code"]
+        }
+
+    def _request_contents(
+        self, name, wave, round_no, tranche, cohort, slots, parents, state
+    ):
+        metadata, files = super()._request_contents(
+            name, wave, round_no, tranche, cohort, slots, parents, state
+        )
+        return {**metadata, "manifest_order": list(cohort)}, files
+
+    def _replay_request(self, key, wave, round_no, tranche, cohort):
+        from .scale_requalification import _verified_node
+
+        metadata, files = self._request_contents(
+            key.split("/")[1],
+            wave,
+            round_no,
+            tranche,
+            cohort,
+            self._initial_slots(cohort),
+            {},
+            self._state(None),
+        )
+        return _verified_node(self, key, metadata, files)
+
+    def _publish_node(self, key, metadata, files):
+        if key.startswith(("assemblies/", "releases/")) and self._names("screens"):
+            raise ValueError(
+                "Later selection requires a new isolated exclusion and comparison"
+            )
+        return super()._publish_node(key, metadata, files)
+
+
+def prepare_wave3_resume(args):
+    run = args.run_dir
+    child = args.continuation_run_dir.resolve()
+    binding = {
+        "schema_version": 1,
+        "stage": "wave3-dispatch",
+        "run_dir": str(run.resolve()),
+        "parent_dir": str(args.parent_run_dir.resolve()),
+        "continuation_dir": str(child),
+        "cohort_sha256": _hash(_owned_path(child, "receipt.json").read_bytes()),
+        "qualification": str(args.qualification.resolve()),
+        "expected_sha256": args.expected_sha256,
+        "files": {WAVE3_PROOF: args.expected_sha256},
+    }
+    _check_output_paths(run)
+    with _locked_wave3_sources(run, binding):
+        _wave3_snapshot(run, binding)
+        run.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=run.parent) as temporary:
+            stage = Path(temporary) / "dispatch"
+            proof = stage / WAVE3_PROOF
+            proof.parent.mkdir(parents=True)
+            proof.write_bytes(
+                _verified(
+                    args.qualification.parent,
+                    args.qualification.name,
+                    args.expected_sha256,
+                )
+            )
+            (stage / "receipt.json").write_bytes(_json(binding))
+            if run.exists() and not (run / "receipt.json").is_file():
+                raise ValueError("Dispatch root already exists without a binding")
+            _publish(stage, run)
+
+
+@contextmanager
+def verified_wave3_dispatch(run):
+    _check_output_paths(run)
+    binding = json.loads((run / "receipt.json").read_bytes())
+    if binding.get("run_dir") != str(run.resolve()):
+        raise ValueError("Wave 3 dispatch belongs to a different output directory")
+    if binding.get("files") != {WAVE3_PROOF: binding["expected_sha256"]}:
+        raise ValueError("Invalid wave 3 dispatch binding")
+    _verified(run, WAVE3_PROOF, binding["expected_sha256"])
+    with _locked_wave3_sources(run, binding):
+        yield Wave3Dispatch(run, binding, _wave3_snapshot(run, binding))
+
+
+def open_wave3_dispatch(run):
+    with verified_wave3_dispatch(run) as ledger:
+        return ledger

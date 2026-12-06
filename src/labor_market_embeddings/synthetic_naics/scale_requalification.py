@@ -100,8 +100,8 @@ def _instance_id(run):
     return value
 
 
-def _read_locked_audit(run):
-    audit = Path(AUDIT)
+def _read_locked_audit(run, key=AUDIT):
+    audit = Path(key)
     receipt_path = _owned_path(run, audit / "receipt.json")
     receipt = json.loads(receipt_path.read_bytes())
     payload = _owned_path(run, audit / "audit.json")
@@ -348,6 +348,12 @@ def _provisional_state(ledger, latest):
 
 
 class _ContinuationLedger(ScaleLedger):
+    wave = 1
+    cohort = COHORT
+    targets = TARGETS
+    audit = AUDIT
+    parent_stop = (1, 3, "repair")
+
     def __init__(
         self, run, prepared, parent, parent_history, parent_screen_sha256, packet
     ):
@@ -376,11 +382,11 @@ class _ContinuationLedger(ScaleLedger):
     def _check_roles(self, pending_key=None, pending_metadata=None, pending_files=None):
         """Validate the complete actor sets, both before publication and on replay."""
         design_auditor = _identity(
-            json.loads(_read_locked_audit(self.root))["auditor_id"]
+            json.loads(_read_locked_audit(self.root, self.audit))["auditor_id"]
         )
         generation = self.planned_generators.copy()
-        for code in TARGETS:
-            key = f"responses/{COHORT}.{code}"
+        for code in self.targets:
+            key = f"responses/{self.cohort}.{code}"
             directory = self.root / key
             if key == pending_key:
                 settings = pending_metadata["generation_config"]
@@ -395,7 +401,7 @@ class _ContinuationLedger(ScaleLedger):
             raise ValueError("Generation must be independent of the design auditor")
         previous = generation.copy()
         for stage, (filename, field) in _ROLE_FILES.items():
-            key = f"{stage}/{COHORT}"
+            key = f"{stage}/{self.cohort}"
             directory = self.root / key
             if key == pending_key:
                 raw = pending_files[filename]
@@ -416,23 +422,29 @@ class _ContinuationLedger(ScaleLedger):
             self._check_roles(key, metadata, files)
         return super()._publish_node(key, metadata, files)
 
+    _screen_histories = staticmethod(screen_requalification)
+
     def _screen_evidence(self, seen):
-        request_key = f"requests/{COHORT}"
+        request_key = f"requests/{self.cohort}"
         request, digest = self._verify(request_key, seen=seen)
         parents, frames = self._response_frames(request_key, request, digest, seen)
         historical, parent_digest = self.parent.read_screen(
-            1, 3, "repair", expected_sha256=self.parent_screen_sha256
+            *self.parent_stop, expected_sha256=self.parent_screen_sha256
         )
-        full = screen_requalification(
+        full = self._screen_histories(
             historical,
             pl.concat(frames, how="diagonal_relaxed"),
             self.references,
             confirmed_ids=self.confirmed_ids,
         )
-        fresh = full.filter(pl.col("origin") == "fresh")
+        fresh = full.filter(
+            pl.col("example_id").is_in(
+                pl.concat(frames, how="diagonal_relaxed")["example_id"].to_list()
+            )
+        )
         counts, reasons = _counts(fresh)
         metadata = {
-            "wave": 1,
+            "wave": self.wave,
             "round": 1,
             "tranche": "initial",
             "sequence": 1,
@@ -454,11 +466,11 @@ class _ContinuationLedger(ScaleLedger):
         return full, metadata, {"screened.jsonl": _dump(fresh)}
 
     def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
-        if _dispatch(wave, round_no, tranche) != COHORT:
+        if _dispatch(wave, round_no, tranche) != self.cohort:
             raise ValueError("Expected the fixed continuation cohort")
         with self._publication_lock():
             _, metadata, files = self._screen_evidence({})
-            return self._publish_node(f"screens/{COHORT}", metadata, files)
+            return self._publish_node(f"screens/{self.cohort}", metadata, files)
 
     def _verify_screen(self, receipt, seen):
         full, metadata, files = self._screen_evidence(seen)
@@ -477,7 +489,7 @@ class _ContinuationLedger(ScaleLedger):
     def read_full_screen(self):
         """Return all original attempts after verifying the frozen fresh projection."""
         seen = {}
-        receipt, _ = super()._verify(f"screens/{COHORT}", seen=seen)
+        receipt, _ = super()._verify(f"screens/{self.cohort}", seen=seen)
         return self._verify_screen(receipt, seen)
 
     def _verify(self, key, expected=None, *, seen=None):
@@ -501,9 +513,9 @@ class _ContinuationLedger(ScaleLedger):
 
     def verify_progress(self):
         for stage in ("screens", *REVIEW_STAGE_FILES):
-            if set(self._names(stage)) - {COHORT}:
+            if set(self._names(stage)) - {self.cohort}:
                 raise ValueError("Unexpected continuation tranche")
-        expected_batches = {f"{COHORT}.{code}" for code in TARGETS}
+        expected_batches = {f"{self.cohort}.{code}" for code in self.targets}
         batches = self._names("responses")
         if set(batches) - expected_batches:
             raise ValueError("Unexpected continuation response batch")
@@ -692,12 +704,12 @@ def freeze_cohort(
         return _publish_cohort(ledger, packet, raw)
 
 
-def score_cohort(fresh: pl.DataFrame, judged: pl.DataFrame) -> dict:
+def score_cohort(fresh: pl.DataFrame, judged: pl.DataFrame, *, targets=TARGETS) -> dict:
     """Measure the fixed cohort. Every eligible ID must have its bound final label."""
     indexed, reviewed = _joined(fresh, judged)
     slots = Counter((r["code"], r["slot"], r["format"]) for r in indexed.values())
     expected = Counter(
-        (code, slot, fmt) for code in TARGETS for slot, fmt in SLOT_FORMAT.items()
+        (code, slot, fmt) for code in targets for slot, fmt in SLOT_FORMAT.items()
     )
     if slots != expected:
         raise ValueError("Expected exactly the frozen 25 slots for each target")
@@ -711,7 +723,7 @@ def score_cohort(fresh: pl.DataFrame, judged: pl.DataFrame) -> dict:
         }
 
     by_code = {}
-    for code in TARGETS:
+    for code in targets:
         rows = [r for r in reviewed.values() if r["code"] == code]
         by_code[code] = {
             "attempted": 25,

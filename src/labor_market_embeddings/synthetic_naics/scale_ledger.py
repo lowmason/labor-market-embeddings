@@ -525,6 +525,14 @@ class ScaleLedger:
             self.manifest, self.references, {**supplied, **carried}, wave=wave
         )
 
+    @staticmethod
+    def _initial_slots(cohort):
+        return [
+            {"code": c, "slot": i, "format": f, "attempt": 1}
+            for c in cohort
+            for i, f in SLOT_FORMAT.items()
+        ]
+
     def _schedule(self, wave, round_no, cohort, latest, state, seen):
         spent = set(self.opening.spent) if self.opening and wave == 1 else set()
         for name in self._names("requests"):
@@ -536,7 +544,7 @@ class ScaleLedger:
         if round_no == 1:
             if wave > state.released_wave or (
                 wave > 1
-                and not (self.opening and wave == 2)
+                and not (self.opening and wave == self.opening.wave + 1)
                 and not (
                     self.root / "screens" / _dispatch(wave - 1, 1, "initial")
                 ).is_dir()
@@ -544,11 +552,7 @@ class ScaleLedger:
                 raise ValueError("Prior wave gate is pending or stopped")
             if any((1, code) in spent for code in cohort):
                 raise ValueError("First-round code already dispatched")
-            return [
-                {"code": c, "slot": i, "format": f, "attempt": 1}
-                for c in cohort
-                for i, f in SLOT_FORMAT.items()
-            ]
+            return self._initial_slots(cohort)
         if not latest:
             raise ValueError("Replacement requires a closed screen")
         key = f"screens/{latest[1]}"
@@ -624,10 +628,7 @@ class ScaleLedger:
         key = f"requests/{name}"
         with self._publication_lock():
             if (self.root / key).exists():
-                receipt, _ = self._verify(key)
-                if receipt["files"]["design.json"] != _hash(_json(cohort)):
-                    raise ValueError("Conflicting frozen design")
-                return receipt
+                return self._replay_request(key, wave, round_no, tranche, cohort)
             if self.opening and set(self._names("requests")) - set(
                 self._names("screens")
             ):
@@ -662,38 +663,51 @@ class ScaleLedger:
                         f"Replacement dispatch is stopped from wave {state.first_stopped_wave}"
                     )
             slots = self._schedule(wave, round_no, cohort, latest, state, seen)
-            frame = freeze_requests(
-                self.references,
-                cohort,
-                pl.DataFrame(slots, infer_schema_length=None),
-                run_id=self.config["run_id"],
-                prompt_revision=self.config["prompt_revision"],
-                style_guidance=self.config["style_guidance"],
+            metadata, files = self._request_contents(
+                name, wave, round_no, tranche, cohort, slots, parents, state
             )
-            sectors = self.manifest.select("code", "sector_code")
-            frame = frame.join(sectors, on="code", maintain_order="left").with_columns(
-                pl.lit(wave).alias("wave"),
-                pl.lit(round_no).alias("round"),
-                pl.lit(tranche).alias("tranche"),
-            )
-            files = {"design.json": _json(cohort), "slots.json": _json(slots)}
-            batches = {}
-            for (code,), batch in frame.partition_by("code", as_dict=True).items():
-                batches[f"{name}.{code}"] = code
-                files[f"{code}.jsonl"] = _dump(batch)
-            return self._publish_node(
-                key,
-                {
-                    "wave": wave,
-                    "round": round_no,
-                    "tranche": tranche,
-                    "batches": batches,
-                    "attempted": frame.height,
-                    "parents": parents,
-                    "review_evidence": dict(state.evidence),
-                },
-                files,
-            )
+            return self._publish_node(key, metadata, files)
+
+    def _replay_request(self, key, wave, round_no, tranche, cohort):
+        receipt, _ = self._verify(key)
+        if receipt["files"]["design.json"] != _hash(_json(cohort)):
+            raise ValueError("Conflicting frozen design")
+        return receipt
+
+    def _request_contents(
+        self, name, wave, round_no, tranche, cohort, slots, parents, state
+    ):
+        frame = freeze_requests(
+            self.references,
+            cohort,
+            pl.DataFrame(slots, infer_schema_length=None),
+            run_id=self.config["run_id"],
+            prompt_revision=self.config["prompt_revision"],
+            style_guidance=self.config["style_guidance"],
+        )
+        sectors = self.manifest.select("code", "sector_code")
+        frame = frame.join(sectors, on="code", maintain_order="left").with_columns(
+            pl.lit(wave).alias("wave"),
+            pl.lit(round_no).alias("round"),
+            pl.lit(tranche).alias("tranche"),
+        )
+        files = {"design.json": _json(cohort), "slots.json": _json(slots)}
+        batches = {}
+        for (code,), batch in frame.partition_by("code", as_dict=True).items():
+            batches[f"{name}.{code}"] = code
+            files[f"{code}.jsonl"] = _dump(batch)
+        return (
+            {
+                "wave": wave,
+                "round": round_no,
+                "tranche": tranche,
+                "batches": batches,
+                "attempted": frame.height,
+                "parents": parents,
+                "review_evidence": dict(state.evidence),
+            },
+            files,
+        )
 
     def ingest(self, batch_id, raw, model_version, settings):
         request, key, digest = self.read_batch(batch_id)

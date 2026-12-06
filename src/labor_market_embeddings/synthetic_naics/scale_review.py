@@ -323,7 +323,7 @@ def _wave_evidence(screened, judged, activities, *, wave, opening=None):
     rounds = defaultdict(int)
     exact = defaultdict(dict)
     for eid, r in indexed.items():
-        if opening is None or r.get("origin") != "fresh":
+        if opening is None or r.get("origin") not in {"fresh", "wave3_fresh"}:
             rows_by_wave[r["wave"]].append(r)
         codes.add(r["code"])
         rounds[r["code"]] = max(rounds[r["code"]], r["round"])
@@ -974,7 +974,9 @@ def _lock_both(stage, path, *, publish_disagreements=True):
 def _designs(stage, screen):
     opening = stage.ledger.opening
     plans = dict(opening.plans) if opening else {}
-    for wave in sorted(set(screen["wave"]) - ({1} if opening else set())):
+    for wave in sorted(
+        set(screen["wave"]) - (set(range(1, opening.wave + 1)) if opening else set())
+    ):
         name = _dispatch(wave, 1, "initial")
         directory = stage.ledger.root / "requests" / name
         # The verified screen chain includes the original request for each wave.

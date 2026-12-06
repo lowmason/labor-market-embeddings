@@ -457,3 +457,28 @@ def test_exhausted_codes_original_wave_controls_replacement_stop(run):  # noqa: 
     assert final["exhausted_semantic_codes"] == [CODES[1]]
     frozen = run.requests(1, 3, "repair", {}, require_prior_qualification=True)
     assert list(frozen["batches"].values()) == [CODES[0]]
+
+
+def test_standard_requests_refuses_unbound_wave3_qualification(tmp_path):
+    root = tmp_path / "copied"
+    root.mkdir()
+    (root / "receipt.json").write_bytes(
+        _json({"stage": "wave3-dispatch", "run_dir": "different child"})
+    )
+    plan = tmp_path / "plan.json"
+    plan.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="different output"):
+        scale_cli.main(
+            [
+                "requests",
+                "--run-dir",
+                str(root),
+                "--wave",
+                "4",
+                "--round",
+                "1",
+                "--design",
+                str(plan),
+            ]
+        )
+    assert not (root / "requests").exists()

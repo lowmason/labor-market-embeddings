@@ -1,6 +1,7 @@
 """Offline continuation contracts using a complete, fictional stopped parent."""
 
 import json
+import re
 import shutil
 from copy import deepcopy
 from hashlib import sha256
@@ -118,7 +119,7 @@ def stopped_parent(tmp_path_factory):
 
 
 def build_stopped_parent(
-    root, *, unresolved=TARGETS, opening_codes=TARGETS, third_wave=()
+    root, *, unresolved=TARGETS, opening_codes=TARGETS, third_wave=(), fourth_wave=()
 ):
     refs = [(c, "definition", f"Fictional definition {c}", definition(c)) for c in DEFS]
     refs.extend(
@@ -150,7 +151,13 @@ def build_stopped_parent(
             {
                 "code": c,
                 "sector_code": "31-33" if c.startswith("31") else c[:2],
-                "wave": 1 if c in opening_codes else 3 if c in third_wave else 2,
+                "wave": 1
+                if c in opening_codes
+                else 3
+                if c in third_wave
+                else 4
+                if c in fourth_wave
+                else 2,
             }
             for c in DEFS
         ]
@@ -2342,7 +2349,7 @@ def finish_resumed_wave(ledger, tmp_path, request, design, collide):
 
 
 def qualify_resumed_tranche(
-    ledger, tmp_path, wave, round_no, tranche, expected_codes=None
+    ledger, tmp_path, wave, round_no, tranche, expected_codes=None, unresolved=()
 ):
     args = (ledger, wave, round_no, tranche)
     export_review(*args)
@@ -2382,7 +2389,7 @@ def qualify_resumed_tranche(
                 "rejected_review_ids": [],
                 "confirmed_activity_ids": sorted({r["activity_id"] for r in rows}),
                 "scope_exception": card["plan"].get("scope_exception"),
-                "diversity_verified": True,
+                "diversity_verified": code not in unresolved,
                 "rationale": "Fictional audit",
                 "boundary_review_ids": [],
                 "corrective_contrasts": [],
@@ -2491,4 +2498,620 @@ def test_resume_repairs_an_earlier_slot_once_in_its_original_wave(tmp_path):
     assert (
         req["example_id"] in repaired["example_id"]
         and prior["example_id"] not in repaired["example_id"]
+    )
+
+
+def test_wave3_fixed_slots_validate_the_audited_family_matrix():
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+
+    plans = {}
+    for code in w3.TARGETS:
+        families = ["first", "second"]
+        activities = ["first"] * 4 + ["second"] * 4
+        activities += ["first"] * 5 + ["second"] * 4
+        activities += ["first"] * 2 + ["second"] * 3
+        activities += ["first", "first", "second"]
+        plans[code] = {
+            "activities": dict.fromkeys(families, "fictional activity"),
+            "contrasts": [
+                {"alternative_code": str(100000 + i), "activity_id": family}
+                for i, family in enumerate(activities[-3:])
+            ],
+            "slots": [
+                {
+                    "slot": slot,
+                    "format": fmt,
+                    "activity_id": family,
+                    **(
+                        {"alternative_code": str(100000 + slot - 23)}
+                        if slot >= 23
+                        else {}
+                    ),
+                }
+                for (slot, fmt), family in zip(
+                    rq.SLOT_FORMAT.items(), activities, strict=True
+                )
+            ],
+        }
+    rows = w3.cohort_slots(plans)
+    assert len(rows) == 50
+    assert {r["attempt"] for r in rows} == {1}
+    plans[w3.TARGETS[1]]["slots"][-1]["activity_id"] = "first"
+    with pytest.raises(ValueError, match="contrast|family"):
+        w3.cohort_slots(plans)
+
+
+def wave3_fictional_parent(root, monkeypatch):
+    """Build the immutable opening pass, wave 2 pass and exact two-code wave 3 stop."""
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+
+    for i, code in enumerate(w3.TARGETS):
+        monkeypatch.setitem(DEFS, code, 2000 + i)
+    first = root / "original"
+    first.mkdir()
+    _, policy = build_stopped_parent(
+        first, third_wave=w3.TARGETS, fourth_wave=("424490", "487110")
+    )
+    opening = root / "opening"
+    rq.prepare_continuation(first, opening, policy=policy)
+    audit = root / "original-audit.json"
+    audit.write_bytes(
+        _json(positive_audit(json.loads((opening / "audit-packet.json").read_bytes())))
+    )
+    rq.freeze_cohort(first, opening, audit, policy=policy)
+    reviewed_child(rq.open_continuation(first, opening, policy=policy))
+    assembly = rq.assemble_requalification(first, opening, policy=policy)
+    counts = root / "counts.json"
+    counts.write_bytes(_json(fixture_comparison(assembly)))
+    proof = rq.publish_qualification(
+        first, opening, comparison_path=counts, policy=policy
+    )
+    policy_file = root / "policy.json"
+    policy_file.write_bytes(_json(policy))
+    run = root / "stopped"
+    scale_cli.main(
+        [
+            "resume",
+            "--run-dir",
+            str(run),
+            "--parent-run-dir",
+            str(first),
+            "--continuation-run-dir",
+            str(opening),
+            "--qualification",
+            str(proof),
+            "--expected-sha256",
+            _hash(proof.read_bytes()),
+            "--policy",
+            str(policy_file),
+        ]
+    )
+    parent = scale_cli.open_ledger(run)
+    for wave, rounds in ((2, 1), (3, 3)):
+        design = resume_design(parent, wave)
+        for n in range(1, rounds + 1):
+            tranche = "initial" if n == 1 else "repair"
+            request = parent.requests(wave, n, tranche, design)
+            fictional_responses(parent, request)
+            parent.screen(wave, n, tranche)
+            decision = qualify_resumed_tranche(
+                parent, root, wave, n, tranche, unresolved=w3.TARGETS
+            )
+        assert decision == ("pass" if wave == 2 else "stop")
+    assembly = publish_local(parent)
+    roles = fictional_queries(assembly)
+    evidence = independent_fictional_comparison(assembly, roles)
+    assert evidence["augmented"]["match_counts"]["validation"] == {
+        "exact": 2,
+        "near_duplicate": 0,
+    }
+    counts.write_bytes(_json(evidence))
+    release = publish_local(parent, report=True, comparison_path=counts)
+    receipt = json.loads((release / "receipt.json").read_bytes())
+    pins = {
+        **{
+            k: receipt[k]
+            for k in (
+                "assembly_sha256",
+                "assembly_receipt_sha256",
+                "comparison_sha256",
+                "prepare_sha256",
+            )
+        },
+        "release_id": release.name,
+        "snapshot_sha256": _hash((release / "receipt.json").read_bytes()),
+        "stop_sha256": _hash(
+            (run / "qualifications" / w3.STOP / "receipt.json").read_bytes()
+        ),
+        "manifest_sha256": _hash((first / "manifest.parquet").read_bytes()),
+        "report_sha256": receipt["files"]["report.json"],
+        "corpus_sha256": receipt["files"]["corpus.parquet"],
+    }
+    monkeypatch.setattr(w3, "PINS", pins)
+    monkeypatch.setattr(
+        w3, "REFERENCES_SHA256", _hash((first / "references.parquet").read_bytes())
+    )
+    with pytest.raises(ValueError, match="gate|stopped"):
+        parent.requests(4, 1, "initial", resume_design(parent, 4))
+    return parent
+
+
+def fictional_responses(ledger, request):
+    for batch, code in request["batches"].items():
+        rows = [
+            {
+                "example_id": eid,
+                "description": f"Fictional activity {code} {eid[:15]}",
+                "response_status": "generated",
+            }
+            for eid in ledger.read_batch(batch)[0]["example_id"]
+        ]
+        ledger.ingest(
+            batch,
+            pl.DataFrame(rows).write_ndjson().encode(),
+            "fixture-model",
+            {"worker_id": "fixture-generator"},
+        )
+
+
+def wave3_fictional_preflight(root, parent, monkeypatch):
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+    from labor_market_embeddings.synthetic_naics.scale_design import validate_design
+
+    operator = root / "operator/preflight"
+    operator.mkdir(parents=True)
+    design = resume_design(parent, 3)
+    for plan in design.values():
+        families = list(plan["activities"])
+        first, second = families
+        slots = (
+            [first] * 4
+            + [second] * 4
+            + [first] * 5
+            + [second] * 4
+            + [first] * 2
+            + [second] * 3
+            + [first, first, second]
+        )
+        for contrast, activity in zip(plan["contrasts"], slots[-3:], strict=True):
+            contrast["activity_id"] = activity
+        plan["slots"] = [
+            {
+                "slot": slot,
+                "format": fmt,
+                "activity_id": family,
+                **({"alternative_code": WATER} if slot >= 23 else {}),
+            }
+            for (slot, fmt), family in zip(rq.SLOT_FORMAT.items(), slots, strict=True)
+        ]
+    normalized = validate_design(
+        parent.manifest.filter(pl.col("code").is_in(w3.TARGETS)),
+        parent.references,
+        design,
+        wave=3,
+    )
+    envelope = {
+        "codes": design,
+        "reference_sha256": w3.REFERENCES_SHA256,
+        "prompt_revision": "fictional-wave-3",
+        "designer_id": "fixture designer",
+    }
+    (operator / "design.json").write_bytes(_json(envelope))
+    (operator / "scale-design.json").write_bytes(_json(normalized))
+    audit = positive_audit(
+        {
+            "design_sha256": _hash(_json(normalized)),
+            "references_sha256": w3.REFERENCES_SHA256,
+            "design": normalized,
+        }
+    )
+    audit["envelope_sha256"] = _hash(_json(envelope))
+    (operator / "design-audit.json").write_bytes(_json(audit))
+    sources = {
+        str(root.parent / n): _hash((root.parent / n).read_bytes())
+        for n in ("counts.json", "policy.json", "original-audit.json")
+    }
+    sources[str(parent.root / "receipt.json")] = parent.prepare_sha256
+    roots = [root.parent / n for n in ("original", "opening", "stopped")]
+    empty = root.parent / "held-child"
+    empty.mkdir()
+    roots.append(empty)
+    fingerprint = {
+        "schema_version": 1,
+        "sources": sources,
+        "roots": {str(r): artifact_hashes(r) for r in roots},
+    }
+    (operator / "source-fingerprints.json").write_bytes(_json(fingerprint))
+    (operator / "parent-binding.json").write_bytes(
+        _json({"stop_sha256": w3.PINS["stop_sha256"]})
+    )
+    monkeypatch.setattr(
+        w3,
+        "PREFLIGHT_PINS",
+        {p.name: _hash(p.read_bytes()) for p in operator.iterdir()},
+    )
+    return operator
+
+
+def test_wave3_fictional_child_uses_full_history_and_standard_review(
+    tmp_path, monkeypatch
+):
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+
+    parent = wave3_fictional_parent(tmp_path, monkeypatch)
+    child = tmp_path / "continuation" / "cohort"
+    wave3_fictional_preflight(child.parent, parent, monkeypatch)
+    scale_cli.main(
+        ["wave3-cohort", "--parent-run-dir", str(parent.root), "--run-dir", str(child)]
+    )
+    with pytest.raises(ValueError, match="different stopped parent"):
+        scale_cli.main(
+            [
+                "wave3-cohort",
+                "--parent-run-dir",
+                str(tmp_path / "other"),
+                "--run-dir",
+                str(child),
+            ]
+        )
+    ledger = scale_cli.open_ledger(child)
+    req = ledger._verify(f"requests/{w3.COHORT}")[0]
+    assert req["attempted"] == 50
+    assert set(req["batches"].values()) == set(w3.TARGETS)
+    with pytest.raises(ValueError, match="fixed cohort"):
+        ledger.requests(3, 2, "repair", ledger.design)
+    fictional_responses(ledger, req)
+    ledger.screen(3, 1, "initial")
+    screened = ledger.read_full_screen()
+    assert screened.filter(pl.col("origin") == "wave3_fresh").height == 50
+    assert not screened.filter(
+        (pl.col("origin") != "wave3_fresh") & pl.col("code").is_in(w3.TARGETS)
+    )["active"].any()
+    assert qualify_resumed_tranche(ledger, tmp_path, 3, 1, "initial") == "pass"
+    w3.verify_fingerprints(ledger)
+    assert scale_cli.open_ledger(child).read_full_screen().equals(screened)
+    verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch)
+
+
+def verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch):
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave3_selection as selection,
+    )
+    from labor_market_embeddings.synthetic_naics.scale_release import candidate_bytes
+    from labor_market_embeddings.synthetic_naics.scale_resume import WAVE3_PROOF
+
+    parent = ledger.parent
+    pins = w3.PINS
+    operator = ledger.root.parent / "operator"
+    historical = operator / "historical" / "reproduction.json"
+    historical.parent.mkdir(exist_ok=True)
+    # This fixture contains only synthetic role/count inputs.
+    counts = json.loads((tmp_path / "counts.json").read_bytes())
+    historical.write_bytes(
+        _json(
+            {
+                **counts,
+                "comparison_receipt_sha256": pins["comparison_sha256"],
+                "assembly_receipt_sha256": pins["assembly_receipt_sha256"],
+                "synthetic_contributing_rows": 2,
+                "corpus_sha256": pins["corpus_sha256"],
+            }
+        )
+    )
+    monkeypatch.setattr(w3, "HISTORICAL_SHA256", _hash(historical.read_bytes()))
+    proposed = selection.publish_proposed(ledger)
+    with selection.staged_proposal(ledger) as transient:
+        wire = transient.read_bytes()
+    assert not transient.exists()
+    assert not (proposed / "candidates.jsonl").exists()
+    rows = pl.read_ndjson(wire)
+    historical_assembly = parent.root / "assemblies" / pins["assembly_sha256"]
+    roles = fictional_queries(historical_assembly)
+    contributors, matches = selection.exact_contributors(
+        rows["description"], roles, normalize_fixture
+    )
+    assert matches == {"validation": 2, "test": 0}
+    survivors = rows.filter(~pl.Series(contributors))
+    removed = {"matched_queries": matches, "excluded_synthetic_rows": sum(contributors)}
+    surviving_wire = candidate_bytes(survivors)
+    surviving_path = operator / "surviving-candidates.jsonl"
+    surviving_path.write_bytes(surviving_wire)
+    remediation_path = operator / "remediation.json"
+    remediation_path.write_bytes(
+        _json(
+            {
+                "schema_version": 1,
+                "historical_comparison_sha256": pins["comparison_sha256"],
+                "proposed_candidate_sha256": _hash(wire),
+                "surviving_candidate_sha256": _hash(surviving_wire),
+                "proposed_count": rows.height,
+                "surviving_count": survivors.height,
+                "net_quota_change": survivors.height - rows.height,
+                **removed,
+            }
+        )
+    )
+    assembly = selection.publish_assembly(ledger, surviving_path, remediation_path)
+    assert (assembly / "candidates.jsonl").read_bytes() == surviving_wire
+    final_counts = operator / "comparison.json"
+    independent = independent_fictional_comparison(assembly, roles)
+    for arm in ("baseline", "augmented"):
+        assert independent[arm]["status"] == "clear"
+        assert independent[arm]["match_counts"] == {
+            role: {"exact": 0, "near_duplicate": 0} for role in ("validation", "test")
+        }
+    final_counts.write_bytes(_json(independent))
+    hold = selection.publish_qualification(ledger, assembly, None)
+    proof = selection.publish_qualification(ledger, assembly, final_counts)
+    digest = _hash(proof.read_bytes())
+    run = ledger.root.parent / "dispatch"
+
+    def bind(path, sha):
+        scale_cli.main(
+            [
+                "resume-wave3",
+                "--run-dir",
+                str(run),
+                "--parent-run-dir",
+                str(parent.root),
+                "--continuation-run-dir",
+                str(ledger.root),
+                "--qualification",
+                str(path),
+                "--expected-sha256",
+                sha,
+            ]
+        )
+
+    def request(wave=4):
+        design_file = operator / "wave-design.json"
+        design_file.write_bytes(_json(resume_design(parent, 4)))
+        scale_cli.main(
+            [
+                "requests",
+                "--run-dir",
+                str(run),
+                "--wave",
+                str(wave),
+                "--round",
+                "1",
+                "--design",
+                str(design_file),
+            ]
+        )
+
+    with pytest.raises(ValueError):
+        bind(hold, _hash(hold.read_bytes()))
+    assert not run.exists()
+    bind(proof, digest)
+    cache = run / "requests/w004-r1-initial"
+    with pytest.raises(ValueError):
+        request(5)
+    assert not cache.exists()
+    for replay in (False, True):
+        assert cache.is_dir() == replay
+        binding_path = run / "receipt.json"
+        copy_path = run / WAVE3_PROOF
+        original_binding = binding_path.read_bytes()
+        original_copy = copy_path.read_bytes()
+        try:
+            binding = json.loads(original_binding)
+            held_digest = _hash(hold.read_bytes())
+            copy_path.write_bytes(hold.read_bytes())
+            binding_path.write_bytes(
+                _json(
+                    {
+                        **binding,
+                        "expected_sha256": held_digest,
+                        "qualification": str(hold),
+                        "files": {WAVE3_PROOF: held_digest},
+                    }
+                )
+            )
+            with pytest.raises(ValueError, match="hold"):
+                request()
+            copy_path.write_bytes(original_copy)
+            binding_path.write_bytes(
+                _json({**binding, "qualification": str(copy_path)})
+            )
+            with pytest.raises(ValueError, match="outside"):
+                request()
+        finally:
+            copy_path.write_bytes(original_copy)
+            binding_path.write_bytes(original_binding)
+        for path in (
+            proof,
+            proof.parent / "comparison.json",
+            assembly / "candidates.jsonl",
+            ledger.root / "locked-primary" / w3.COHORT / "judgments.jsonl",
+            ledger.root.parent / "operator/preflight/design-audit.json",
+            parent.root / "qualifications" / w3.STOP / "receipt.json",
+        ):
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            with pytest.raises(ValueError):
+                request()
+            path.write_bytes(original)
+        saved = proof.rename(operator / "held-out-receipt.json")
+        with pytest.raises((FileNotFoundError, ValueError)):
+            request()
+        saved.rename(proof)
+        assert cache.is_dir() == replay
+        request()
+        rec = json.loads((cache / "receipt.json").read_bytes())
+        assert rec["review_evidence"] == {WAVE3_PROOF: digest}
+        assert (
+            rec["manifest_order"]
+            == parent.manifest.filter(pl.col("wave") == 4)["code"].to_list()
+        )
+        assert rec["attempted"] == 25 * len(rec["manifest_order"])
+    check_rewritten_wave4_cache(run, operator / "wave-design.json")
+    dispatch = scale_cli.open_ledger(run)
+    assert dispatch.opening.screen.filter(pl.col("active"))[
+        "example_id"
+    ].sort().to_list() == sorted(survivors["example_id"])
+    assert dispatch.opening.history.qualifications[-1][
+        "wave_rates"
+    ] == parent.opening.history.qualifications[-1]["wave_rates"] | {
+        k: v
+        for k, v in ledger.parent_history.qualifications[-1]["wave_rates"].items()
+        if k != "1"
+    }
+
+
+def check_rewritten_wave4_cache(run, design_file):
+    """A self-consistent rewrite of a batch and its cached receipt must fail replay."""
+    cached = run / "requests/w004-r1-initial"
+    proof = cached / "receipt.json"
+    original_proof = proof.read_bytes()
+    record = json.loads(original_proof)
+    batch = cached / f"{record['manifest_order'][0]}.jsonl"
+    original_batch = batch.read_bytes()
+    try:
+        modified = pl.read_ndjson(original_batch).with_columns(
+            pl.lit("changed prompt").alias("prompt")
+        )
+        payload = modified.write_ndjson().encode()
+        batch.write_bytes(payload)
+        record["files"][batch.name] = _hash(payload)
+        proof.write_bytes(_json(record))
+        with pytest.raises(
+            ValueError, match=r"Digest mismatch for w004-r1-initial/receipt\.json"
+        ):
+            scale_cli.main(
+                [
+                    "requests",
+                    "--run-dir",
+                    str(run),
+                    "--wave",
+                    "4",
+                    "--round",
+                    "1",
+                    "--design",
+                    str(design_file),
+                ]
+            )
+    finally:
+        batch.write_bytes(original_batch)
+        proof.write_bytes(original_proof)
+
+
+def normalize_fixture(text):
+    return re.sub("[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def fictional_queries(stopped_assembly):
+    rows = pl.read_ndjson((stopped_assembly / "candidates.jsonl").read_bytes())
+    # Two partial queries come from durable wave 2 rows. Numbers in the remaining
+    # fictional role entries keep the full 4,042/3,013 comparison denominators.
+    durable = [
+        s.split()[-1]
+        for s in rows["description"]
+        if s.startswith("Fictional activity 312111 ")
+    ]
+    return {
+        "validation": durable[:2] + [f"zqxval{n:06d}" for n in range(4040)],
+        "test": [f"zqxtst{n:06d}" for n in range(3013)],
+    }
+
+
+def independent_fictional_comparison(assembly, roles):
+    """Count exact hits and character-trigram Jaccard hits directly on the wire."""
+    template = json.loads((assembly / "comparison-template.json").read_bytes())
+    rows = pl.read_ndjson((assembly / "candidates.jsonl").read_bytes())
+    baseline = ["A fictional incumbent with its own examples"]
+
+    def grams(text):
+        return {
+            word[i : i + 3]
+            for token in text.split()
+            for word in [" " + token + " "]
+            for i in range(max(1, len(word) - 2))
+        }
+
+    for arm, texts in (
+        ("baseline", baseline),
+        ("augmented", [*baseline, *rows["description"]]),
+    ):
+        corpus = [(" " + s + " ", grams(s)) for s in map(normalize_fixture, texts)]
+        counts = {}
+        for role, queries in roles.items():
+            exact = near = 0
+            for query in map(normalize_fixture, queries):
+                pattern = " " + query + " "
+                exact += any(pattern in target for target, _ in corpus)
+                qgrams = grams(query)
+                near += any(
+                    10 * min(len(qgrams), len(cgrams))
+                    >= 9 * max(len(qgrams), len(cgrams))
+                    and 10 * len(qgrams & cgrams) >= 9 * len(qgrams | cgrams)
+                    for _, cgrams in corpus
+                )
+            counts[role] = {"exact": exact, "near_duplicate": near}
+        template[arm].update(
+            role_counts={role: len(queries) for role, queries in roles.items()},
+            match_counts=counts,
+            status="issue"
+            if any(any(r.values()) for r in counts.values())
+            else "clear",
+        )
+    return template
+
+
+def test_wave3_screen_wire_is_stable_across_input_column_order():
+    from labor_market_embeddings.synthetic_naics import scale_wave3 as w3
+
+    code = w3.TARGETS[0]
+    history = pl.DataFrame(
+        [
+            {
+                "example_id": "prior",
+                "code": code,
+                "description": "Fixture old service",
+                "active": True,
+                "response_status": "generated",
+                "wave": 3,
+                "round": 3,
+                "slot": 1,
+            }
+        ]
+    )
+    fresh = pl.DataFrame(
+        [
+            {
+                "example_id": "new",
+                "code": code,
+                "description": "Different fictional work",
+                "response_status": "generated",
+                "wave": 3,
+                "round": 1,
+                "slot": 1,
+            }
+        ]
+    )
+    refs = pl.DataFrame(
+        [
+            {
+                "code": code,
+                "kind": "definition",
+                "text": "Fictional source",
+                "locator": "fixture",
+            }
+        ]
+    )
+    screen = w3.Wave3Cohort._screen_histories
+    first = screen(None, history, fresh, refs, confirmed_ids=set())
+    other = screen(
+        None,
+        history.select(reversed(history.columns)),
+        fresh.select(reversed(fresh.columns)),
+        refs,
+        confirmed_ids=set(),
+    )
+    assert first.columns == sorted(first.columns)
+    assert first.write_ndjson() == other.write_ndjson()
+    assert (
+        first.filter(pl.col("origin") == "wave3_fresh").write_ndjson()
+        == other.filter(pl.col("origin") == "wave3_fresh").write_ndjson()
     )
