@@ -22,3 +22,13 @@ Differences from the design:
 - Deviation (Task 3): The seed lives in the sampling module and the immutable review receipts. Adjudication uses a separate screening revision and preserves the original yield. Source: plan, Task 3.
 - Deviation (Task 4): Versioned reports can attach Census-cited confusion evidence and recover original yield from partially ingested attempts through verified origin receipts. Source: plan, Task 4.
 - Deviation (Task 5): The isolated checkout used absolute paths for the pinned cached inputs and the durable local artifacts. Codex workers generated the descriptions and two separate model reviewers handled the blind passes. Source: plan, Task 5.
+
+## 4-synthetic-naics-2022-pairs — 2026-12-06
+Plan: specs/plans/completed/4-synthetic-naics-2022-pairs.md · Spec: specs/completed/synthetic-naics-2022-pairs.md (retired)
+
+Differences from the design:
+- Deviation (Task 2): The shared pilot prompt builder accepts optional slot assignments, with the original pilot behavior covered by existing tests. Source: plan, Task 2.
+- Deviation (Task 3): The CLI publishes independent pass locks, the disagreement handoff and the post-label activity packet in separate steps before final qualification. Source: plan, Task 3.
+- Deviation (Task 4): The isolated runner uses the pinned upstream method with digest-verified local incumbent Parquets and emits a counts-only envelope. Source: plan, Task 4.
+- The approved stop left a verified partial corpus of 2,486 descriptions and a clear Census comparison. Source: specs/synthetic-naics-2022-scale-findings.md.
+- Deferred: 1 item. Source: specs/deferred_items.md, § 4-synthetic-naics-2022-pairs.
