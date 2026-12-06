@@ -47,12 +47,24 @@ def offline_design(tmp_path, monkeypatch):
 
 
 def prepare_report(
-    tmp_path, offline_design, name, previous=None, incorrect=0, assigned="999992"
+    tmp_path,
+    offline_design,
+    name,
+    previous=None,
+    incorrect=0,
+    assigned="999992",
+    replace_codes=None,
+    ingest_only=None,
 ):
     config_path, config = offline_design
     run = tmp_path / name
     revision = (
-        ["--previous-run", str(previous), "--replace-codes", ",".join(config["cohort"])]
+        [
+            "--previous-run",
+            str(previous),
+            "--replace-codes",
+            ",".join(replace_codes or config["cohort"]),
+        ]
         if previous
         else []
     )
@@ -74,6 +86,11 @@ def prepare_report(
     )
     requests = pl.read_ndjson(run / "requests.jsonl")
     for batch in requests.partition_by("code"):
+        code = batch["code"][0]
+        if (run / "batches" / code).exists() or (
+            ingest_only is not None and code not in ingest_only
+        ):
+            continue
         raw = batch.select(
             "example_id",
             pl.col("example_id").alias("description"),
@@ -95,6 +112,8 @@ def prepare_report(
                 "stub",
             ]
         )
+    if ingest_only is not None:
+        return run, None
     cli.main(["sample", "--run-dir", str(run)])
     key, ledger = cli.verified_review(run)
     joined = key.join(ledger, on="example_id")
@@ -301,3 +320,29 @@ def test_outside_pair_diagnosis_is_pinned_to_report_version(tmp_path, offline_de
     with pytest.raises(ValueError, match="duplicated confusion"):
         cli.main([*args, "--confusion-notes", str(path)])
     assert len(list((run / "reports").iterdir())) == 2
+
+
+@pytest.mark.parametrize("replace_all", [False, True])
+def test_first_yield_with_missing_original_batches(
+    tmp_path, offline_design, replace_all
+):
+    codes = list(offline_design[1]["cohort"])
+    first, _ = prepare_report(
+        tmp_path, offline_design, "first", ingest_only=[] if replace_all else codes[:1]
+    )
+    # The original receipt for code 0 is superseded, code 1 never returned,
+    # and the remaining original receipts first arrive during the revision.
+    run, args = prepare_report(
+        tmp_path,
+        offline_design,
+        "second",
+        previous=first,
+        replace_codes=codes if replace_all else codes[:2],
+    )
+    cli.main(args)
+    result = json.loads((run / "report.json").read_bytes())["yield"]["first_attempt"]
+    missing = 600 if replace_all else 25
+    assert result["attempted"] == 600
+    assert result["generated"] == result["eligible"] == 600 - missing
+    assert result["rejection_reasons"] == {"missing_response": missing}
+    assert sum(row["attempted"] for row in result["by_attempt_code_format"]) == 600

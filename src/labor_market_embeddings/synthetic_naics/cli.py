@@ -579,7 +579,8 @@ def _sample(args):
 
 
 def _first_yield(chain, screened, references):
-    first, _, _, prepare_hash = chain[0]
+    first, _, requests, prepare_hash = chain[0]
+    missing_rows = []
     if (first / "screening/receipt.json").exists():
         directory = first / "screening"
         receipt = json.loads((directory / "receipt.json").read_bytes())
@@ -593,9 +594,27 @@ def _first_yield(chain, screened, references):
     elif len(chain) == 1:
         frame = screened
     else:
-        history, _ = _candidate_history(chain[:1])
-        frame = screen_candidates(history, references)
-    rows = frame.filter(pl.col("active")).to_dicts()
+        # Sampling froze all verified receipts, including originals carried into
+        # later rounds. Recompute eligibility with only first-round peers present.
+        originals = screened.filter(pl.col("origin_attempt") == 1).with_columns(
+            pl.lit(True).alias("active")
+        )
+        frame = (
+            screen_candidates(originals, references) if originals.height else originals
+        )
+        missing = requests.join(frame.select("example_id"), on="example_id", how="anti")
+        missing_rows = [
+            dict(
+                row,
+                origin_attempt=1,
+                active=True,
+                response_status="missing",
+                mechanically_eligible=False,
+                rejection_reasons=["missing_response"],
+            )
+            for row in missing.select("code", "format").to_dicts()
+        ]
+    rows = frame.filter(pl.col("active")).to_dicts() + missing_rows
     return {**yield_counts(rows), "by_attempt_code_format": grouped_yield(rows)}
 
 
