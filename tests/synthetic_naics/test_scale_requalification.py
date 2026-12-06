@@ -40,7 +40,7 @@ def write_lines(path, rows):
     return path
 
 
-def finish_parent_round(ledger, number, design):
+def finish_parent_round(ledger, number, design, *, unresolved=TARGETS):
     tranche = "initial" if number == 1 else "repair"
     args = (ledger, 1, number, tranche)
     name = f"w001-r{number}-{tranche}"
@@ -99,7 +99,7 @@ def finish_parent_round(ledger, number, design):
                 "rejected_review_ids": [],
                 "confirmed_activity_ids": sorted({r["activity_id"] for r in rows}),
                 "scope_exception": None,
-                "diversity_verified": False,
+                "diversity_verified": code not in unresolved,
                 "rationale": "overlapping outputs",
                 "boundary_review_ids": [],
                 "corrective_contrasts": [],
@@ -114,7 +114,10 @@ def finish_parent_round(ledger, number, design):
 
 @pytest.fixture(scope="module")
 def stopped_parent(tmp_path_factory):
-    root = tmp_path_factory.mktemp("parent")
+    return build_stopped_parent(tmp_path_factory.mktemp("parent"))
+
+
+def build_stopped_parent(root, *, unresolved=TARGETS):
     refs = [(c, "definition", f"Fictional definition {c}", definition(c)) for c in DEFS]
     for code, indices in ((WATER, [3234, 3236]), (TOURS, [17520, 17521])):
         refs += [
@@ -164,7 +167,7 @@ def stopped_parent(tmp_path_factory):
     )
     parent = scale_cli.open_ledger(root)
     for number in (1, 2, 3):
-        result = finish_parent_round(parent, number, design)
+        result = finish_parent_round(parent, number, design, unresolved=unresolved)
     assert result == "stop"
     assembly = publish_local(parent)
     release = publish_local(parent, report=True)
@@ -395,3 +398,41 @@ def test_prepare_uses_published_pins():
         pins["stop_sha256"]
         == "5babc6691f1e9ce2eb98dd8620debb8b6152d214fa785b06f4326f4779731bfc"
     )
+
+
+def test_prepare_rejects_stop_for_one_diversity_failure(tmp_path):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    _, policy = build_stopped_parent(parent, unresolved=(WATER,))
+    with pytest.raises(ValueError, match="diversity"):
+        rq.prepare_continuation(parent, tmp_path / "child", policy=policy)
+
+
+def test_fixed_cohort_cannot_dispatch_initial_before_audit(stopped_parent, tmp_path):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    ledger = rq.open_continuation(parent, child, policy=policy)
+    with pytest.raises(ValueError):
+        ledger.requests(1, 1, "initial", policy["design"])
+    assert not (child / "requests").exists()
+
+
+def test_prepare_cli_loads_tracked_policy(stopped_parent, tmp_path, monkeypatch):
+    from labor_market_embeddings.synthetic_naics import requalification_cli
+
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    args = ["--parent-run-dir", str(parent), "--run-dir", str(child)]
+    with pytest.raises(ValueError, match="prepare receipt"):
+        requalification_cli.main(["prepare", *args])
+    tracked = tmp_path / "fixture-policy.json"
+    tracked.write_bytes(_json(policy))
+    monkeypatch.setattr(requalification_cli, "POLICY", tracked)
+    requalification_cli.main(["prepare", *args])
+    audit = tmp_path / "audit.json"
+    audit.write_bytes(
+        _json(positive_audit(json.loads((child / "audit-packet.json").read_bytes())))
+    )
+    requalification_cli.main(["requests", *args, "--audit", str(audit)])
+    assert (child / "requests/w001-r1-initial/receipt.json").is_file()
