@@ -11,6 +11,7 @@ from .cli import _hash, _json, _publish, _verified, screening_directory
 from .inputs import load_eligible_inputs
 from .scale_design import build_manifest, pilot_design
 from .scale_ledger import ScaleLedger
+from .scale_release import publish_local
 from .scale_review import export_review, lock_pass, qualify, review_state
 
 _CONFIG_DIR = Path(__file__).resolve().parents[3] / "config"
@@ -233,13 +234,35 @@ def main(argv=None) -> None:
         command.add_argument("--wave", type=int, required=True)
         command.add_argument("--round", type=int, required=True)
         command.add_argument("--tranche", default="initial")
+    assemble = commands.add_parser("assemble")
+    assemble.set_defaults(
+        handler=lambda args: print(publish_local(open_ledger(args.run_dir)))
+    )
+    report = commands.add_parser("report")
+    report.add_argument("--comparison", type=Path)
+    report.set_defaults(
+        handler=lambda args: print(
+            publish_local(
+                open_ledger(args.run_dir), report=True, comparison_path=args.comparison
+            )
+        )
+    )
     ingest = commands.add_parser("ingest")
     ingest.set_defaults(handler=_ingest)
     ingest.add_argument("--batch-id", required=True)
     ingest.add_argument("--responses", type=Path, required=True)
     ingest.add_argument("--model-version", required=True)
     ingest.add_argument("--generation-config", type=Path, required=True)
-    for command in (requests, screen, ingest, review, lock, qualification):
+    for command in (
+        requests,
+        screen,
+        ingest,
+        review,
+        lock,
+        qualification,
+        assemble,
+        report,
+    ):
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     args.handler(args)
