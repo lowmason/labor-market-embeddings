@@ -7,7 +7,8 @@ import pytest
 from labor_market_embeddings.synthetic_naics import cli
 
 
-def test_cli_end_to_end_offline(tmp_path, monkeypatch):
+@pytest.fixture
+def offline_design(tmp_path, monkeypatch):
     config_path = Path("config/synthetic_naics_pilot.json")
     config = json.loads(config_path.read_bytes())
     config["cohort"] = {
@@ -32,6 +33,7 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
         for plan in config["cohort"].values()
         for c in plan["contrasts"]
     }
+    codes.add("999992")
     refs = pl.DataFrame(
         [
             (code, "definition", "Fixture definition " + code, code)
@@ -41,7 +43,19 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
         orient="row",
     )
     monkeypatch.setattr(cli, "load_eligible_inputs", lambda *args: refs)
-    run = tmp_path / "run"
+    return config_path, config
+
+
+def prepare_report(
+    tmp_path, offline_design, name, previous=None, incorrect=0, assigned="999992"
+):
+    config_path, config = offline_design
+    run = tmp_path / name
+    revision = (
+        ["--previous-run", str(previous), "--replace-codes", ",".join(config["cohort"])]
+        if previous
+        else []
+    )
     cli.main(
         [
             "prepare",
@@ -55,6 +69,7 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
             "i",
             "--roles",
             "r",
+            *revision,
         ]
     )
     requests = pl.read_ndjson(run / "requests.jsonl")
@@ -83,12 +98,21 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
     cli.main(["sample", "--run-dir", str(run)])
     key, ledger = cli.verified_review(run)
     joined = key.join(ledger, on="example_id")
+    affected = joined.filter(pl.col("code") == "111111")
+    # Reserve one exact witness per activity before introducing the test errors.
+    witnesses = affected.unique("activity_id")["example_id"].to_list()
+    errors = affected.filter(~pl.col("example_id").is_in(witnesses))[
+        "example_id"
+    ].to_list()[:incorrect]
     for phase, field in (("primary", "review_id"), ("secondary", "second_review_id")):
         joined.filter(pl.col(field).is_not_null()).select(
             pl.col(field).alias("review_id"),
             pl.lit(phase + " reviewer").alias("reviewer_id"),
             pl.lit(phase).alias("review_pass"),
-            pl.col("code").alias("assigned_code"),
+            pl.when(pl.col("example_id").is_in(errors))
+            .then(pl.lit(assigned))
+            .otherwise(pl.col("code"))
+            .alias("assigned_code"),
             pl.lit("fixture judgment").alias("rationale"),
             pl.col("code").alias("reference_locator"),
         ).write_csv(tmp_path / phase)
@@ -98,7 +122,7 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
     checks = []
     for batch in joined.partition_by("code"):
         code = batch["code"][0]
-        unique = batch.unique("activity_id")
+        unique = batch.filter(~pl.col("example_id").is_in(errors)).unique("activity_id")
         checks.append(
             (
                 code,
@@ -120,8 +144,13 @@ def test_cli_end_to_end_offline(tmp_path, monkeypatch):
         orient="row",
     ).write_csv(tmp_path / "activity-checks")
     args = ["report", "--run-dir", str(run)]
-    for name in ("primary", "secondary", "resolutions", "activity-checks"):
-        args.extend(["--" + name, str(tmp_path / name)])
+    for evidence in ("primary", "secondary", "resolutions", "activity-checks"):
+        args.extend(["--" + evidence, str(tmp_path / evidence)])
+    return run, args
+
+
+def test_cli_end_to_end_offline(tmp_path, offline_design):
+    run, args = prepare_report(tmp_path, offline_design, "run")
     cli.main(args)
     cli.main(args)
     report = json.loads((run / "report.json").read_bytes())
@@ -193,3 +222,82 @@ def test_first_pass_yield_survives_same_run_adjudication(tmp_path):
         )
     )
     assert _first_yield([(run, None, None, "parent")], current, None)["eligible"] == 0
+
+
+def test_three_attempts_close_prior_confusion_until_new_recurrence(
+    tmp_path, offline_design
+):
+    first, args = prepare_report(tmp_path, offline_design, "one", incorrect=2)
+    cli.main(args)
+    original = json.loads((first / "report.json").read_bytes())
+    assert original["decision"] == "revise" and original["recurring_confusion"][0][
+        "codes"
+    ] == ["111111", "999992"]
+    second, args = prepare_report(tmp_path, offline_design, "two", previous=first)
+    cli.main(args)
+    assert (
+        json.loads((second / "report.json").read_bytes())["confusion_followup"][0][
+            "status"
+        ]
+        == "resolved"
+    )
+    third, args = prepare_report(
+        tmp_path, offline_design, "three", previous=second, incorrect=1, assigned=None
+    )
+    cli.main(args)
+    report = json.loads((third / "report.json").read_bytes())
+    assert report["decision"] == "scale" and report["confusion_followup"] == []
+    fourth, args = prepare_report(
+        tmp_path, offline_design, "four", previous=third, incorrect=2
+    )
+    cli.main(args)
+    report = json.loads((fourth / "report.json").read_bytes())
+    assert (
+        report["decision"] == "revise"
+        and report["recurring_confusion"][0]["count"] == 2
+    )
+
+
+def test_outside_pair_diagnosis_is_pinned_to_report_version(tmp_path, offline_design):
+    run, args = prepare_report(tmp_path, offline_design, "one", incorrect=2)
+    cli.main(args)
+    original = (run / "report.json").read_bytes()
+    note = {
+        "code_a": "111111",
+        "code_b": "999992",
+        "reference_locator": "999992",
+        "distinction": "Cone forming is distinguished from component assembly.",
+        "observed_problem": "The descriptions omit the forming step.",
+        "corrective_action": "Request the forming step in each revised prompt.",
+    }
+    path = tmp_path / "notes.csv"
+
+    def write(row):
+        pl.DataFrame([row]).write_csv(path)
+
+    write(note)
+    cli.main([*args, "--confusion-notes", str(path)])
+    versions = list((run / "reports").glob("*/confusion_notes.csv"))
+    assert len(versions) == 1
+    evidence = versions[0]
+    assert evidence.read_bytes() == path.read_bytes()
+    receipt = json.loads((evidence.parent / "receipt.json").read_bytes())
+    assert receipt["files"]["confusion_notes.csv"] == cli._hash(path.read_bytes())
+    result = json.loads((evidence.parent / "report.json").read_bytes())
+    assert (
+        result["decision"] == "revise"
+        and result["recurring_confusion"][0]["diagnosis"] == note
+    )
+    assert (run / "report.json").read_bytes() == original
+    for invalid in (
+        dict(note, code_b="999991"),
+        dict(note, reference_locator="missing"),
+        dict(note, corrective_action=" "),
+    ):
+        write(invalid)
+        with pytest.raises(ValueError, match="confusion"):
+            cli.main([*args, "--confusion-notes", str(path)])
+    pl.DataFrame([note, note]).write_csv(path)
+    with pytest.raises(ValueError, match="duplicated confusion"):
+        cli.main([*args, "--confusion-notes", str(path)])
+    assert len(list((run / "reports").iterdir())) == 2

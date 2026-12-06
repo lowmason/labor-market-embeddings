@@ -618,9 +618,37 @@ def _earlier_confusions(chain):
         report = json.loads(
             _verified(directory, "report.json", receipt["files"]["report.json"])
         )
+        for finding in report["confusion_followup"]:
+            if finding["status"] == "resolved":
+                prior.pop(tuple(finding["codes"]), None)
         for finding in report["recurring_confusion"]:
             prior[tuple(finding["codes"])] = finding
     return list(prior.values())
+
+
+def _attach_confusion_notes(result, raw, locators):
+    fields = {
+        "code_a",
+        "code_b",
+        "reference_locator",
+        "distinction",
+        "observed_problem",
+        "corrective_action",
+    }
+    notes = pl.read_csv(raw, infer_schema=False)
+    if set(notes.columns) != fields:
+        raise ValueError(f"Expected confusion note fields: {sorted(fields)}")
+    observed = {tuple(row["codes"]): row for row in result["recurring_confusion"]}
+    for row in notes.iter_rows(named=True):
+        pair = (row["code_a"], row["code_b"])
+        if (
+            pair not in observed
+            or "diagnosis" in observed[pair]
+            or row["reference_locator"] not in locators
+            or any(not (value or "").strip() for value in row.values())
+        ):
+            raise ValueError(f"Invalid or duplicated confusion diagnosis for {pair}")
+        observed[pair]["diagnosis"] = row
 
 
 def _report(args):
@@ -680,6 +708,10 @@ def _report(args):
     if any(r["status"] != "resolved" for r in result["confusion_followup"]):
         result["decision"] = "revise"
     evidence = {"activity_checks.csv": activity_bytes}
+    if args.confusion_notes:
+        raw_notes = args.confusion_notes.read_bytes()
+        _attach_confusion_notes(result, raw_notes, config["reference_locators"])
+        evidence["confusion_notes.csv"] = raw_notes
     if comparison_bytes is not None:
         evidence["comparison.json"] = comparison_bytes
     version = _hash(
@@ -725,6 +757,7 @@ def main(argv=None):
     for name in ("run-dir", "primary", "secondary", "resolutions", "activity-checks"):
         report.add_argument("--" + name, type=Path, required=True)
     report.add_argument("--comparison", type=Path)
+    report.add_argument("--confusion-notes", type=Path)
     report.set_defaults(action=_report)
     args = parser.parse_args(argv)
     args.action(args)
