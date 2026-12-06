@@ -556,3 +556,398 @@ def test_fixed_cohort_retries_after_audit_only(stopped_parent, tmp_path, monkeyp
     assert (child / rq.AUDIT / "receipt.json").is_file()
     assert not (child / "requests" / rq.COHORT).exists()
     assert rq.freeze_cohort(parent, child, path, policy=policy)["attempted"] == 50
+
+
+def test_history_blocks_same_code_repeat_and_quarantines_cross_code():
+    def attempt(eid, code, text, active=True, number=1):
+        return {
+            "example_id": eid,
+            "code": code,
+            "description": text,
+            "active": active,
+            "response_status": "generated",
+            "wave": 1,
+            "round": number,
+            "slot": 1,
+        }
+
+    history = pl.DataFrame(
+        [
+            attempt("old-water", WATER, "Still water packing", False, 3),
+            attempt("old-tours", TOURS, "Weekend tours"),
+            attempt("other-only", "312111", "Rare fizz"),
+            attempt("old-z-exact", "424490", "Wholesale shipment", number=2),
+            attempt("old-a", "424490", "Wholesale shipment"),
+        ]
+    )
+    fresh = pl.DataFrame(
+        [
+            attempt("a-fresh-copy", WATER, "STILL-WATER packing"),
+            attempt("b-fresh-collision", TOURS, "rare fizz!"),
+            attempt("c-new", WATER, "packaged spring water"),
+        ]
+    )
+    refs = pl.DataFrame(
+        [(c, "definition", f"Code {c}", definition(c)) for c in DEFS],
+        schema=["code", "kind", "text", "locator"],
+        orient="row",
+    )
+    full = rq.screen_requalification(
+        history, fresh, refs, confirmed_ids={"old-z-exact"}
+    )
+    rows = {r["example_id"]: r for r in full.to_dicts()}
+    assert set(rows) == set(history["example_id"]) | set(fresh["example_id"])
+    assert not rows["a-fresh-copy"]["mechanically_eligible"]
+    assert rows["old-water"]["mechanically_eligible"]
+    assert not rows["old-water"]["active"] and not rows["old-tours"]["active"]
+    for eid in ("other-only", "b-fresh-collision"):
+        assert not rows[eid]["mechanically_eligible"]
+        assert "cross_code_collision" in rows[eid]["rejection_reasons"]
+    assert rows["old-z-exact"]["active"] and not rows["old-a"]["active"]
+    assert rows["c-new"]["active"]
+    assert full.equals(
+        rq.screen_requalification(
+            history.reverse(), fresh.reverse(), refs, confirmed_ids={"old-z-exact"}
+        )
+    )
+
+
+@pytest.fixture(scope="module")
+def fresh_cohort(stopped_parent, tmp_path_factory):
+    parent, policy = stopped_parent
+    root = tmp_path_factory.mktemp("fresh")
+    child = root / "child"
+    rq.prepare_continuation(parent, child, policy=policy)
+    audit = root / "audit.json"
+    audit.write_bytes(
+        _json(positive_audit(json.loads((child / "audit-packet.json").read_bytes())))
+    )
+    rq.freeze_cohort(parent, child, audit, policy=policy)
+    return child
+
+
+def child_case(stopped_parent, fresh_cohort, tmp_path):
+    parent, policy = stopped_parent
+    child = tmp_path / "child"
+    shutil.copytree(fresh_cohort, child)
+    return rq.open_continuation(parent, child, policy=policy)
+
+
+def fixture_responses(ledger, code):
+    batch = f"{rq.COHORT}.{code}"
+    return [
+        {
+            "example_id": eid,
+            "response_status": "generated",
+            "description": f"Fresh work {code} {eid[:12]}",
+        }
+        for eid in ledger.read_batch(batch)[0]["example_id"]
+    ]
+
+
+def ingest_rows(ledger, code, rows, actor=None):
+    return ledger.ingest(
+        f"{rq.COHORT}.{code}",
+        pl.DataFrame(rows, infer_schema_length=None).write_ndjson().encode(),
+        "fixture-model",
+        {"worker_id": actor or f"generator {code}"},
+    )
+
+
+def test_review_only_fresh_with_full_codebook(
+    stopped_parent, fresh_cohort, tmp_path, monkeypatch
+):
+    from labor_market_embeddings.synthetic_naics import requalification_cli
+    from labor_market_embeddings.synthetic_naics.review import _rank
+
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    parent, policy = stopped_parent
+    tracked = tmp_path / "policy.json"
+    tracked.write_bytes(_json(policy))
+    monkeypatch.setattr(requalification_cli, "POLICY", tracked)
+    cli = ["--parent-run-dir", str(parent), "--run-dir", str(ledger.root)]
+    history, parent_hash = scale_cli.open_ledger(parent).read_screen(1, 3, "repair")
+    copy = history.filter(pl.col("code") == WATER)["description"][0]
+    eligible = []
+    for code in TARGETS:
+        rows = fixture_responses(ledger, code)
+        if code == WATER:
+            rows[0]["description"] = copy.upper()
+            rows[1].update(
+                response_status="generation_error",
+                description=None,
+                diagnostic="timeout",
+            )
+            eligible.extend(rows[2:])
+        else:
+            eligible.extend(rows)
+        settings = tmp_path / "generation.json"
+        settings.write_bytes(_json({"worker_id": f"generator {code}"}))
+        requalification_cli.main(
+            [
+                "ingest",
+                *cli,
+                "--batch-id",
+                f"{rq.COHORT}.{code}",
+                "--responses",
+                str(write_lines(tmp_path / "responses.jsonl", rows)),
+                "--model-version",
+                "fixture",
+                "--generation-config",
+                str(settings),
+            ]
+        )
+    requalification_cli.main(["screen", *cli])
+    receipt = ledger.read_screen_receipt(1, 1, "initial")[0]
+    assert receipt["parent_screen_sha256"] == parent_hash
+    assert receipt["full_screen_sha256"] == _hash(rq._dump(ledger.read_full_screen()))
+    assert receipt["first_round"]["eligible"] == 48
+    water_counts = [r for r in receipt["counts"] if r["code"] == WATER]
+    assert sum(r["attempted"] for r in water_counts) == 25
+    assert sum(r["generated"] for r in water_counts) == 24
+    assert sum(r["eligible"] for r in water_counts) == 23
+    assert {
+        r["example_id"] for r in receipt["rejections"] if r["origin"] == "fresh"
+    } == {r["example_id"] for r in fixture_responses(ledger, WATER)[:2]}
+    requalification_cli.main(["review", *cli])
+
+    def packet(phase, filename):
+        return [
+            json.loads(line)
+            for line in (ledger.root / f"review-{phase}" / rq.COHORT / filename)
+            .read_text()
+            .splitlines()
+        ]
+
+    primary_packet = packet("primary", "packet.jsonl")
+    secondary_packet = packet("secondary", "packet.jsonl")
+    primary_ids = [r["review_id"] for r in primary_packet]
+    secondary_ids = [r["review_id"] for r in secondary_packet]
+    seed = 20221205
+    eligible_fresh_review_ids = {
+        _rank(seed, "primary id", r["example_id"]) for r in eligible
+    }
+    close_review_ids, seeded_nonclose_review_ids = set(), set()
+    for code in TARGETS:
+        req = ledger.read_batch(f"{rq.COHORT}.{code}")[0]
+        close_review_ids.update(
+            _rank(seed, "second id", e)
+            for e in req.filter(pl.col("format") == "close_code")["example_id"]
+        )
+        others = set(req.filter(pl.col("format") != "close_code")["example_id"]) & {
+            r["example_id"] for r in eligible
+        }
+        sampled = min(others, key=lambda e: _rank(seed, "second subset", e))
+        seeded_nonclose_review_ids.add(_rank(seed, "second id", sampled))
+    assert set(primary_ids) == eligible_fresh_review_ids
+    assert set(secondary_ids) == close_review_ids | seeded_nonclose_review_ids
+    assert all(set(row) == {"review_id", "description"} for row in primary_packet)
+    assert all(set(row) == {"review_id", "description"} for row in secondary_packet)
+    assert {r["description"] for r in primary_packet} == {
+        r["description"] for r in eligible
+    }
+    for phase in ("primary", "secondary"):
+        assert {
+            r["code"]
+            for r in packet(phase, "codebook.jsonl")
+            if r["kind"] == "definition"
+        } == set(DEFS)
+    # A consistent rewrite of the topmost receipt must still fail against original inputs.
+    screen_path = ledger.root / "screens" / rq.COHORT / "receipt.json"
+    screen_path.write_bytes(_json({**receipt, "full_screen_sha256": "0" * 64}))
+    with pytest.raises(ValueError):
+        ledger.read_screen(1, 1, "initial")
+
+
+def test_incomplete_or_nonindependent_reviews_are_rejected(
+    stopped_parent, fresh_cohort, tmp_path, monkeypatch
+):
+    from labor_market_embeddings.synthetic_naics import requalification_cli
+    from labor_market_embeddings.synthetic_naics.scale_review import (
+        lock_pass,
+        read_review_history,
+    )
+
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    args = (ledger, 1, 1, "initial")
+    child = ledger.root
+
+    def payload(stage, name):
+        return child / stage / rq.COHORT / name
+
+    def write(name, rows):
+        return write_lines(tmp_path / name, rows)
+
+    for code in TARGETS:
+        rows = fixture_responses(ledger, code)
+        for bad in (
+            rows[:-1],
+            [*rows, rows[0]],
+            [*rows[:-1], {**rows[-1], "example_id": "foreign"}],
+        ):
+            with pytest.raises(ValueError):
+                ingest_rows(ledger, code, bad)
+        with pytest.raises(ValueError, match="independent"):
+            ingest_rows(ledger, code, rows, " INDEPENDENT-FIXTURE ")
+        assert not (child / "responses" / f"{rq.COHORT}.{code}").exists()
+        ingest_rows(ledger, code, rows)
+    ledger.screen(1, 1, "initial")
+    export_review(*args)
+    passes = {}
+    for phase in ("primary", "secondary"):
+        rows = []
+        for line in payload(f"review-{phase}", "packet.jsonl").read_text().splitlines():
+            item = json.loads(line)
+            code = item["description"].split()[2]
+            rows.append(
+                {
+                    "review_id": item["review_id"],
+                    "review_pass": phase,
+                    "reviewer_id": phase,
+                    "assigned_code": code,
+                    "rationale": "fixture reason",
+                    "reference_locator": definition(code),
+                    "description_sha256": _hash(item["description"].encode()),
+                }
+            )
+        passes[phase] = rows
+    primary, secondary = passes["primary"], passes["secondary"]
+    first = primary[0]
+    other = next(c for c in TARGETS if c != first["assigned_code"])
+    for bad in (
+        primary[:-1],
+        [{**first, "description_sha256": "wrong"}, *primary[1:]],
+        [{**first, "reviewer_id": f" GENERATOR {other} "}, *primary[1:]],
+    ):
+        with pytest.raises(ValueError):
+            lock_pass(*args, "primary", write("primary.jsonl", bad))
+        assert not payload("locked-primary", "receipt.json").exists()
+    lock_pass(*args, "primary", write("primary.jsonl", primary))
+    with pytest.raises((FileNotFoundError, ValueError)):
+        qualify(*args)
+    with pytest.raises(ValueError):
+        lock_pass(
+            *args,
+            "secondary",
+            write("second.jsonl", [{**r, "reviewer_id": "PRIMARY"} for r in secondary]),
+        )
+    dispute = secondary[0]
+    true_code = dispute["assigned_code"]
+    dispute["assigned_code"] = next(c for c in TARGETS if c != true_code)
+    parent, policy = stopped_parent
+    policy_path = tmp_path / "policy.json"
+    policy_path.write_bytes(_json(policy))
+    monkeypatch.setattr(requalification_cli, "POLICY", policy_path)
+    cli = ["--parent-run-dir", str(parent), "--run-dir", str(child)]
+    requalification_cli.main(
+        [
+            "lock-pass",
+            *cli,
+            "--pass",
+            "secondary",
+            "--judgments",
+            str(write("second.jsonl", secondary)),
+        ]
+    )
+    requalification_cli.main(["qualify", *cli])
+    dispute_id = json.loads(
+        payload("review-disagreements", "packet.jsonl").read_bytes()
+    )["review_id"]
+    resolution = {
+        "review_id": dispute_id,
+        "assigned_code": true_code,
+        "rationale": "evidence",
+        "resolver_id": "resolver",
+    }
+    for rows in (
+        [],
+        [{**resolution, "resolver_id": "primary"}],
+        [{**resolution, "resolver_id": f"generator {dispute['assigned_code']}"}],
+    ):
+        with pytest.raises(ValueError):
+            qualify(*args, resolutions=write("res.jsonl", rows))
+        assert not payload("review-labels", "receipt.json").exists()
+    res = write("res.jsonl", [resolution])
+    requalification_cli.main(["qualify", *cli, "--resolutions", str(res)])
+    handoff = json.loads(payload("review-labels", "audit.json").read_bytes())
+    checks = [
+        {
+            "code": c,
+            "review_ids": [r["review_id"] for r in h["rows"]],
+            "rejected_review_ids": [],
+            "confirmed_activity_ids": sorted({r["activity_id"] for r in h["rows"]}),
+            "scope_exception": h["plan"].get("scope_exception"),
+            "diversity_verified": True,
+            "rationale": "confirmed",
+            "auditor_id": "activity auditor",
+            "independent_of_generation": True,
+            "boundary_review_ids": [],
+            "corrective_contrasts": [],
+        }
+        for c, h in handoff.items()
+    ]
+    for actor in ("RESOLVER", "Primary", "SECONDARY", f"generator {checks[1]['code']}"):
+        with pytest.raises(ValueError):
+            qualify(
+                *args,
+                resolutions=res,
+                activities=write(
+                    "activities.jsonl", [{**checks[0], "auditor_id": actor}, checks[1]]
+                ),
+            )
+        assert not payload("qualifications", "receipt.json").exists()
+    with pytest.raises(ValueError):
+        qualify(
+            *args,
+            resolutions=res,
+            activities=write(
+                "activities.jsonl",
+                [{**checks[0], "review_ids": checks[0]["review_ids"][1:]}, checks[1]],
+            ),
+        )
+    checks[0]["rejected_review_ids"] = [checks[0]["review_ids"].pop()]
+    requalification_cli.main(
+        [
+            "qualify",
+            *cli,
+            "--resolutions",
+            str(res),
+            "--activities",
+            str(write("activities.jsonl", checks)),
+        ]
+    )
+    assert read_review_history(ledger, require_latest=True).judged.height == 50
+    assert ledger._state(ledger._history()[0]).released_wave == 1
+    # The generic scale audit accepts this overlap. Restoration must repeat the child's rule.
+    path = payload("qualifications", "activities.jsonl")
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records[0]["auditor_id"] = "PRIMARY"
+    raw = "".join(json.dumps(r, sort_keys=True) + "\n" for r in records).encode()
+    path.write_bytes(raw)
+    receipt_path = payload("qualifications", "receipt.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["files"]["activities.jsonl"] = _hash(raw)
+    receipt_path.write_bytes(_json(receipt))
+    with pytest.raises(ValueError, match="independent"):
+        read_review_history(ledger, require_latest=True)
+
+
+def test_review_only_bound_response_candidates_when_resuming_before_screen(
+    stopped_parent, fresh_cohort, tmp_path
+):
+    ledger = child_case(stopped_parent, fresh_cohort, tmp_path)
+    ingest_rows(ledger, WATER, fixture_responses(ledger, WATER))
+    with pytest.raises(ValueError, match="Missing complete response"):
+        ledger.screen(1, 1, "initial")
+    batch = ledger.root / "responses" / f"{rq.COHORT}.{WATER}"
+    path = batch / "candidates.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["description"] = "Changed after response import"
+    write_lines(path, rows)
+    receipt = json.loads((batch / "receipt.json").read_bytes())
+    receipt["files"]["candidates.jsonl"] = _hash(path.read_bytes())
+    (batch / "receipt.json").write_bytes(_json(receipt))
+    parent, policy = stopped_parent
+    with pytest.raises(ValueError):
+        rq.open_continuation(parent, ledger.root, policy=policy)
+    assert not (ledger.root / "screens").exists()

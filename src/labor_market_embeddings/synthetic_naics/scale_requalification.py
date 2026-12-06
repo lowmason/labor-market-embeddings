@@ -1,6 +1,7 @@
 """Bind the targeted wave-one continuation to its stopped parent and design audit."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,9 +10,26 @@ import polars as pl
 from .cli import _hash, _json, _publish, _verified
 from .scale_cli import SCALE_CONFIG, load_prepared
 from .scale_design import validate_design
-from .scale_ledger import SLOT_FORMAT, ScaleLedger, _dump, freeze_requests
+from .scale_ledger import (
+    SLOT_FORMAT,
+    ScaleLedger,
+    _counts,
+    _deficits,
+    _dispatch,
+    _dump,
+    _first_round,
+    _generator_ids,
+    freeze_requests,
+    screen_snapshot,
+)
 from .scale_review import _FILES as REVIEW_STAGE_FILES
-from .scale_review import read_review_history, review_state
+from .scale_review import (
+    ReviewHistory,
+    _identity,
+    read_pending_review,
+    read_review_history,
+    review_state,
+)
 
 POLICY = SCALE_CONFIG.with_name("synthetic_naics_wave1_requalification.json")
 WATER, TOURS = "312112", "561520"
@@ -125,7 +143,7 @@ def _verify_parent(parent_run, run, pins):
         raise ValueError(
             "Expected a wave one stop for only the two audited diversity failures"
         )
-    return parent
+    return parent, history, latest[3]
 
 
 def _audit_packet(parent, policy, references_sha256):
@@ -161,7 +179,7 @@ def _audit_packet(parent, policy, references_sha256):
 
 
 def _prepare_inputs(parent_run, run, policy):
-    parent = _verify_parent(parent_run, run, policy["parent"])
+    parent, history, screen_digest = _verify_parent(parent_run, run, policy["parent"])
     parent_receipt = json.loads(
         _verified(parent_run, "receipt.json", parent.prepare_sha256)
     )
@@ -192,12 +210,12 @@ def _prepare_inputs(parent_run, run, policy):
         "audit_packet_sha256": _hash(_json(packet)),
     }
     files.update({"receipt.json": _json(receipt), "audit-packet.json": _json(packet)})
-    return files
+    return files, parent, history, screen_digest
 
 
 def prepare_continuation(parent_run: Path, run: Path, *, policy: dict) -> Path:
     """Publish the immutable child preparation and eligible design-audit handoff."""
-    files = _prepare_inputs(parent_run, run, policy)
+    files, *_ = _prepare_inputs(parent_run, run, policy)
     run.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=run.parent) as temporary:
         stage = Path(temporary) / "prepare"
@@ -208,7 +226,206 @@ def prepare_continuation(parent_run: Path, run: Path, *, policy: dict) -> Path:
     return run / "receipt.json"
 
 
+def screen_requalification(
+    historical: pl.DataFrame,
+    fresh: pl.DataFrame,
+    references: pl.DataFrame,
+    *,
+    confirmed_ids: set[str],
+) -> pl.DataFrame:
+    """Re-screen both histories. Retired targets keep their mechanical result and lose admission."""
+    incumbent_ids = set(historical["example_id"])
+    combined = pl.concat([historical, fresh], how="diagonal_relaxed")
+    screened = screen_snapshot(
+        combined, references, confirmed_ids=confirmed_ids, incumbent_ids=incumbent_ids
+    )
+    retired = pl.col("example_id").is_in(incumbent_ids) & pl.col("code").is_in(TARGETS)
+    return screened.with_columns(
+        (pl.col("active") & ~retired).alias("active"),
+        pl.when(pl.col("example_id").is_in(incumbent_ids))
+        .then(pl.lit("parent"))
+        .otherwise(pl.lit("fresh"))
+        .alias("origin"),
+    )
+
+
+_ROLE_FILES = {
+    "locked-primary": ("judgments.jsonl", "reviewer_id"),
+    "locked-secondary": ("judgments.jsonl", "reviewer_id"),
+    "review-labels": ("resolutions.jsonl", "resolver_id"),
+    "qualifications": ("activities.jsonl", "auditor_id"),
+}
+
+
+def _provisional_state(ledger, latest):
+    return replace(review_state(ledger, latest), released_wave=1, repairs=())
+
+
 class _ContinuationLedger(ScaleLedger):
+    def __init__(
+        self, run, prepared, parent, parent_history, parent_screen_sha256, packet
+    ):
+        super().__init__(run, prepared, _provisional_state)
+        self.parent = parent
+        self.parent_screen_sha256 = parent_screen_sha256
+        self.confirmed_ids = set(
+            parent_history.judged.filter(pl.col("outcome") == "exact")["example_id"]
+        )
+        self.planned_generators = {
+            _identity(actor) for actor in packet["generator_ids"]
+        }
+
+    def _check_roles(self, pending_key=None, pending_metadata=None, pending_files=None):
+        """Validate the complete actor sets, both before publication and on replay."""
+        audit = self.root / AUDIT
+        evidence = json.loads((audit / "receipt.json").read_bytes())
+        design_auditor = _identity(
+            json.loads(_verified(audit, "audit.json", evidence["files"]["audit.json"]))[
+                "auditor_id"
+            ]
+        )
+        generation = self.planned_generators.copy()
+        for code in TARGETS:
+            key = f"responses/{COHORT}.{code}"
+            directory = self.root / key
+            if key == pending_key:
+                settings = pending_metadata["generation_config"]
+            elif directory.exists():
+                settings = json.loads((directory / "receipt.json").read_bytes())[
+                    "generation_config"
+                ]
+            else:
+                continue
+            generation.update(_generator_ids(settings))
+        if design_auditor in generation:
+            raise ValueError("Generation must be independent of the design auditor")
+        previous = generation.copy()
+        for stage, (filename, field) in _ROLE_FILES.items():
+            key = f"{stage}/{COHORT}"
+            directory = self.root / key
+            if key == pending_key:
+                raw = pending_files[filename]
+            elif directory.exists():
+                receipt = json.loads((directory / "receipt.json").read_bytes())
+                raw = _verified(directory, filename, receipt["files"][filename])
+            else:
+                continue
+            team = {
+                _identity(json.loads(line)[field]) for line in raw.splitlines() if line
+            }
+            if previous & team:
+                raise ValueError(f"{stage} requires independent actor identities")
+            previous.update(team)
+
+    def _publish_node(self, key, metadata, files):
+        if key.split("/")[0] in {"responses", *_ROLE_FILES}:
+            self._check_roles(key, metadata, files)
+        return super()._publish_node(key, metadata, files)
+
+    def _screen_evidence(self, seen):
+        request_key = f"requests/{COHORT}"
+        request, digest = self._verify(request_key, seen=seen)
+        parents, frames = self._response_frames(request_key, request, digest, seen)
+        historical, parent_digest = self.parent.read_screen(
+            1, 3, "repair", expected_sha256=self.parent_screen_sha256
+        )
+        full = screen_requalification(
+            historical,
+            pl.concat(frames, how="diagonal_relaxed"),
+            self.references,
+            confirmed_ids=self.confirmed_ids,
+        )
+        fresh = full.filter(pl.col("origin") == "fresh")
+        counts, reasons = _counts(fresh)
+        metadata = {
+            "wave": 1,
+            "round": 1,
+            "tranche": "initial",
+            "sequence": 1,
+            "previous_screen": None,
+            "parents": {request_key: digest, **parents},
+            "review_evidence": request["review_evidence"],
+            "first_round": _first_round(fresh),
+            "counts": counts,
+            "reasons": reasons,
+            "deficits": _deficits(fresh, self.config["format_quotas"]),
+            "parent_screen_sha256": parent_digest,
+            "full_screen_sha256": _hash(_dump(full)),
+            "rejections": full.filter(~pl.col("mechanically_eligible"))
+            .select(
+                "origin", "example_id", "code", "normalized_text", "rejection_reasons"
+            )
+            .to_dicts(),
+        }
+        return full, metadata, {"screened.jsonl": _dump(fresh)}
+
+    def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
+        if _dispatch(wave, round_no, tranche) != COHORT:
+            raise ValueError("Expected the fixed continuation cohort")
+        with self._publication_lock():
+            _, metadata, files = self._screen_evidence({})
+            return self._publish_node(f"screens/{COHORT}", metadata, files)
+
+    def _verify_screen(self, receipt, seen):
+        full, metadata, files = self._screen_evidence(seen)
+        expected = {
+            "schema_version": 1,
+            "stage": "screens",
+            "prepare_sha256": self.prepare_sha256,
+            **metadata,
+            "files": {name: _hash(raw) for name, raw in files.items()},
+        }
+        if receipt != expected:
+            raise ValueError("Child screen differs from the recomputed full history")
+        self._check_roles()
+        return full
+
+    def read_full_screen(self):
+        """Return all original attempts after verifying the frozen fresh projection."""
+        seen = {}
+        receipt, _ = super()._verify(f"screens/{COHORT}", seen=seen)
+        return self._verify_screen(receipt, seen)
+
+    def _verify(self, key, expected=None, *, seen=None):
+        seen = {} if seen is None else seen
+        cached = key in seen
+        receipt, digest = super()._verify(key, expected, seen=seen)
+        if not cached and key.startswith("screens/"):
+            self._verify_screen(receipt, seen)
+        if not cached and key.startswith("responses/"):
+            # Re-derive candidates from the frozen requests and original response bytes.
+            raw = _verified(
+                self.root / key, "responses.jsonl", receipt["files"]["responses.jsonl"]
+            )
+            self.ingest(
+                receipt["batch_id"],
+                raw,
+                receipt["model_version"],
+                receipt["generation_config"],
+            )
+        return receipt, digest
+
+    def verify_progress(self):
+        for stage in ("screens", *REVIEW_STAGE_FILES):
+            if set(self._names(stage)) - {COHORT}:
+                raise ValueError("Unexpected continuation tranche")
+        expected_batches = {f"{COHORT}.{code}" for code in TARGETS}
+        batches = self._names("responses")
+        if set(batches) - expected_batches:
+            raise ValueError("Unexpected continuation response batch")
+        self._check_roles()
+        latest = self.latest_screen()
+        if latest is None:
+            seen = {}
+            for batch in batches:
+                self._verify(f"responses/{batch}", seen=seen)
+            if any(self._names(stage) for stage in REVIEW_STAGE_FILES):
+                raise ValueError("Missing child screen for locked reviews")
+        elif self._names("qualifications"):
+            read_review_history(self, require_latest=True)
+        else:
+            read_pending_review(self, *latest, ReviewHistory())
+
     def requests(
         self, wave, round_no, tranche, design, *, require_prior_qualification=False
     ):
@@ -216,12 +433,12 @@ class _ContinuationLedger(ScaleLedger):
 
 
 def _open_inputs(parent_run, run, policy):
-    files = _prepare_inputs(parent_run, run, policy)
+    files, parent, history, digest = _prepare_inputs(parent_run, run, policy)
     prepared = load_prepared(run, expected_receipt_sha256=_hash(files["receipt.json"]))
     packet = json.loads(
         _verified(run, "audit-packet.json", _hash(files["audit-packet.json"]))
     )
-    ledger = _ContinuationLedger(run, prepared, review_state)
+    ledger = _ContinuationLedger(run, prepared, parent, history, digest, packet)
     return ledger, packet
 
 
@@ -246,6 +463,7 @@ def open_continuation(parent_run: Path, run: Path, *, policy: dict) -> ScaleLedg
             raw = (run / AUDIT / "audit.json").read_bytes()
             _validate_audit(json.loads(raw), packet)
             _publish_cohort(ledger, packet, raw)
+            ledger.verify_progress()
     return ledger
 
 

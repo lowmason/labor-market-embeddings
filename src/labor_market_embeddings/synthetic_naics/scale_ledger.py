@@ -202,7 +202,11 @@ def _validate_error_rows(candidates):
 
 
 def screen_snapshot(
-    candidates: pl.DataFrame, references: pl.DataFrame, *, confirmed_ids: set[str]
+    candidates: pl.DataFrame,
+    references: pl.DataFrame,
+    *,
+    confirmed_ids: set[str],
+    incumbent_ids: set[str] | None = None,
 ) -> pl.DataFrame:
     """Screen every attempt. Resolve same-label ties by review, wave, round and ID."""
     candidates = candidates.drop(
@@ -222,11 +226,12 @@ def screen_snapshot(
     # key preserves the pilot rule and lets scale supply its incumbent preference.
     ordered = (
         candidates.with_columns(
-            pl.col("example_id").is_in(list(confirmed_ids)).alias("_confirmed")
+            pl.col("example_id").is_in(list(confirmed_ids)).alias("_confirmed"),
+            pl.col("example_id").is_in(list(incumbent_ids or ())).alias("_incumbent"),
         )
         .sort(
-            ["_confirmed", "wave", "round", "example_id"],
-            descending=[True, False, False, False],
+            ["_incumbent", "_confirmed", "wave", "round", "example_id"],
+            descending=[True, True, False, False, False],
         )
         .rename({"example_id": "_original"})
         .with_row_index("_rank")
@@ -236,7 +241,7 @@ def screen_snapshot(
     )
     result = screen_candidates(ordered, references)
     return (
-        result.drop("example_id", "_rank", "_confirmed")
+        result.drop("example_id", "_rank", "_confirmed", "_incumbent")
         .rename({"_original": "example_id"})
         .with_columns(pl.col("mechanically_eligible").alias("active"))
         .sort("wave", "round", "code", "slot", "example_id")
@@ -704,6 +709,30 @@ class ScaleLedger:
             _generator_ids(settings)
             return self._publish_node(response_key, metadata, files)
 
+    def _response_frames(self, request_key, request, req_digest, seen):
+        parents, frames = {}, []
+        for batch_id in sorted(request["batches"]):
+            parent = f"responses/{batch_id}"
+            if not (self.root / parent).is_dir():
+                raise ValueError(f"Missing complete response for {batch_id}")
+            response, digest = self._verify(parent, seen=seen)
+            if response["parents"] != {request_key: req_digest}:
+                raise ValueError("Response was bound to a different request")
+            parents[parent] = digest
+            raw = _verified(
+                self.root / parent,
+                "candidates.jsonl",
+                response["files"]["candidates.jsonl"],
+            )
+            frames.append(
+                _ndjson(raw).with_columns(
+                    pl.lit(digest).alias("batch_sha256"),
+                    pl.lit(req_digest).alias("request_sha256"),
+                    pl.lit(batch_id).alias("batch_id"),
+                )
+            )
+        return parents, frames
+
     def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
         name = _dispatch(wave, round_no, tranche)
         key = f"screens/{name}"
@@ -736,26 +765,11 @@ class ScaleLedger:
                     )
                 )
                 frames.append(previous)
-            for batch_id in sorted(request["batches"]):
-                parent = f"responses/{batch_id}"
-                if not (self.root / parent).is_dir():
-                    raise ValueError(f"Missing complete response for {batch_id}")
-                response, digest = self._verify(parent, seen=seen)
-                if response["parents"] != {request_key: req_digest}:
-                    raise ValueError("Response was bound to a different request")
-                parents[parent] = digest
-                raw = _verified(
-                    self.root / parent,
-                    "candidates.jsonl",
-                    response["files"]["candidates.jsonl"],
-                )
-                frames.append(
-                    _ndjson(raw).with_columns(
-                        pl.lit(digest).alias("batch_sha256"),
-                        pl.lit(req_digest).alias("request_sha256"),
-                        pl.lit(batch_id).alias("batch_id"),
-                    )
-                )
+            response_parents, attempted = self._response_frames(
+                request_key, request, req_digest, seen
+            )
+            parents.update(response_parents)
+            frames.extend(attempted)
             history = screen_snapshot(
                 pl.concat(frames, how="diagonal_relaxed"),
                 self.references,
