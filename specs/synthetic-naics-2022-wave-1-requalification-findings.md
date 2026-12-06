@@ -1,6 +1,65 @@
 # Synthetic 2022 NAICS wave 1 requalification findings
 
-**Held before request export.** Independent auditor `rq_design_auditor` approved the tour-operator design and held the bottled-water design because one contrast lacked support in the frozen eligible Census projection. The hold applies to the full 50-slot cohort. The original wave 1 stop remains authoritative, and wave 2 remains closed. [Requalification spec](completed/synthetic-naics-2022-wave-1-requalification.md)
+## Revised packet with the ice-manufacturing contrast
+
+**Pass on 2026-12-06.** This decision applies to the continuation under
+`artifacts/synthetic-naics/scale-2022-wave1-requalification-ice/`. The original
+wave 1 stop remains in the parent ledger. The earlier continuation's audit hold
+is recorded below. Wave 2 and model fitting were outside this run.
+
+The revised packet used `312113` Ice Manufacturing to distinguish making ice
+from purifying and bottling still drinking water. Descriptions rows 351 and
+352 support the distinction. An independent auditor signed off on the revised
+packet before request export.
+
+| Intended code | Generated | Mechanically eligible | Exact label | Activity confirmed and admitted |
+| --- | ---: | ---: | ---: | ---: |
+| `312112` Bottled Water Manufacturing | 25 | 25 | 25 | 21 |
+| `561520` Tour Operators | 25 | 25 | 25 | 24 |
+| **Total** | **50** | **50** | **50** | **45** |
+
+The model-assisted blind review yielded 16 of 16 exact short phrases, 18 of
+18 compact descriptions, 10 of 10 owner-style descriptions, and 6 of 6
+close-code descriptions. The independent secondary review agreed on all
+eight sampled rows. There were zero adjudications and zero cross-code
+quarantines. The historical `561510`–`561599` confusion remained resolved
+with its supporting description retained.
+
+The separate activity audit confirmed all six close-code witnesses. It
+confirmed 11 still-water and 10 naturally carbonated-water descriptions
+and retained 24 tour-assembly descriptions under the approved scope
+exception. Four water short phrases left the party responsible for
+purification unclear. One tour short phrase left the operator's assembly of
+a second travel service unclear. Those five slots reopened when the fresh
+cohort replaced the two codes' historical rows.
+
+The revised opening-wave assembly admits **2,481 of 2,500** rows across
+100 codes. Nineteen quota slots remain open, including the 14 historical
+gaps carried forward. The counts-only Census comparison covered 4,042
+validation and 3,013 test entries in each arm. The incumbent and augmented
+arms each had zero exact and zero near-duplicate matches.
+
+| Frozen evidence | SHA-256 |
+| --- | --- |
+| Revised audit packet | `0a57df73d2b31ab2e7e531777175c7f4e9b39ccfb7245119fd3666cf5dbd7a2d` |
+| Locked design decision | `7ce7d82ae5ae5f112b2e1ef304f5c8d50cf2a1782e9d23cd844ca1d89157a13c` |
+| Qualification receipt | `0733539d9e0ee58181dbee48ce3b76e72af7d0b938c6ddeedd959826cfa84eee` |
+| Qualification report | `1032dd8f5faed8d9feba1c329c1820afa7f03dc143202ff3a9ee2aaa25073818` |
+| Counts-only comparison | `175c3505e89dc910195d793cfb8caa026d797c145bc0832fed1e708394445aa8` |
+
+The receipt, report, and comparison are in
+`requalifications/f15f0ae389dc08ff80bc399feafe4fc92ec30da423e151c9964099a8a3738330/`
+under the revised continuation. The isolated comparison used the pinned
+upstream Git revision and the existing audit dependency environment because
+the worktree test environment lacks PyArrow.
+
+Replaying assembly and qualification reproduced all output bytes. The
+read-only verifier rebuilt the pass against the recorded receipt hash and
+original parent stop hash. All 390 repository tests passed.
+
+## Original packet with the flavored-water contrast
+
+**Held before request export.** Independent auditor `rq_design_auditor` approved the tour-operator design and held the bottled-water design because one contrast lacked support in the frozen eligible Census projection. The hold covered all 50 slots in that continuation. The original wave 1 stop governed that run. [Requalification spec](completed/synthetic-naics-2022-wave-1-requalification.md)
 
 ## Design audit
 
