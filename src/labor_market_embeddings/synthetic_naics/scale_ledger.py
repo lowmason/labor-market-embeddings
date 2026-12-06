@@ -30,6 +30,26 @@ _BATCH = re.compile(
 )
 
 
+def _generator_ids(settings):
+    """Identify the actual generator and other named contributors to the batch."""
+    keys = ("worker_id", "generator_id", "agent_id")
+    identities = {
+        settings[key].strip().casefold()
+        for key in keys
+        if isinstance(settings, dict)
+        and isinstance(settings.get(key), str)
+        and settings[key].strip()
+    }
+    if not identities:
+        raise ValueError(
+            "Scale generation settings require an actual generator identity"
+        )
+    designer = settings.get("designer_id")
+    if isinstance(designer, str) and designer.strip():
+        identities.add(designer.strip().casefold())
+    return identities
+
+
 def _dispatch(wave, round_no, tranche):
     if (
         type(wave) is not int
@@ -242,6 +262,7 @@ class ReviewState:
     repairs: tuple[Repair, ...] = ()
     # Paths relative to the run directory and SHA-256 of locked review receipts.
     evidence: tuple[tuple[str, str], ...] = ()
+    stopped: bool = False
 
 
 def _mechanical_only(ledger, latest):
@@ -575,7 +596,9 @@ class ScaleLedger:
             raise ValueError("No unresolved slots with an unspent code-round")
         return slots
 
-    def requests(self, wave, round_no, tranche, design):
+    def requests(
+        self, wave, round_no, tranche, design, *, require_prior_qualification=False
+    ):
         name = _dispatch(wave, round_no, tranche)
         if round_no > self.config["replacement_rounds"] + 1 or (
             round_no == 1 and tranche != "initial"
@@ -601,6 +624,17 @@ class ScaleLedger:
                 original, digest = _round_one_parent(wave, _hash(_json(cohort)), seen)
                 parents[original] = digest
             state = self._state(latest)
+            if round_no > 1 and require_prior_qualification:
+                if not latest or f"qualifications/{latest[1]}/receipt.json" not in dict(
+                    state.evidence
+                ):
+                    raise ValueError(
+                        "Complete the latest qualification before dispatching replacements"
+                    )
+                if state.stopped:
+                    raise ValueError(
+                        "Replacement dispatch is stopped by wave qualification"
+                    )
             slots = self._schedule(wave, round_no, cohort, latest, state, seen)
             frame = freeze_requests(
                 self.references,
@@ -664,6 +698,7 @@ class ScaleLedger:
         if (self.root / response_key).is_dir():
             return self._publish_node(response_key, metadata, files)
         with self._publication_lock():
+            _generator_ids(settings)
             return self._publish_node(response_key, metadata, files)
 
     def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):

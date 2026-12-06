@@ -331,3 +331,52 @@ def test_cli_screen_waits_for_prior_qualification(run):  # noqa: F811
     scale_cli.main(["screen", *args, "1"])
     complete_tranche(run, 1, 1)
     scale_cli.main(["screen", *args, "2"])
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_cli_replacements_require_current_qualification(run, stopped):  # noqa: F811
+    batch, req = dispatch(run)
+    errors = range(1, 26) if stopped else [2]
+    ingest(run, batch, response(req, errors=errors))
+    run.screen(1, 1, "initial")
+    design = run.root / "design-input.json"
+    design.write_text("{}")
+    args = [
+        "requests",
+        "--run-dir",
+        str(run.root),
+        "--wave",
+        "1",
+        "--round",
+        "2",
+        "--design",
+        str(design),
+    ]
+    receipt = run.root / "requests/w001-r2-initial/receipt.json"
+    if not stopped:
+        with pytest.raises(ValueError, match="qualif"):
+            scale_cli.main(args)
+        assert not receipt.exists()
+    complete_tranche(run, 1, 1, [f"Output for {CODES[0]} part {s}" for s in (1, 9)])
+    if stopped:
+        with pytest.raises(ValueError, match="stop"):
+            scale_cli.main(args)
+        assert not receipt.exists()
+    else:
+        scale_cli.main(args)
+        _, slots, frozen, _ = run.read_requests(1, 2)
+        assert {r["repair_reason"] for r in slots} == {"confusion", "quota"}
+        assert (
+            "qualifications/w001-r1-initial/receipt.json" in frozen["review_evidence"]
+        )
+        (batch,) = frozen["batches"]
+        ingest(run, batch, response(run.read_batch(batch)[0]))
+        run.screen(1, 2, "initial")
+        third = args.copy()
+        third[third.index("--round") + 1] = "3"
+        with pytest.raises(ValueError, match="qualif"):
+            scale_cli.main(third)
+        assert not (run.root / "requests/w001-r3-initial").exists()
+        before = receipt.read_bytes()
+        scale_cli.main(args)
+        assert receipt.read_bytes() == before

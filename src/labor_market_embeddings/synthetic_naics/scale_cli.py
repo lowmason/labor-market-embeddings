@@ -159,7 +159,11 @@ def open_ledger(run: Path) -> ScaleLedger:
 
 def _requests(args):
     receipt = open_ledger(args.run_dir).requests(
-        args.wave, args.round, args.tranche, json.loads(args.design.read_bytes())
+        args.wave,
+        args.round,
+        args.tranche,
+        json.loads(args.design.read_bytes()),
+        require_prior_qualification=True,
     )
     print(json.dumps(receipt["batches"], sort_keys=True))
 

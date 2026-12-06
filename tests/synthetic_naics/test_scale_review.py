@@ -7,8 +7,10 @@ from test_scale_ledger import CODES, dispatch, ingest, response, run  # noqa: F4
 from labor_market_embeddings.synthetic_naics import scale_cli
 from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 from labor_market_embeddings.synthetic_naics.review import FORMATS, packets
+from labor_market_embeddings.synthetic_naics.scale_ledger import SLOT_FORMAT
 from labor_market_embeddings.synthetic_naics.scale_review import (
     _repairs,
+    _wave_evidence,
     build_review_key,
     qualify_wave,
     read_review_history,
@@ -153,7 +155,7 @@ def test_activity_claims_and_recurring_confusions_hold_wave():
 
 
 @pytest.fixture
-def review_inputs(run):  # noqa: F811
+def review_inputs(run, request):  # noqa: F811
     batch, req = dispatch(run)
     run.ingest(
         batch,
@@ -161,6 +163,20 @@ def review_inputs(run):  # noqa: F811
         "fixture",
         {"worker_id": "Generator A"},
     )
+    if hasattr(request, "param"):
+        # Replay a historical fixture or a candidate file that disagrees with its receipt.
+        candidate_settings, receipt_settings = request.param
+        node = run.root / "responses" / batch
+        candidates = node / "candidates.jsonl"
+        pl.read_ndjson(candidates).with_columns(
+            pl.lit(json.dumps(candidate_settings, sort_keys=True)).alias(
+                "generation_config"
+            )
+        ).write_ndjson(candidates)
+        receipt = json.loads((node / "receipt.json").read_bytes())
+        receipt["generation_config"] = receipt_settings
+        receipt["files"]["candidates.jsonl"] = _hash(candidates.read_bytes())
+        (node / "receipt.json").write_bytes(_json(receipt))
     run.screen(1, 1, "initial")
     args = ["--wave", "1", "--round", "1", "--run-dir", str(run.root)]
     scale_cli.main(["review", *args])
@@ -670,7 +686,7 @@ def test_confusion_repairs_reserve_compatible_existing_slots(witness_slots, expe
         )
     repairs = _repairs(
         summary,
-        pl.DataFrame([{"code": c, "corrective_contrasts": []}]),
+        {c: {"corrective_contrasts": []}},
         {c: plan},
         review_slots,
     )
@@ -683,3 +699,155 @@ def test_incomplete_secondary_lock_cannot_leave_a_new_primary(review_inputs):
     with pytest.raises(ValueError, match="Incomplete"):
         scale_cli.main(["qualify", *args, "--judgments", write("both.jsonl", js)])
     assert not payload("locked-primary", "receipt.json").exists()
+
+
+@pytest.mark.parametrize(
+    "final_round,alternate,decision",
+    [
+        (2, False, "needs_repair"),
+        (3, False, "stop"),
+        (2, True, "pass"),
+    ],
+)
+def test_qualification_jointly_selects_boundary_and_diversity(
+    final_round, alternate, decision
+):
+    rs, js = rows(25)
+    for r, j in zip(rs, js, strict=True):
+        r["activity_id"] = "1"
+        r["format"] = SLOT_FORMAT[r["slot"]]
+        j["independent_exact"] = j["needs_second_review"] = r["format"] == "close_code"
+    # The only original second activity occupies the boundary replacement's slot.
+    rs[22]["activity_id"] = "0"
+    for j in (js[0], js[8]):
+        j.update(assigned_code=CODES[1], outcome="different_code")
+    witnesses = []
+    for i in range(22, 24 if alternate else 23):
+        desc = f"independent boundary {i}"
+        rs.append(
+            {
+                **rs[i],
+                "activity_id": "1",
+                "round": final_round,
+                "example_id": desc,
+                "description": desc,
+                "normalized_text": desc,
+                "alternative_code": CODES[1],
+                "distinguishing_fact": "fictional discriminator",
+            }
+        )
+        js.append(
+            {
+                **js[i],
+                "example_id": desc,
+                "review_id": desc,
+                "description_sha256": _hash(desc.encode()),
+                "sequence": final_round,
+                "generated_sequence": final_round,
+                "dispatch_review_sequence": 1,
+            }
+        )
+        witnesses.append(desc)
+    check = {**audit(CODES[0], js), "boundary_review_ids": witnesses}
+    summary = qualify(rs, js, [check])
+    assert summary["decision"] == decision
+    assert summary["activity_coverage"][CODES[0]]["passes"] == alternate
+    assert summary["pending_semantic_codes"] == ([] if alternate else [CODES[0]])
+    if not alternate:
+        plans = {
+            CODES[0]: {
+                "activities": {"0": "first", "1": "second"},
+                "contrasts": [{"alternative_code": CODES[1]}],
+            }
+        }
+        check["corrective_contrasts"] = []
+        summary, repair_audits = _wave_evidence(
+            pl.from_dicts(rs, infer_schema_length=None),
+            pl.from_dicts(js, infer_schema_length=None),
+            pl.DataFrame([check]),
+            wave=1,
+        )
+        slots = {j["review_id"]: r["slot"] for j, r in zip(js, rs, strict=True)}
+        repairs = _repairs(summary, repair_audits, plans, slots)
+        assert [
+            (r["activity_id"], r["slot"]) for r in repairs if r["reason"] == "diversity"
+        ] == [("0", 1)]
+
+
+@pytest.mark.parametrize(
+    "review_inputs",
+    [
+        ({"designer_id": "Designer"}, {"designer_id": "Designer"}),
+        ({"worker_id": "unauthenticated worker"}, {"worker_id": "Generator A"}),
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize("entry", ["lock-pass", "qualify"])
+def test_review_requires_bound_generator_provenance(review_inputs, entry):
+    _, args, payload, write, js = review_inputs
+    if entry == "lock-pass":
+        args = [*args, "--pass", "primary"]
+        js = [j for j in js if j["review_pass"] == "primary"]
+    with pytest.raises(ValueError, match="generator|generation"):
+        scale_cli.main([entry, *args, "--judgments", write("input.jsonl", js)])
+    assert not payload("locked-primary", "receipt.json").exists()
+
+
+def test_competing_boundary_witnesses_schedule_the_uncovered_pair():
+    rs, js = rows()
+    alternatives = [CODES[1], "110003"]
+    witnesses = []
+    for index, other in enumerate(alternatives):
+        for j in js[12 + 2 * index : 14 + 2 * index]:
+            j.update(assigned_code=other, outcome="different_code")
+        desc = f"boundary for {other}"
+        rs.append(
+            {
+                **rs[0],
+                "slot": 23,
+                "round": 2,
+                "example_id": desc,
+                "description": desc,
+                "normalized_text": desc,
+                "alternative_code": other,
+                "distinguishing_fact": "verified boundary",
+                "contrast_locators": [CODES[0], other],
+            }
+        )
+        js.append(
+            {
+                **js[0],
+                "example_id": desc,
+                "review_id": desc,
+                "description_sha256": _hash(desc.encode()),
+                "sequence": 2,
+                "generated_sequence": 2,
+                "dispatch_review_sequence": 1,
+            }
+        )
+        witnesses.append(desc)
+    check = {
+        **audit(CODES[0], js),
+        "boundary_review_ids": witnesses,
+        "corrective_contrasts": [],
+    }
+    summary = qualify(rs, js, [check])
+    assert summary["decision"] == "needs_repair"
+    assert sorted(p["status"] for p in summary["recurring_pairs"]) == [
+        "open",
+        "resolved",
+    ]
+    # The previously witnessed override need not recur in the latest audit.
+    plan = {"activities": {"0": "first", "1": "second"}, "contrasts": []}
+    summary, repair_audits = _wave_evidence(
+        pl.from_dicts(rs, infer_schema_length=None),
+        pl.from_dicts(js, infer_schema_length=None),
+        pl.DataFrame([check]),
+        wave=1,
+    )
+    slots = {j["review_id"]: r["slot"] for j, r in zip(js, rs, strict=True)}
+    repairs = _repairs(summary, repair_audits, {CODES[0]: plan}, slots)
+    confusion = [r for r in repairs if r["reason"] == "confusion"]
+    assert len(confusion) == 1 and confusion[0]["slot"] in (24, 25)
+    repair = confusion[0]["contrast"]
+    assert repair["source_locators"] == [CODES[0], repair["alternative_code"]]

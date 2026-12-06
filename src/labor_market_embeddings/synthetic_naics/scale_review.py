@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
+from itertools import product
 
 import polars as pl
 
@@ -20,7 +21,7 @@ from .review import (
     reconcile,
 )
 from .scale_design import _reference_locators, _validate_plan
-from .scale_ledger import Repair, ReviewState, _dispatch
+from .scale_ledger import _BATCH, Repair, ReviewState, _dispatch, _generator_ids
 
 KEY = {
     "review_id": pl.String,
@@ -233,10 +234,76 @@ def _pairs(reviewed, confirmed_boundaries):
     return result
 
 
+def _witness_sets(code, pairs):
+    return [
+        (
+            next(c for c in pair["codes"] if c != code),
+            set(pair["resolution_review_ids"].get(code, [])),
+        )
+        for pair in pairs
+        if code in pair["affected_codes"]
+    ]
+
+
+def _choose_slots(rows, audit, witnesses):
+    """Enumerate only constrained close slots. Unconstrained slots need at most one diversity swap."""
+    slots = defaultdict(list)
+    witness_by_id = {}
+    for other, ids in witnesses:
+        witness_by_id.update((rid, other) for rid in ids)
+    boundary_ids = set(audit["boundary_review_ids"])
+    choices = {}
+    for r in sorted(rows, key=lambda r: r["example_id"]):
+        slots[r["slot"]].append(r)
+        rid = r["review_id"]
+        if (
+            rid in boundary_ids
+            and rid in witness_by_id
+            and r["format"] == "close_code"
+            and r["alternative_code"] == witness_by_id[rid]
+            and r["independent_exact"]
+            and r["needs_second_review"]
+        ):
+            choices[rid] = witness_by_id[rid]
+    constrained = sorted(
+        {s for s, pool in slots.items() if any(r["review_id"] in choices for r in pool)}
+    )
+    free = [s for s in sorted(slots) if s not in constrained]
+    defaults = {s: pool[0] for s, pool in slots.items()}
+    diversity_target = 1 if audit.get("scope_exception") else 2
+    best, best_score = {}, (-1, -1)
+    for assignment in product(*(slots[s] for s in constrained)):
+        selected = defaults | dict(zip(constrained, assignment, strict=True))
+        covered = {
+            choices[r["review_id"]] for r in assignment if r["review_id"] in choices
+        }
+        acts = {r["activity_id"] for r in selected.values()}
+        if len(acts) == 1 and diversity_target == 2 and len(slots) >= 2:
+            substitutes = (
+                r for s in free for r in slots[s] if r["activity_id"] not in acts
+            )
+            replacement = min(substitutes, key=lambda r: r["example_id"], default=None)
+            if replacement:
+                selected[replacement["slot"]] = replacement
+                acts.add(replacement["activity_id"])
+        score = (len(covered), int(len(acts) >= diversity_target))
+        if score > best_score:
+            best, best_score = selected, score
+        if score == (len(witnesses), 1):
+            break
+    return [best[s] for s in sorted(best)]
+
+
 def qualify_wave(
     screened: pl.DataFrame, judged: pl.DataFrame, activities: pl.DataFrame, *, wave: int
 ) -> dict:
     """Evaluate current evidence. initial_eligible freezes the first screen of each wave."""
+    summary, _ = _wave_evidence(screened, judged, activities, wave=wave)
+    return summary
+
+
+def _wave_evidence(screened, judged, activities, *, wave):
+    """Return the public summary and code-level audit copies for repair planning."""
     if "initial_eligible" not in screened.columns:
         if screened["wave"].n_unique() != 1 or set(screened["round"]) != {1}:
             raise ValueError(
@@ -274,7 +341,9 @@ def qualify_wave(
     checks = {a["code"]: a for a in activities.iter_rows(named=True)}
     if set(checks) != codes or len(checks) != activities.height:
         raise ValueError("Activity audit must cover every screened code")
-    boundary_ids, occupied, coverage = set(), set(), {}
+    boundary_ids = {rid for a in checks.values() for rid in a["boundary_review_ids"]}
+    recurring = _pairs(reviewed.values(), boundary_ids)
+    occupied, coverage = set(), {}
     for code, a in checks.items():
         live = exact[code]
         ids = set(a["review_ids"])
@@ -284,23 +353,50 @@ def qualify_wave(
             raise ValueError(f"Unsubstantiated exact activity evidence for {code}")
         if not set(a["boundary_review_ids"]) <= ids:
             raise ValueError("Boundary evidence requires a confirmed exact review")
-        boundary_ids.update(a["boundary_review_ids"])
-        occupied.update((code, live[i]["slot"]) for i in ids)
-        # Distinct activities must survive the one-candidate-per-slot admission rule.
-        support = {(live[i]["activity_id"], live[i]["slot"]) for i in ids}
-        distinct = (
-            len({activity for activity, _ in support}) >= 2
-            and len({slot for _, slot in support}) >= 2
+        selected = _choose_slots(
+            (live[i] for i in ids), a, _witness_sets(code, recurring)
         )
+        occupied.update((code, r["slot"]) for r in selected)
+        selected_ids = {r["review_id"] for r in selected}
+        selected_activities = {r["activity_id"] for r in selected}
         coverage[code] = {
             "confirmed_activity_ids": sorted(a["confirmed_activity_ids"]),
             "scope_exception": a["scope_exception"],
             "passes": bool(
                 a["diversity_verified"]
-                and (distinct or (support and a["scope_exception"]))
+                and len(selected_activities) >= (1 if a["scope_exception"] else 2)
             ),
         }
-    recurring = _pairs(reviewed.values(), boundary_ids)
+        # When a boundary occupies the only second-activity witness's slot,
+        # schedule the activity absent from the jointly feasible selection.
+        if (
+            a["diversity_verified"]
+            and not coverage[code]["passes"]
+            and len(a["confirmed_activity_ids"]) >= 2
+            and len(selected) >= 2
+        ):
+            a["confirmed_activity_ids"] = sorted(selected_activities)
+        for pair in recurring:
+            evidence = pair["resolution_review_ids"]
+            if (
+                code in evidence
+                and evidence[code]
+                and selected_ids.isdisjoint(evidence[code])
+            ):
+                witness = live[evidence[code][0]]
+                # A prior audit may omit the override once its witness was confirmed.
+                # Keep that witness's cited contrast available for the new repair.
+                if witness.get("contrast_locators"):
+                    a.setdefault("displaced_contrasts", []).append(
+                        {
+                            "activity_id": witness["activity_id"],
+                            "alternative_code": witness["alternative_code"],
+                            "distinguishing_fact": witness["distinguishing_fact"],
+                            "source_locators": witness["contrast_locators"],
+                        }
+                    )
+                evidence[code] = []
+                pair["status"] = "open"
     pending = {code for code, check in coverage.items() if not check["passes"]}
     for pair in recurring:
         pending.update(
@@ -323,7 +419,7 @@ def qualify_wave(
         "quota_deficits": [
             {"code": c, "slot": s} for c, s in sorted(required - occupied)
         ],
-    }
+    }, checks
 
 
 @dataclass
@@ -387,14 +483,45 @@ class _Stage:
         return True
 
     @cached_property
+    def generators_by_batch(self):
+        generators = {}
+        columns = [
+            "wave",
+            "round",
+            "tranche",
+            "code",
+            "batch_id",
+            "batch_sha256",
+            "generation_config",
+        ]
+        for wave, round_no, tranche, code, batch, digest, raw in (
+            self.screened().select(columns).unique().iter_rows()
+        ):
+            if (
+                not _BATCH.fullmatch(batch)
+                or batch != f"{_dispatch(wave, round_no, tranche)}.{code}"
+            ):
+                raise ValueError("Invalid generation batch identity in screened rows")
+            directory = self.ledger.root / "responses" / batch
+            receipt = json.loads(_verified(directory, "receipt.json", digest))
+            settings = receipt.get("generation_config")
+            if receipt["batch_id"] != batch or json.loads(raw) != settings:
+                raise ValueError(
+                    "Screened generation settings differ from the bound response receipt"
+                )
+            generators[batch] = _generator_ids(settings)
+        return generators
+
+    @cached_property
     def generators_by_digest(self):
         eligible = self.screened().filter(
             pl.col("active") & pl.col("mechanically_eligible")
         )
+        generators = self.generators_by_batch
         return {
-            _text_digest(description): _generator_ids(raw)
-            for description, raw in eligible.select(
-                "description", "generation_config"
+            _text_digest(description): generators[batch]
+            for description, batch in eligible.select(
+                "description", "batch_id"
             ).iter_rows()
         }
 
@@ -632,7 +759,13 @@ def review_state(ledger, latest):
         if history.judged.height
         else []
     )
-    return ReviewState(released, frozenset(exact), repairs, tuple(history.evidence))
+    return ReviewState(
+        released,
+        frozenset(exact),
+        repairs,
+        tuple(history.evidence),
+        stopped=any(q["decision"] == "stop" for q in history.qualifications),
+    )
 
 
 def _stage(ledger, wave, round_no, tranche):
@@ -703,15 +836,6 @@ def _valid_fields(row, required):
         )
         and ("review_config" not in row or isinstance(row["review_config"], dict))
     )
-
-
-def _generator_ids(raw):
-    settings = json.loads(raw)
-    return {
-        _identity(settings[k])
-        for k in ("worker_id", "generator_id", "designer_id", "agent_id")
-        if isinstance(settings.get(k), str)
-    }
 
 
 def _validate_assignment(row, config):
@@ -1009,15 +1133,15 @@ def _id_list(a, key):
     return set(values)
 
 
-def _validate_checks(ledger, checks, handoff, screen):
+def _validate_checks(stage, checks, handoff, screen):
     if len(checks) != len(handoff) or {a.get("code") for a in checks} != handoff.keys():
         raise ValueError(
             "Activity audits must cover exactly the post-label handoff codes"
         )
-    refs = _reference_locators(ledger.references)
+    refs = _reference_locators(stage.ledger.references)
     generators = defaultdict(set)
-    for code, raw in screen.select("code", "generation_config").unique().iter_rows():
-        generators[code].update(_generator_ids(raw))
+    for code, batch in screen.select("code", "batch_id").unique().iter_rows():
+        generators[code].update(stage.generators_by_batch[batch])
     for a in checks:
         c = a["code"]
         if (
@@ -1123,9 +1247,8 @@ def _reserved_slots(pairs, free, review_slots):
     return reserved
 
 
-def _repairs(summary, activities, plans, review_slots):
+def _repairs(summary, by_code, plans, review_slots):
     repairs = []
-    by_code = {r["code"]: r for r in activities.iter_rows(named=True)}
     free = defaultdict(set)
     for d in summary["quota_deficits"]:
         free[d["code"]].add(d["slot"])
@@ -1139,7 +1262,11 @@ def _repairs(summary, activities, plans, review_slots):
             if other in (by_code[c].get("unsupported_alternatives") or []):
                 p["unverified_boundaries"][c] = by_code[c]["rationale"]
                 continue
-            contrasts = [*by_code[c]["corrective_contrasts"], *plans[c]["contrasts"]]
+            contrasts = [
+                *by_code[c]["corrective_contrasts"],
+                *plans[c]["contrasts"],
+                *by_code[c].get("displaced_contrasts", []),
+            ]
             target = next(
                 (k for k in contrasts if k["alternative_code"] == other), None
             )
@@ -1175,8 +1302,9 @@ def _repairs(summary, activities, plans, review_slots):
             continue
         plan = plans[c]
         activities_available = list(plan["activities"])
+        represented = by_code[c]["confirmed_activity_ids"]
         activity = next(
-            (v for v in activities_available if v not in a["confirmed_activity_ids"]),
+            (v for v in activities_available if v not in represented),
             activities_available[-1],
         )
         slot = min(range(1, 23), key=lambda s: (s not in free[c], s))
@@ -1221,18 +1349,20 @@ def qualify(
 
 
 def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
-    _validate_checks(stage.ledger, checks, handoff, screen)
+    _validate_checks(stage, checks, handoff, screen)
     combined = {r["code"]: r for r in stage.prior.activities.iter_rows(named=True)}
     combined.update({r["code"]: r for r in checks})
     audited = _frame(list(combined.values()))
-    summary = qualify_wave(screen, judged, audited, wave=stage.screen_receipt["wave"])
+    summary, repair_audits = _wave_evidence(
+        screen, judged, audited, wave=stage.screen_receipt["wave"]
+    )
     review_slots = dict(
         judged.select("review_id", "example_id")
         .join(screen.select("example_id", "slot"), on="example_id", validate="1:1")
         .select("review_id", "slot")
         .iter_rows()
     )
-    summary["repairs"] = _repairs(summary, audited, plans, review_slots)
+    summary["repairs"] = _repairs(summary, repair_audits, plans, review_slots)
     summary.update(
         dispatch=stage.name,
         sequence=stage.screen_receipt["sequence"],

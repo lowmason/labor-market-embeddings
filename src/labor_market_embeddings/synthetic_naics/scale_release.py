@@ -12,7 +12,6 @@ import sys
 import tarfile
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -21,7 +20,14 @@ import polars as pl
 from .cli import _hash, _json, _verified
 from .generate import FORMATS
 from .scale_ledger import _counts, screen_snapshot
-from .scale_review import _joined, _pairs, read_pending_review, read_review_history
+from .scale_review import (
+    _choose_slots,
+    _joined,
+    _pairs,
+    _witness_sets,
+    read_pending_review,
+    read_review_history,
+)
 from .screen import METHOD, comparison_receipt, normalize
 
 CODE_COUNT = 1012
@@ -101,66 +107,6 @@ def _valid_metadata(row):
             )
         )
     )
-
-
-def _witness_sets(code, pairs):
-    return [
-        (
-            next(c for c in pair["codes"] if c != code),
-            set(pair["resolution_review_ids"].get(code, [])),
-        )
-        for pair in pairs
-        if code in pair["affected_codes"]
-    ]
-
-
-def _choose_slots(rows, audit, witnesses):
-    """Enumerate only constrained close slots. Unconstrained slots need at most one diversity swap."""
-    slots = defaultdict(list)
-    witness_by_id = {}
-    for other, ids in witnesses:
-        witness_by_id.update((rid, other) for rid in ids)
-    boundary_ids = set(audit["boundary_review_ids"])
-    choices = {}
-    for r in sorted(rows, key=lambda r: r["example_id"]):
-        slots[r["slot"]].append(r)
-        rid = r["review_id"]
-        if (
-            rid in boundary_ids
-            and rid in witness_by_id
-            and r["format"] == "close_code"
-            and r["alternative_code"] == witness_by_id[rid]
-            and r["independent_exact"]
-            and r["needs_second_review"]
-        ):
-            choices[rid] = witness_by_id[rid]
-    constrained = sorted(
-        {s for s, pool in slots.items() if any(r["review_id"] in choices for r in pool)}
-    )
-    free = [s for s in sorted(slots) if s not in constrained]
-    defaults = {s: pool[0] for s, pool in slots.items()}
-    diversity_target = 1 if audit.get("scope_exception") else 2
-    best, best_score = {}, (-1, -1)
-    for assignment in product(*(slots[s] for s in constrained)):
-        selected = defaults | dict(zip(constrained, assignment, strict=True))
-        covered = {
-            choices[r["review_id"]] for r in assignment if r["review_id"] in choices
-        }
-        acts = {r["activity_id"] for r in selected.values()}
-        if len(acts) == 1 and diversity_target == 2 and len(slots) >= 2:
-            substitutes = (
-                r for s in free for r in slots[s] if r["activity_id"] not in acts
-            )
-            replacement = min(substitutes, key=lambda r: r["example_id"], default=None)
-            if replacement:
-                selected[replacement["slot"]] = replacement
-                acts.add(replacement["activity_id"])
-        score = (len(covered), int(len(acts) >= diversity_target))
-        if score > best_score:
-            best, best_score = selected, score
-        if score == (len(witnesses), 1):
-            break
-    return [best[s] for s in sorted(best)]
 
 
 def select_corpus(

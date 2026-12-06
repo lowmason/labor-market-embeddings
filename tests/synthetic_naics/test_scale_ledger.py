@@ -101,7 +101,12 @@ def dispatch(run, wave=1, round=1, tranche="initial"):
 
 
 def ingest(run, batch, rows):
-    return run.ingest(batch, rows.write_ndjson().encode(), "fixture-model", {})
+    return run.ingest(
+        batch,
+        rows.write_ndjson().encode(),
+        "fixture-model",
+        {"worker_id": "Generator A"},
+    )
 
 
 def test_ingest_is_atomic_and_replay_does_not_inflate_yield(run):
@@ -270,6 +275,8 @@ def test_cli_publishes_bound_handoffs_and_refuses_incomplete_tranche(run, tmp_pa
     assert run.latest_screen() is None
     responses = tmp_path / "input.jsonl"
     responses.write_text(response(request).write_ndjson())
+    settings = tmp_path / "generation.json"
+    settings.write_text(json.dumps({"worker_id": "fixture-generator"}))
     scale_cli.main(
         [
             "ingest",
@@ -280,7 +287,7 @@ def test_cli_publishes_bound_handoffs_and_refuses_incomplete_tranche(run, tmp_pa
             "--model-version",
             "fixture",
             "--generation-config",
-            str(design),
+            str(settings),
             "--run-dir",
             str(run.root),
         ]
@@ -420,3 +427,23 @@ def test_nonpilot_repair_preserves_the_original_wave_design(run):
     (directory / "receipt.json").write_bytes(_json(repair))
     with pytest.raises(ValueError, match="round-one design"):
         run.read_requests(2, 2, "repair")
+
+
+@pytest.mark.parametrize(
+    "settings", [{}, {"designer_id": "designer"}, {"agent_id": " "}]
+)
+def test_ingest_requires_actual_generator_identity(run, settings):
+    batch, req = dispatch(run)
+    with pytest.raises(ValueError, match="generator identity"):
+        run.ingest(batch, response(req).write_ndjson().encode(), "fixture", settings)
+    assert not (run.root / "responses" / batch).exists()
+
+
+@pytest.mark.parametrize("key", ["worker_id", "generator_id", "agent_id"])
+def test_ingest_preserves_recognized_generator_identity(run, key):
+    batch, req = dispatch(run)
+    settings = {key: " Runner A ", "designer_id": "different person"}
+    receipt = run.ingest(
+        batch, response(req).write_ndjson().encode(), "fixture", settings
+    )
+    assert receipt["generation_config"] == settings
