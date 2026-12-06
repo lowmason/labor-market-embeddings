@@ -8,6 +8,7 @@ from labor_market_embeddings.synthetic_naics import scale_cli
 from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 from labor_market_embeddings.synthetic_naics.review import FORMATS, packets
 from labor_market_embeddings.synthetic_naics.scale_review import (
+    _repairs,
     build_review_key,
     qualify_wave,
     read_review_history,
@@ -151,9 +152,15 @@ def test_activity_claims_and_recurring_confusions_hold_wave():
     assert len(pair["wrong_review_ids"]) == 2
 
 
-def test_cli_locks_distinct_reviews_then_activity_evidence(run):  # noqa: F811
+@pytest.fixture
+def review_inputs(run):  # noqa: F811
     batch, req = dispatch(run)
-    ingest(run, batch, response(req))
+    run.ingest(
+        batch,
+        response(req).write_ndjson().encode(),
+        "fixture",
+        {"worker_id": "Generator A"},
+    )
     run.screen(1, 1, "initial")
     args = ["--wave", "1", "--round", "1", "--run-dir", str(run.root)]
     scale_cli.main(["review", *args])
@@ -188,6 +195,11 @@ def test_cli_locks_distinct_reviews_then_activity_evidence(run):  # noqa: F811
                     "description_sha256": _hash(row["description"].encode()),
                 }
             )
+    return run, args, payload, write, js
+
+
+def test_cli_locks_distinct_reviews_then_activity_evidence(review_inputs):
+    ledger, args, payload, write, js = review_inputs
     # Each malformed import is tried before either lock is committed.
     for adjusted in [
         js[1:],
@@ -247,7 +259,7 @@ def test_cli_locks_distinct_reviews_then_activity_evidence(run):  # noqa: F811
     (code,) = handoff
     assert len(handoff[code]["rows"]) == 25
     with pytest.raises(ValueError, match="gate"):
-        dispatch(run, wave=2)
+        dispatch(ledger, wave=2)
     checks = {
         "code": code,
         "confirmed_activity_ids": ["a", "b"],
@@ -264,7 +276,7 @@ def test_cli_locks_distinct_reviews_then_activity_evidence(run):  # noqa: F811
     opts += ["--activities", write("activities.jsonl", [checks])]
     scale_cli.main(["qualify", *args, *opts])
     scale_cli.main(["qualify", *args, *opts])
-    history = read_review_history(run)
+    history = read_review_history(ledger)
     assert history.judged.height == 25 and history.activities.height == 1
     assert history.qualifications[-1]["decision"] == "pass"
     # The newest receipt is unanchored until the next dispatch. Recompute its metrics.
@@ -278,14 +290,14 @@ def test_cli_locks_distinct_reviews_then_activity_evidence(run):  # noqa: F811
     meta["files"]["summary.json"] = _hash(summary.read_bytes())
     receipt.write_bytes(_json(meta))
     with pytest.raises(ValueError, match="Qualification"):
-        read_review_history(run)
+        read_review_history(ledger)
     summary.write_bytes(original_summary)
     receipt.write_bytes(original_receipt)
-    dispatch(run, wave=2)
+    dispatch(ledger, wave=2)
     path = payload("review-secondary", "packet.jsonl")
     path.write_bytes(path.read_bytes() + b" ")
     with pytest.raises(ValueError, match="Digest"):
-        read_review_history(run)
+        read_review_history(ledger)
 
 
 def test_pure_wave_accepts_original_screen_and_rejects_changed_description():
@@ -403,9 +415,9 @@ def complete_tranche(ledger, wave, round_no, wrong_texts=(), *, unsupported=Fals
                     "review_config": {"seed": 9},
                 }
             )
+    args += ["--judgments", write("decisions.jsonl", decisions)]
+    scale_cli.main(["qualify", *args])
     args += [
-        "--judgments",
-        write("decisions.jsonl", decisions),
         "--resolutions",
         write("decisions-empty.jsonl", []),
     ]
@@ -524,3 +536,150 @@ def test_later_audit_can_authorize_a_previously_unsupported_repair(run):  # noqa
     )
     _, request = dispatch(run, round=3)
     assert set(request["slot"]) == {23}
+
+
+@pytest.mark.parametrize("past_disputes", [False, True])
+def test_handoff_must_precede_its_response_without_writing(
+    past_disputes, review_inputs
+):
+    _, args, payload, write, js = review_inputs
+    opts = ["--judgments", write("all.jsonl", js)]
+    if past_disputes:
+        scale_cli.main(["qualify", *args, *opts])
+    opts += ["--resolutions", write("empty.jsonl", [])]
+    if past_disputes:
+        opts += ["--activities", write("premature.jsonl", [])]
+    with pytest.raises(ValueError, match="handoff"):
+        scale_cli.main(["qualify", *args, *opts])
+    assert not payload("review-labels", "receipt.json").exists()
+    if not past_disputes:
+        assert not payload("locked-primary", "receipt.json").exists()
+
+
+@pytest.mark.parametrize("bad", [False, 0, "", [], {}])
+def test_invalid_raw_assignment_cannot_lock_a_pass(bad, review_inputs):
+    _, args, payload, write, js = review_inputs
+    primary = [r for r in js if r["review_pass"] == "primary"]
+    primary[0]["assigned_code"] = bad
+    with pytest.raises(ValueError, match="assigned code"):
+        scale_cli.main(
+            [
+                "lock-pass",
+                *args,
+                "--pass",
+                "primary",
+                "--judgments",
+                write("invalid.jsonl", primary),
+            ]
+        )
+    assert not payload("locked-primary", "receipt.json").exists()
+
+
+def test_conflicting_combined_submission_preserves_independent_locks(review_inputs):
+    _, args, payload, write, js = review_inputs
+    secondary = [r for r in js if r["review_pass"] == "secondary"]
+    scale_cli.main(
+        [
+            "lock-pass",
+            *args,
+            "--pass",
+            "secondary",
+            "--judgments",
+            write("secondary.jsonl", secondary),
+        ]
+    )
+    saved = payload("locked-secondary", "receipt.json").read_bytes()
+    conflicting = [
+        {**r, "reviewer_id": "unexpected secondary"}
+        if r["review_pass"] == "secondary"
+        else r
+        for r in js
+    ]
+    with pytest.raises(ValueError, match="Conflicting"):
+        scale_cli.main(
+            ["qualify", *args, "--judgments", write("conflict.jsonl", conflicting)]
+        )
+    assert not payload("locked-primary", "receipt.json").exists()
+    assert saved == payload("locked-secondary", "receipt.json").read_bytes()
+    scale_cli.main(["qualify", *args, "--judgments", write("correct.jsonl", js)])
+
+
+def test_generators_cannot_blind_review_their_rows(review_inputs):
+    _, args, payload, write, js = review_inputs
+    js[0]["reviewer_id"] = "  GENERATOR A"
+    with pytest.raises(ValueError, match="independent"):
+        scale_cli.main(["qualify", *args, "--judgments", write("self.jsonl", js)])
+    assert not payload("locked-primary", "receipt.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("resolver", "assignment", "error"),
+    [
+        ("  generator a ", CODES[0], "independent"),
+        ("someone else", False, "assigned code"),
+        ("someone else", 0, "assigned code"),
+        ("someone else", "", "assigned code"),
+    ],
+)
+def test_adjudication_rejects_generator_and_invalid_raw_codes(
+    resolver, assignment, error, review_inputs
+):
+    _, args, payload, write, js = review_inputs
+    js[-1]["assigned_code"] = CODES[1]
+    scale_cli.main(["qualify", *args, "--judgments", write("all.jsonl", js)])
+    dispute = json.loads(payload("review-disagreements", "packet.jsonl").read_bytes())
+    decision = {
+        "review_id": dispute["review_id"],
+        "resolver_id": resolver,
+        "assigned_code": assignment,
+        "rationale": "fixture",
+    }
+    with pytest.raises(ValueError, match=error):
+        scale_cli.main(
+            ["qualify", *args, "--resolutions", write("resolution.jsonl", [decision])]
+        )
+    assert not payload("review-labels", "receipt.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("witness_slots", "expected"), [([[23]], 24), ([[23, 24], [23]], 25)]
+)
+def test_confusion_repairs_reserve_compatible_existing_slots(witness_slots, expected):
+    c = CODES[0]
+    alternatives = ["110003", "110004", "110005"]
+    plan = {
+        "activities": {"a": "one", "b": "two"},
+        "contrasts": [{"alternative_code": alt} for alt in alternatives],
+    }
+    # The open pair sorts before the resolved alternatives and has a current quota deficit in slot 23.
+    summary = {
+        "quota_deficits": [{"code": c, "slot": 23}],
+        "activity_coverage": {c: {"passes": True}},
+        "recurring_pairs": [],
+    }
+    review_slots = {}
+    for i, slots in enumerate([[], *witness_slots]):
+        ids = [f"r-{i}-{s}" for s in slots]
+        review_slots.update(zip(ids, slots, strict=True))
+        summary["recurring_pairs"].append(
+            {
+                "codes": [c, alternatives[i]],
+                "affected_codes": [c],
+                "resolution_review_ids": {c: ids},
+            }
+        )
+    repairs = _repairs(
+        summary,
+        pl.DataFrame([{"code": c, "corrective_contrasts": []}]),
+        {c: plan},
+        review_slots,
+    )
+    assert [r["slot"] for r in repairs if r["reason"] == "confusion"] == [expected]
+
+
+def test_incomplete_secondary_lock_cannot_leave_a_new_primary(review_inputs):
+    _, args, payload, write, js = review_inputs
+    payload("locked-secondary", "receipt.json").parent.mkdir(parents=True)
+    with pytest.raises(ValueError, match="Incomplete"):
+        scale_cli.main(["qualify", *args, "--judgments", write("both.jsonl", js)])
+    assert not payload("locked-primary", "receipt.json").exists()

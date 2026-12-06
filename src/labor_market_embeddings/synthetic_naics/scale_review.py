@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 
 import polars as pl
 
@@ -377,6 +378,26 @@ class _Stage:
             "prior_qualification": prior.evidence[-1][1] if prior.evidence else None,
         }
 
+    def exists(self, node):
+        directory = self.ledger.root / node / self.name
+        if not directory.exists():
+            return False
+        if not (directory / "receipt.json").is_file():
+            raise ValueError(f"Incomplete review handoff at {directory}")
+        return True
+
+    @cached_property
+    def generators_by_digest(self):
+        eligible = self.screened().filter(
+            pl.col("active") & pl.col("mechanically_eligible")
+        )
+        return {
+            _text_digest(description): _generator_ids(raw)
+            for description, raw in eligible.select(
+                "description", "generation_config"
+            ).iter_rows()
+        }
+
     def parents(self, stage):
         if stage.startswith("review-") and stage.split("-")[-1] in PASSES:
             return {}
@@ -610,7 +631,27 @@ def _valid_fields(row, required):
     )
 
 
-def _validate_pass(rows, packet, phase, config):
+def _generator_ids(raw):
+    settings = json.loads(raw)
+    return {
+        _identity(settings[k])
+        for k in ("worker_id", "generator_id", "designer_id", "agent_id")
+        if isinstance(settings.get(k), str)
+    }
+
+
+def _validate_assignment(row, config):
+    code = row["assigned_code"]
+    if code is not None and (
+        not isinstance(code, str)
+        or not re.fullmatch(r"[0-9]{6}", code)
+        or code not in config["reference_codes"]
+    ):
+        raise ValueError(f"Invalid assigned code for {row['review_id']}")
+    _assignment(row, config)
+
+
+def _validate_pass(rows, packet, phase, config, generators):
     expected = {r["review_id"]: _text_digest(r["description"]) for r in packet}
     if (
         len(rows) != len(expected)
@@ -625,8 +666,9 @@ def _validate_pass(rows, packet, phase, config):
             or r["reference_locator"] not in config["reference_locators"]
         ):
             raise ValueError("Invalid blind pass, reference or description digest")
-        _identity(r["reviewer_id"])
-        _assignment(r, config)
+        if _identity(r["reviewer_id"]) in generators[r["description_sha256"]]:
+            raise ValueError("Blind reviewers must be independent of generation")
+        _validate_assignment(r, config)
 
 
 def lock_pass(ledger, wave, round_no, tranche, phase, path):
@@ -634,9 +676,11 @@ def lock_pass(ledger, wave, round_no, tranche, phase, path):
         stage = _stage(ledger, wave, round_no, tranche)
         packet = _load_lines(stage.read("review-" + phase)["packet.jsonl"])
         rows = _load_lines(path.read_bytes())
-        _validate_pass(rows, packet, phase, _reference_config(ledger))
+        _validate_pass(
+            rows, packet, phase, _reference_config(ledger), stage.generators_by_digest
+        )
         other = next(p for p in PASSES if p != phase)
-        if (ledger.root / ("locked-" + other) / stage.name).is_dir():
+        if stage.exists("locked-" + other):
             stage.read("review-" + other)
             locked = _load_lines(stage.read("locked-" + other)["judgments.jsonl"])
             if {_identity(r["reviewer_id"]) for r in rows} & {
@@ -652,6 +696,8 @@ def lock_pass(ledger, wave, round_no, tranche, phase, path):
 def _lock_both(stage, path):
     packet = {}
     by_phase = {}
+    payloads = {}
+    config = _reference_config(stage.ledger)
     external = _load_lines(path.read_bytes()) if path is not None else None
     for phase in PASSES:
         packet[phase] = _load_lines(stage.read("review-" + phase)["packet.jsonl"])
@@ -662,8 +708,19 @@ def _lock_both(stage, path):
         else:
             by_phase[phase] = [r for r in external if r.get("review_pass") == phase]
         _validate_pass(
-            by_phase[phase], packet[phase], phase, _reference_config(stage.ledger)
+            by_phase[phase], packet[phase], phase, config, stage.generators_by_digest
         )
+        if external is not None:
+            locked = "locked-" + phase
+            payloads[phase] = {
+                "judgments.jsonl": _records(
+                    sorted(by_phase[phase], key=lambda r: r["review_id"])
+                )
+            }
+            if stage.exists(locked) and stage.read(locked) != payloads[phase]:
+                raise ValueError(
+                    f"Conflicting immutable publication at {locked}/{stage.name}"
+                )
     if external is not None and len(external) != sum(
         len(rows) for rows in by_phase.values()
     ):
@@ -673,14 +730,7 @@ def _lock_both(stage, path):
         raise ValueError("Passes require independent reviewer identities")
     if external is not None:
         for phase in PASSES:
-            stage.publish(
-                "locked-" + phase,
-                {
-                    "judgments.jsonl": _records(
-                        sorted(by_phase[phase], key=lambda r: r["review_id"])
-                    )
-                },
-            )
+            stage.publish("locked-" + phase, payloads[phase])
     key = _frame(_load_lines(stage.read("review-keys")["key.jsonl"]), KEY)
     decisions = {r["review_id"]: r for rows in by_phase.values() for r in rows}
     text = {r["review_id"]: r["description"] for r in packet["primary"]}
@@ -777,10 +827,20 @@ def _audit_handoff(stage, screen, judged, plans, new_ids):
 
 
 def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
-    if any(_identity(r.get("resolver_id")) in teams for r in resolutions):
-        raise ValueError("Adjudicators require independent identities")
-    if any(not _valid_fields(r, RESOLUTION_FIELDS) for r in resolutions):
-        raise ValueError("Invalid adjudication fields")
+    config = _reference_config(stage.ledger)
+    for row in resolutions:
+        if (
+            not _valid_fields(row, RESOLUTION_FIELDS)
+            or row["review_id"] not in decisions
+        ):
+            raise ValueError("Invalid adjudication fields or review ID")
+        resolver = _identity(row["resolver_id"])
+        digest = decisions[row["review_id"]]["description_sha256"]
+        if resolver in teams or resolver in stage.generators_by_digest[digest]:
+            raise ValueError(
+                "Adjudicators require identities independent of review and generation"
+            )
+        _validate_assignment(row, config)
     assignments = reconcile(
         key,
         _frame(
@@ -788,7 +848,7 @@ def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
             dict.fromkeys(sorted(JUDGMENT_FIELDS), pl.String),
         ),
         _frame(resolutions, dict.fromkeys(sorted(RESOLUTION_FIELDS), pl.String)),
-        _reference_config(stage.ledger),
+        config,
     )
     source = {r["example_id"]: r for r in screen.iter_rows(named=True)}
     sequence = stage.screen_receipt["sequence"]
@@ -882,10 +942,7 @@ def _validate_checks(ledger, checks, handoff, screen):
     refs = _reference_locators(ledger.references)
     generators = defaultdict(set)
     for code, raw in screen.select("code", "generation_config").unique().iter_rows():
-        settings = json.loads(raw)
-        for key in ("worker_id", "generator_id", "designer_id", "agent_id"):
-            if isinstance(settings.get(key), str):
-                generators[code].add(_identity(settings[key]))
+        generators[code].update(_generator_ids(raw))
     for a in checks:
         c = a["code"]
         if (
@@ -969,14 +1026,36 @@ def _validate_checks(ledger, checks, handoff, screen):
                 )
 
 
-def _repairs(summary, activities, plans):
+def _reserved_slots(pairs, free, review_slots):
+    """Reserve one compatible witness per resolved code/pair, within three close slots."""
+    allocations = defaultdict(lambda: {frozenset()})
+    for pair in pairs:
+        for code, ids in pair["resolution_review_ids"].items():
+            slots = {review_slots[rid] for rid in ids}
+            allocations[code].update(
+                {
+                    used | {slot}
+                    for used in allocations[code]
+                    for slot in slots
+                    if slot not in used
+                }
+            )
+    reserved = defaultdict(set)
+    for code, options in allocations.items():
+        reserved[code] = set(
+            min(options, key=lambda s: (-len(s), len(s & free[code]), sorted(s)))
+        )
+    return reserved
+
+
+def _repairs(summary, activities, plans, review_slots):
     repairs = []
     by_code = {r["code"]: r for r in activities.iter_rows(named=True)}
     free = defaultdict(set)
     for d in summary["quota_deficits"]:
         free[d["code"]].add(d["slot"])
         repairs.append(Repair(d["code"], d["slot"], "quota"))
-    used = defaultdict(set)
+    used = _reserved_slots(summary["recurring_pairs"], free, review_slots)
     for p in summary["recurring_pairs"]:
         boundary = {}
         p["unverified_boundaries"] = {}
@@ -1037,18 +1116,29 @@ def qualify(
         raise ValueError("Activity qualification requires locked resolutions")
     with ledger._publication_lock():
         stage = _stage(ledger, wave, round_no, tranche)
+        if resolutions is not None and not stage.exists("review-disagreements"):
+            raise ValueError(
+                "Freeze the disagreement handoff before importing resolutions"
+            )
+        if activities is not None and not stage.exists("review-labels"):
+            raise ValueError(
+                "Freeze the post-label activity handoff before importing audits"
+            )
+        stage.verify_only = resolutions is not None
         key, decisions, teams, diff = _lock_both(stage, judgments)
         if resolutions is None:
             return "review-disagreements"
         screen = _labeled_screen(stage)
         plans = _designs(stage, screen)
         results = _load_lines(resolutions.read_bytes())
+        stage.verify_only = activities is not None
         judged, handoff = _lock_labels(
             stage, key, decisions, teams, results, screen, plans
         )
         if activities is None:
             return "review-labels"
         checks = sorted(_load_lines(activities.read_bytes()), key=lambda a: a["code"])
+        stage.verify_only = False
         summary, _ = _finish(
             stage, screen, plans, judged, handoff, checks, key, len(diff)
         )
@@ -1061,7 +1151,13 @@ def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
     combined.update({r["code"]: r for r in checks})
     audited = _frame(list(combined.values()))
     summary = qualify_wave(screen, judged, audited, wave=stage.screen_receipt["wave"])
-    summary["repairs"] = _repairs(summary, audited, plans)
+    review_slots = dict(
+        judged.select("review_id", "example_id")
+        .join(screen.select("example_id", "slot"), on="example_id", validate="1:1")
+        .select("review_id", "slot")
+        .iter_rows()
+    )
+    summary["repairs"] = _repairs(summary, audited, plans, review_slots)
     summary.update(
         dispatch=stage.name,
         sequence=stage.screen_receipt["sequence"],
