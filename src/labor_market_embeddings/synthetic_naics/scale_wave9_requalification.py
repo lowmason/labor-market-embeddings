@@ -63,8 +63,12 @@ class Wave9Stop:
 
 def _check_counts(evidence):
     if set(evidence) != {
-        "baseline", "augmented", "assembly_sha256", "baseline_sha256",
-        "input_sha256", "schema_version",
+        "baseline",
+        "augmented",
+        "assembly_sha256",
+        "baseline_sha256",
+        "input_sha256",
+        "schema_version",
     }:
         raise ValueError("Unexpected held comparison inventory")
     for arm, count, validation, test in (
@@ -149,7 +153,8 @@ def _boundary_groups(recurring, resolution, selected, groups, repair_pin):
             if tuple(pair["codes"]) in repair_pairs:
                 accepted = set().union(*groups[code].values())
                 ids = {
-                    eid for eid in ids & accepted
+                    eid
+                    for eid in ids & accepted
                     if selected[eid]["activity_sha256"] == repair_pin
                 }
             boundaries.append(sorted(ids))
@@ -192,7 +197,10 @@ def _protection(ledger, corpus, summary, pins, resolution):
         ):
             raise ValueError("Invalid held scope exception evidence")
     boundaries = _boundary_groups(
-        summary["recurring_pairs"], resolution, selected, groups,
+        summary["recurring_pairs"],
+        resolution,
+        selected,
+        groups,
         pins["qualifications/w009-r2-repair/receipt.json"],
     )
     protection = {
