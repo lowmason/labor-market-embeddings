@@ -511,3 +511,49 @@ The verified dispatcher published the Wave 5 pass and opened `w006-r1-initial` w
 | `dispatch/requests/w006-r1-initial/receipt.json` | `a8ac95f849ce8f849e6a3d886c1b887138d33b9557caa6b855f7addddc35dfe3` |
 
 The approved plan and local witness ledger are retained at their digest-bound paths for dispatcher replay. [Plan 9](plans/9-synthetic-naics-2022-wave-5-requalification-revised.md)
+
+## Plan 10 Wave 6 qualification and stop
+
+Wave 6 used the 2,500 frozen requests opened by Plan 9. All 2,500 generated descriptions passed mechanical screening. Independent blind review reconciled 2,465 exact labels (98.6%), 19 broader or ambiguous labels, and 16 different-code labels. The secondary review covered 400 descriptions. Six disagreements went to independent adjudication, which returned no exact label for those six descriptions.
+
+| Initial format | Exact | Reviewed |
+| --- | ---: | ---: |
+| Short phrase | 779 | 800 |
+| Compact description | 894 | 900 |
+| Owner style | 492 | 500 |
+| Close code | 300 | 300 |
+
+All first-round rate gates passed and remained fixed through repair. The initial activity audit confirmed 2,367 descriptions. The two bounded repairs produced 123 and 21 descriptions. The first repair had 121 mechanical passes and 118 exact labels. The final repair had 21 mechanical passes and 21 exact labels. The primary and secondary reviewers agreed on all 61 overlapping first-repair judgments and all 15 overlapping final-repair judgments.
+
+The repairs closed the three recurring confusion pairs opened in Wave 6. The final activity audit confirmed distinct activities for `311224` and `311313`. The terminal qualification recorded `stop` after both allowed repairs with two exhausted activity-diversity holds and zero open recurring confusion pairs.
+
+| Code | Activity evidence at stop |
+| --- | --- |
+| `112210` | The accepted descriptions cover breeding, farrowing, nursery care and finishing as stages of hog production. The audit found one underlying activity. |
+| `623990` | The foster-home and halfway-home descriptions cover staffed group housing and everyday support. The audit found no evidence of a distinct reentry operation. |
+
+The held partial snapshot contains 14,937 descriptions across 600 opened codes. All 12,442 Plan 9 rows match across every field. Wave 6 added 2,495 descriptions, including 800 short phrases, 898 compact descriptions, 497 owner-style descriptions, and 300 close-code descriptions. There are 63 quota gaps in the opened waves, including 58 inherited gaps and five in Wave 6. Wave 7 remains closed. Resuming requires a source-grounded design and approved targeted requalification for the two exhausted codes.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The isolated counts-only Census comparison is `clear`. Model fitting is out of scope. The pinned repository suite passed 494 tests at `8e78e2b`. [Plan 10](plans/10-synthetic-naics-2022-wave-6-execution.md)
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Initial qualification receipt | `bfe21fb5210ec99ff3f5292221c899c69552b73e17ada6f27759c7cd5df20a81` |
+| First repair qualification receipt | `438fcee41fae6a116ed98d5142a1bb0d7bb71f818ca4a61cd8b55639fd2348c9` |
+| Terminal qualification receipt | `2950df9096d8152b306e7347286aecc056e733152a46476c655998d93964f8a1` |
+| Assembly identity | `a25ce9bfce2e5dce325a81d8ce5a047e6c5031e1b4bcb5da288988212cd537da` |
+| Counts-only Census comparison | `1265888d0cf7362347e8b5c420fed2b9de58f343b101869e09d6c4a7d43cafc9` |
+| Partial checkpoint receipt | `48d17332250ef6942cf784e83f8df3d4730634d27debbe2a0e23991b08b3d499` |
+| Corpus Parquet | `600e964bdeef283252558062a7b9a7e113ffd1b7f915ed6046251e776c1e37f5` |
+| Report JSON | `f1cb0f67dcfd0912df94ed415d9a92400453aa9dcd11f9ad4ffd743a6b4807ce` |
+
+The held checkpoint is in `scale-2022-wave6-execution/releases/664248e22c90b69ac5ae9e6b8e84a357576711a97dc6e8b4a328356beb3200d2/`. Independent whole-change review found no actionable issues before the checkpoint was written. The report retains the activity and wave qualification blockers.
+
+A fresh source-verified process reproduced the assembly, counts-only comparison, corpus, report, and receipts byte for byte. It verified all 76 signed Plan 9 witness rows, the 58 inherited gaps and five Wave 6 gaps, and zero Wave 7 request directories. Waves 7–11 account for 10,300 unopened slots. The replay attestation is `operator/wave6/round-3/cold-review.json` in the Plan 9 continuation root, with SHA-256 `94e5f932c90a289e1e8cfc32f7e9d83b0e4e8ffb88653c762e494b17774394ea`.
