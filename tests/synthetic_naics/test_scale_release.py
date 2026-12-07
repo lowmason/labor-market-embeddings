@@ -1349,3 +1349,253 @@ def test_wave8_cli_conflict_reports_only_stage_error(tmp_path):
     assert result.stdout == ""
     assert result.stderr == release._WAVE8_HOLD + "\n"
     assert (stage / "private-fixture-name").is_dir()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "predecessor",
+        "boundary",
+        "code",
+        "exception",
+        "activity",
+        "template",
+        "candidate",
+        "binding",
+        "codes",
+        "protection",
+        "short_flags",
+        "residual",
+        "wrong_matrix",
+    ],
+)
+def test_wave9_isolated_reconciliation(
+    tmp_path, monkeypatch, fresh_pinned_verifier, fault
+):
+    import json
+    import os
+    from pathlib import Path
+
+    upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
+    # Reversed single-letter words share padded trigrams, but are not an exact phrase.
+    roles = pl.DataFrame(
+        {
+            "entry_id": [1, 2],
+            "code": ["000001"] * 2,
+            "role": ["validation", "test"],
+            "text": ["i h", "a b c d e f g h i"],
+        }
+    )
+    roles_csv = tmp_path / "index_roles.csv"
+    roles.select("entry_id", "code", "role").write_csv(roles_csv)
+    roles.write_parquet(tmp_path / "naics_index_roles.parquet")
+    pl.DataFrame(
+        {col: ["incumbent"] for col in ("title", "description", "examples", "excluded")}
+    ).write_parquet(tmp_path / "naics_descriptions.parquet")
+    pl.DataFrame({"activity": ["violet lantern"]}).write_parquet(
+        tmp_path / "naics_redirections.parquet"
+    )
+    pins = {
+        name: _hash((tmp_path / name).read_bytes()) for name in release.INPUT_SHA256
+    }
+    monkeypatch.setattr(release, "INPUT_SHA256", pins)
+    monkeypatch.setattr(release, "ROLE_SHA256", pins["index_roles.csv"])
+    monkeypatch.setattr(release, "ROLE_COUNTS", {"validation": 1, "test": 1})
+    rows = [
+        ("a", "i h g f e d c b a j"),
+        ("b", "a cabinet labelled i h"),
+        ("c", "h g f e d c b a i. Woodworking shop with many tools."),
+        ("d", "g f e d c b a i hickory"),
+        ("e", "j i g h f e d c b a k"),
+        ("f", "i hazel"),
+    ]
+    frame = pl.DataFrame(rows, schema=["example_id", "description"], orient="row")
+    candidates, template = tmp_path / "candidates.jsonl", tmp_path / "template.json"
+    candidates.write_bytes(release.candidate_bytes(frame))
+    template.write_bytes(_json(release.comparison_template(frame, "a" * 64)))
+    codes = dict.fromkeys(frame["example_id"], "000001")
+    protection = {
+        "predecessor_ids": ["a" if fault == "predecessor" else "c"],
+        "opened_codes": ["000001"],
+        "boundary_groups": [["b" if fault == "boundary" else "d"]],
+        "activities": {
+            "000001": {"x": ["a" if fault == "activity" else "d"], "y": ["c"]}
+        },
+        "required_activity_counts": {"000001": 2},
+    }
+    if fault in ("code", "exception"):
+        codes["a"] = "000002"
+        protection["opened_codes"].append("000002")
+        if fault == "exception":
+            codes["c"] = "000002"
+            protection["activities"]["000001"]["y"] = ["e"]
+            protection["activities"]["000002"] = {"sole": ["a"]}
+            protection["required_activity_counts"]["000002"] = 1
+    binding = {
+        "assembly_sha256": "a" * 64,
+        "candidate_sha256": _hash(candidates.read_bytes()),
+        "template_sha256": _hash(template.read_bytes()),
+        "protection_sha256": _hash(_json(protection)),
+    }
+    monkeypatch.setattr(release, "_wave9_binding", lambda: binding.copy())
+    monkeypatch.setattr(release, "_WAVE9_CODES_PIN", _hash(_json(codes)))
+    monkeypatch.setattr(release, "_WAVE9_SIZE", frame.height)
+    request = {"binding": binding.copy(), "protection": protection, "codes": codes}
+    if fault in ("template", "candidate", "binding", "codes", "protection"):
+        monkeypatch.setattr(
+            release,
+            "_comparison_inputs",
+            lambda *a: pytest.fail("Protected data opened"),
+        )
+        if fault == "template":
+            template.write_bytes(template.read_bytes() + b" ")
+        elif fault == "candidate":
+            candidates.write_bytes(candidates.read_bytes() + b" ")
+        elif fault == "binding":
+            request["binding"]["assembly_sha256"] = "b" * 64
+        elif fault == "codes":
+            codes["c"] = "000003"
+        else:
+            protection["predecessor_ids"] = []
+    if fault == "wrong_matrix":
+        monkeypatch.setattr(
+            release,
+            "_WAVE9_MATRIX",
+            {
+                "validation": {"exact": 0, "near_duplicate": 1},
+                "test": {"exact": 1, "near_duplicate": 0},
+            },
+        )
+    if fault in ("short_flags", "residual"):
+        original = release.importlib.import_module
+
+        def altered(name, *args, **kwargs):
+            module = original(name, *args, **kwargs)
+            if name.endswith(".leakage"):
+                monkeypatch.setattr(
+                    module,
+                    "leaking_texts",
+                    lambda *a, **k: (
+                        [True]
+                        if fault == "short_flags"
+                        else [True, False, False, False, False, False]
+                    ),
+                )
+            return module
+
+        monkeypatch.setattr(release.importlib, "import_module", altered)
+    (tmp_path / "request.json").write_bytes(_json(request))
+    result = release._wave9_child(
+        [tmp_path, candidates, template, tmp_path, roles_csv, upstream]
+    )
+    if fault:
+        assert result == 1
+        assert not (tmp_path / "survivors.jsonl").exists()
+        assert not (tmp_path / "counts.json").exists()
+    else:
+        assert result == 0
+        receipt = json.loads((tmp_path / "counts.json").read_bytes())
+        wire = (tmp_path / "survivors.jsonl").read_bytes()
+        assert wire == release.candidate_bytes(frame.slice(2))
+        assert receipt["selection"]["excluded_synthetic_rows"] == 2
+        assert (
+            receipt["selection"]["match_counts"]
+            == receipt["selection"]["contributors_match_counts"]
+            == {
+                "validation": {"exact": 1, "near_duplicate": 0},
+                "test": {"exact": 0, "near_duplicate": 1},
+            }
+        )
+        assert receipt["selection"]["survivor_sha256"] == _hash(wire)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "extra_field", "wrong_count", "changed_wire", "private_error"]
+)
+def test_wave9_parent_validates_child_response(fictional_exclusion, monkeypatch, fault):
+    import subprocess
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    _, _, candidates, template, data, roles = fictional_exclusion
+    frame, handoff = release._read_handoff(candidates, template)
+    protection = {}
+    stop = SimpleNamespace(
+        assembly_sha256=handoff["assembly_sha256"],
+        candidate_sha256=_hash(candidates.read_bytes()),
+        template_sha256=_hash(template.read_bytes()),
+        protection=protection,
+        corpus=frame.with_columns(pl.lit("000001").alias("code")),
+    )
+    binding = {
+        "assembly_sha256": stop.assembly_sha256,
+        "candidate_sha256": stop.candidate_sha256,
+        "template_sha256": stop.template_sha256,
+        "protection_sha256": _hash(_json(protection)),
+    }
+    monkeypatch.setattr(release, "_wave9_binding", lambda: binding)
+    monkeypatch.setattr(release, "_WAVE9_SIZE", frame.height)
+
+    def substitute(command, *, stdin, stdout, stderr, check):
+        assert stdin == stdout == stderr == subprocess.DEVNULL and check
+        directory = Path(command[command.index("--wave9-child") + 1])
+        wire = release.candidate_bytes(frame.slice(1))
+        receipt = release._wave9_receipt(binding, handoff["baseline_sha256"], wire, 1)
+        if fault == "extra_field":
+            receipt["extra"] = "private diagnostic"
+        elif fault == "wrong_count":
+            receipt["selection"]["candidate_count"] += 1
+        elif fault == "changed_wire":
+            wire += b"private diagnostic"
+        elif fault == "private_error":
+            raise RuntimeError("private diagnostic")
+        (directory / "survivors.jsonl").write_bytes(wire)
+        (directory / "counts.json").write_bytes(_json(receipt))
+
+    monkeypatch.setattr(release.subprocess, "run", substitute)
+    if fault is None:
+        wire, receipt = release.run_wave9_contributor_exclusion(
+            candidates, template, data, roles, data, stop=stop
+        )
+        assert wire == release.candidate_bytes(frame.slice(1))
+        assert receipt["selection"]["survivor_sha256"] == _hash(wire)
+        return
+    with pytest.raises(ValueError) as error:
+        release.run_wave9_contributor_exclusion(
+            candidates, template, data, roles, data, stop=stop
+        )
+    assert str(error.value) == release._WAVE9_HOLD
+    assert error.value.__context__ is None
+
+
+def test_publish_verified_wave9_stop_without_repeating_cold_replay(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification as wave,
+    )
+
+    stop = SimpleNamespace(artifact_root=tmp_path, assembly=tmp_path)
+    monkeypatch.setattr(
+        wave, "verify_wave9_stop", lambda root: pytest.fail("unexpected repeat")
+    )
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    receipt = {"fixture": 1}
+    monkeypatch.setattr(
+        release,
+        "run_wave9_contributor_exclusion",
+        lambda *a, **k: (b"selection", receipt),
+    )
+    assert release.publish_wave9_exclusion(stop) == 0
+    assert release.publish_wave9_exclusion(stop) == 0
+    folder = tmp_path / wave.RUN_NAME / "exclusion"
+    assert (folder / "survivors.jsonl").read_bytes() == b"selection"
+    counts = folder / "counts.json"
+    alternative = tmp_path / "private-name"
+    counts.rename(alternative)
+    counts.symlink_to(alternative)
+    assert release.publish_wave9_exclusion(stop) == 1
+    assert counts.is_symlink()
