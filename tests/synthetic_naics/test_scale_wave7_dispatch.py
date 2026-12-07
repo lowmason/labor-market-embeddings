@@ -52,7 +52,46 @@ def release_inputs(tmp_path, monkeypatch):
         monkeypatch.setattr(
             dispatch.scale_wave5, f"{name.upper()}_SHA", _hash(path.read_bytes())
         )
+    prior_root = tmp_path / dispatch.cohort.prior.RUN_NAME
+    old = SimpleNamespace(
+        root=prior_root / "cohort", cohort=dispatch.cohort.prior.COHORT
+    )
+
+    def write(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(_json(value))
+        return _hash(path.read_bytes())
+
+    locked = {}
+    for stage, filename, field, actor in (
+        ("locked-primary", "judgments.jsonl", "reviewer_id", "old-primary"),
+        ("locked-secondary", "judgments.jsonl", "reviewer_id", "old-secondary"),
+        ("review-labels", "resolutions.jsonl", "resolver_id", "old-resolver"),
+    ):
+        node = old.root / stage / old.cohort
+        node.mkdir(parents=True)
+        raw = (json.dumps({field: actor}) + "\n").encode()
+        (node / filename).write_bytes(raw)
+        locked[f"{stage}/{old.cohort}/receipt.json"] = write(
+            node / "receipt.json", {"files": {filename: _hash(raw)}}
+        )
+    activity = old.root / dispatch.cohort.prior.ACTIVITY
+    decisions = write(activity / "decisions.json", {"auditor_id": "old-auditor"})
+    activity_sha = write(
+        activity / "receipt.json",
+        {"review_evidence": locked, "files": {"decisions.json": decisions}},
+    )
+    report_sha = write(
+        prior_root / "operator/held-proposal/report.json",
+        {"activity_sha256": activity_sha},
+    )
+    hold_sha = write(
+        prior_root / "operator/hold-replay.json",
+        {"proposal_files": {"report.json": report_sha}},
+    )
+    monkeypatch.setattr(dispatch.cohort, "HOLD_SHA", hold_sha)
     current = SimpleNamespace(
+        plan11=old,
         root=child,
         parent=SimpleNamespace(config=json.loads(scale_cli.SCALE_CONFIG.read_bytes())),
         references=refs,
@@ -188,3 +227,52 @@ def test_manifest_order_and_identical_cached_requests(release_inputs):
     assert {
         p.name: p.read_bytes() for p in (ledger.root / dispatch.KEY).iterdir()
     } == before
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "actor", ["old-primary", "old-secondary", "old-resolver", "old-auditor"]
+)
+def test_cold_reviewer_cannot_review_own_plan11_evidence(
+    release_inputs, monkeypatch, cached, actor
+):
+    import json
+
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    ledger, design, _ = release_inputs
+    if cached:
+        ledger.requests(*dispatch.INITIAL, design)
+    path = ledger.root.parent / dispatch.RELEASE / "cold-review.json"
+    signed = {**json.loads(path.read_bytes()), "reviewer_id": "  " + actor.upper()}
+    raw = _json(signed)
+    path.write_bytes(raw)
+    monkeypatch.setattr(dispatch, "REPLAY_SHA256", _hash(raw))
+    with pytest.raises(ValueError, match="independent reviewer"):
+        ledger.requests(*dispatch.INITIAL, design)
+    assert (ledger.root / dispatch.KEY).exists() == cached
+
+
+def test_relative_run_dir_cli_fresh_and_cached(release_inputs, monkeypatch, capsys):
+    from labor_market_embeddings.synthetic_naics import scale_cli
+
+    ledger, _, _ = release_inputs
+    monkeypatch.chdir(ledger.root.parent.parent)
+    relative = ledger.root.relative_to(ledger.root.parent.parent)
+    args = [
+        "requests",
+        "--run-dir",
+        str(relative),
+        "--wave",
+        "7",
+        "--round",
+        "1",
+        "--tranche",
+        "initial",
+        "--design",
+        str(relative.parent / "operator/wave7-design.json"),
+    ]
+    scale_cli.main(args)
+    fresh = capsys.readouterr().out
+    scale_cli.main(args)
+    assert capsys.readouterr().out == fresh

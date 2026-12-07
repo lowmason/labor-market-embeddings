@@ -29,6 +29,38 @@ KEY = f"requests/{NAME}"
 RELEASE = Path("operator/release")
 
 
+def _plan11_reviewers(old):
+    """Recover identities from the signed hold and its frozen activity review lineage."""
+    operator = _owned_path(old.root.parent, "operator")
+    hold = json.loads(_owned_bytes(operator, "hold-replay.json", cohort.HOLD_SHA))
+    report = json.loads(
+        _owned_bytes(
+            operator, "held-proposal/report.json", hold["proposal_files"]["report.json"]
+        )
+    )
+    activity = _owned_path(old.root, cohort.prior.ACTIVITY)
+    receipt = json.loads(
+        _owned_bytes(activity, "receipt.json", report["activity_sha256"])
+    )
+    submission = json.loads(
+        _owned_bytes(activity, "decisions.json", receipt["files"]["decisions.json"])
+    )
+    actors = {_identity(submission["auditor_id"])}
+    for stage, filename, field in (
+        ("locked-primary", "judgments.jsonl", "reviewer_id"),
+        ("locked-secondary", "judgments.jsonl", "reviewer_id"),
+        ("review-labels", "resolutions.jsonl", "resolver_id"),
+    ):
+        node = Path(stage) / old.cohort
+        key = str(node / "receipt.json")
+        locked = json.loads(
+            _owned_bytes(old.root, key, receipt["review_evidence"][key])
+        )
+        rows = _owned_bytes(old.root, node / filename, locked["files"][filename])
+        actors.update(_identity(json.loads(line)[field]) for line in rows.splitlines())
+    return actors
+
+
 def verified_pass(current):
     """Recompute the qualification and verify its separately pinned cold replay."""
     require_no_hold(current.root)
@@ -55,7 +87,7 @@ def verified_pass(current):
         comparison,
         cold,
         REPLAY_SHA256,
-        actors | {auditor},
+        actors | {auditor} | _plan11_reviewers(current.plan11),
     )
     return {
         **result,
@@ -209,7 +241,9 @@ class Wave7Dispatch:
     allow_local_publication = False
 
     def __init__(self, run):
-        self.root = run
+        if run.resolve() != run.absolute():
+            raise ValueError("Expected the canonical Plan 12 dispatch directory")
+        self.root = run.absolute()
 
     def _access(self, wave, round_no, tranche, supplied=None, *, publish=False):
         if (wave, round_no, tranche) != INITIAL:
