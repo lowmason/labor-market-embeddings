@@ -354,3 +354,115 @@ The continuation root is `artifacts/synthetic-naics/scale-2022-wave4-requalifica
 | Report JSON | `5707fdd43d75b3f1dad6af2f58247bde1fcf34aa867e27908cab52185e78445a` |
 
 The standard dispatcher verified the pass and its replay, then opened wave 5 in manifest order with 100 initial batches and 2,500 request slots. The wave 5 request receipt SHA-256 is `12276e6942e74e546d87a3cae87e29a7fdabf7b04913318eea4789d32f8561c6`. It is stored at `dispatch/requests/w005-r1-initial/receipt.json` in the continuation root. Initial request export is the Plan 7 endpoint. The final repository suite passed 426 tests. [Plan 7](plans/completed/7-synthetic-naics-2022-wave-4-requalification.md)
+
+## Wave 5 qualification
+
+### Initial generation and mechanical screening
+
+Wave 5 consumed the original 100 request packets in the Plan 7 continuation root. The verified dispatcher matched the original request receipt, reloaded all 10,757 earlier attempts, and carried forward 9,950 admitted rows and the four historical first-round rate records. It limits replacements to the two scheduled rounds after a verified `needs_repair` qualification and retains the original wave's repair targets if an earlier code develops a semantic deficit. The continuation gate passed independent review and 429 repository tests, including the pinned Census verifier fixture.
+
+| Format | Attempted | Generated | Mechanically eligible |
+| --- | ---: | ---: | ---: |
+| Short phrase | 800 | 800 | 798 |
+| Compact description | 900 | 900 | 900 |
+| Owner style | 500 | 500 | 500 |
+| Close code | 300 | 300 | 300 |
+| **Total** | **2,500** | **2,500** | **2,498** |
+
+Mechanical yield was 99.92% against an 80% floor. The eligible-reference screen rejected one exact copy and one near copy. All 9,950 earlier admissions remained active. Separate GPT-6 Codex workers produced and checked 1,250 responses each. The runner recorded inherited model routing and effort, with the exact settings unavailable. The response files contain zero generation errors and zero within-wave duplicates under mechanical text normalization. The first-to-last response-file write interval was 300.155 seconds. Ingest receipts spanned 2.594 seconds, followed by 18.397 seconds to publication of the mechanical screen. These intervals come from artifact modification times.
+
+| Wave 5 initial evidence | SHA-256 |
+| --- | --- |
+| Original request receipt | `12276e6942e74e546d87a3cae87e29a7fdabf7b04913318eea4789d32f8561c6` |
+| Sealed generation manifest | `880fbb7a10c2027470fe340955b9a1d6098989acbefd6368bc82135ef988e05a` |
+| Mechanical screen | `42abf8ab75c5b058c884f6af4f72dd581b2f576e264e99f52283b7207e521931` |
+| Primary blind packet | `07d1e2510d076cc0269f14a2eee0bc0170ab3e707e7bd8318206ad99cbd050da` |
+| Independent secondary blind packet | `bec22c14f7ecc1ec755c82b91a68fd623b89f2eb2b9b4a764ee894b6ffbae993` |
+
+### Initial blind label review
+
+Two primary reviewers classified all 2,498 eligible descriptions. The independent secondary pass classified 400 descriptions, including all 300 close-code rows. The passes agreed on 395 of those 400 descriptions (98.75%). A separate reviewer adjudicated the five disagreements. The reconciled results were 2,424 exact assignments, 71 broader or ambiguous assignments, and three different-code assignments.
+
+| Format | Reviewed | Exact labels | Exact rate |
+| --- | ---: | ---: | ---: |
+| Short phrase | 798 | 742 | 92.98% |
+| Compact description | 900 | 894 | 99.33% |
+| Owner style | 500 | 494 | 98.80% |
+| Close code | 300 | 294 | 98.00% |
+| **Total** | **2,498** | **2,424** | **97.04%** |
+
+The reconciled rates clear the 90% overall and 80% per-format floors. Exact rates measure agreement with the intended code under model-assisted blind classification. Activity confirmation and the separate Census comparison apply to candidate admission.
+
+| Wave 5 initial review evidence | SHA-256 |
+| --- | --- |
+| Locked primary judgments | `f1ad5ecdce033fe881d4b2fee50a450278f3759ba3b4ca82001322d6225f893e` |
+| Locked secondary judgments | `e7433f6e03858fca14b9f8e98622873df8b84f55cec8bb06f3f67cc32755e991` |
+| Disagreement packet | `af71ac65e069f4da10077d2a5427a923509a2f78a550af240a4a79e9cf005738` |
+| Reconciled labels | `eeb7ee43bb6d78cc8764870d7db982c61fb6b7c1bda2b924345bbd2bc62eaa9f` |
+
+### Initial activity audit and first replacement request
+
+Independent auditors evaluated all 2,424 exact labels for the activity assigned to the request. They confirmed 2,299 descriptions, rejected 125, and supported nine source-grounded single-activity exceptions. Twenty-eight codes lacked two substantively distinct activity families. The audit found zero open recurring confusion pairs. The initial qualification recorded `needs_repair` and 251 quota gaps across opened waves, including 50 inherited gaps.
+
+The first bounded replacement round binds to that qualification and requests 185 descriptions across 87 batches, with 28 diversity repairs and 157 quota replacements. The initial rate denominators remain fixed.
+
+| Wave 5 initial qualification and replacement evidence | SHA-256 |
+| --- | --- |
+| Initial qualification | `2dc72fc947845e82c70f86f73fe7bfa9a4292a2a89165a8c989a68910af937c8` |
+| First replacement request | `7f626c4fb5f942e75885ecc65b7d00b3d5a95b6b30922f3a673b65b4c244f00c` |
+
+### First replacement results and final bounded request
+
+The first replacement round generated 185 responses and all passed mechanical screening. The primary pass covered 185 rows and the secondary pass covered 94. The passes agreed on 89 of the 94 overlapping judgments, and five required independent adjudication. The reconciled results were 178 exact labels, six broader or ambiguous labels, and one different-code label.
+
+The activity re-audit confirmed 161 new rows and rejected 17. The same 28 diversity gaps remained, the nine scope exceptions continued to hold, and there were zero open recurring confusion pairs. The qualification recorded `needs_repair` with 98 quota gaps across opened waves. The final bounded replacement request contains 62 slots in 45 batches, including 28 diversity repairs and 34 quota replacements.
+
+| First replacement and final bounded request evidence | SHA-256 |
+| --- | --- |
+| First replacement generation manifest | `345d46b18afc75231a21b61a367ce646ae0b04495a07c1a8bc318a44cb405b87` |
+| First replacement screen | `ad3156b70612b492031057672473fbd5ca916c0cbfde39b025819c1314c8fb97` |
+| First replacement labels | `22ad3c6f59cf8eafd42352ceac50ac5ccceef89e21ed0129090e4d4eafd1c62b` |
+| First replacement qualification | `d64a65ea268910acf50f7e9829d285c4e7aad69d5cccf3190f97d840e40e0274` |
+| Final replacement request | `a2cedffa090ccf562411a8df347a79b51b82f4563d28d7dbcbda951578e0ce06` |
+
+### Final replacement results and approved stop
+
+All 62 final replacements generated descriptions and passed mechanical screening. The primary pass covered 62 rows and the secondary pass covered 48. The passes agreed on 47 overlapping judgments, and one required independent adjudication. The reconciled results were 60 exact and two broader or ambiguous labels. The activity re-audit confirmed 52 new rows and rejected eight.
+
+Across all three rounds, wave 5 generated 2,747 descriptions. Mechanical screening admitted 2,745 to review. The reconciled outcomes were 2,662 exact, 79 broader or ambiguous, and four different-code labels. The last activity decisions confirm 2,512 descriptions, including alternatives for the same quota slots. The nine wave 5 scope exceptions remained supported.
+
+The final qualification recorded `stop` after both allowed replacement rounds. The 28 unresolved codes were `111130`, `111199`, `111320`, `111334`, `423690`, `423710`, `423720`, `423730`, `423740`, `423810`, `423820`, `441222`, `441227`, `459410`, `459910`, `485111`, `485119`, `517121`, `524128`, `524130`, `524210`, `532412`, `532420`, `532490`, `533110`, `622210`, `713950`, and `812331`.
+
+The same 28 codes failed the substantive diversity requirement in each qualification. Individual rows often supported an assigned activity, while the combined descriptions still showed variations in products, settings, destinations, or process steps within one underlying activity. Examples include wholesale product assortments for `423710` and different inpatient populations within the psychiatric hospital function for `622210`. All first-round rate records passed and the audit recorded zero open recurring confusion pairs. The terminal qualification reports 67 quota gaps across opened waves. Wave 6 remains closed.
+
+| Final replacement evidence | SHA-256 |
+| --- | --- |
+| Final generation manifest | `1e217a2bb4e1079dc5c870738b77629186f0bfa797f4e0b2f2f3c93ace82040c` |
+| Final mechanical screen | `81d142646c0a6bd9dd8310c4164e1411edbc5e016f3a5c9a37623ab85eac541c` |
+| Final reconciled labels | `8654577e39af71836fb2bceca51ee4a16c6ae1769ec0e10d7876c38b42bc528a` |
+| Wave 5 stop qualification | `51a65549d8d4cc6d6f7239eae1a47ee54eaf77d49734878b6fbc6009b2fc9a5b` |
+
+### Held cumulative snapshot and Census comparison
+
+The cumulative partial snapshot has 12,433 descriptions across 500 opened codes. All 9,950 admissions from waves 1–4 are identical across every field. Wave 5 added 2,483 descriptions, including 793 short phrases, 896 compact descriptions, 495 owner-style descriptions, and 299 close-code descriptions. The 67 opened quota gaps include 17 in wave 5 and 50 inherited from earlier waves. Waves 6–11 account for 12,800 unopened slots.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The counts-only comparison is `clear`. The cumulative disposition is `hold` because 28 activity gaps exhausted their authorized repair rounds. A revised design and requalification require an explicit decision under Plan 4. Model fitting is out of scope.
+
+| Cumulative evidence | SHA-256 |
+| --- | --- |
+| Cumulative checkpoint receipt | `493120166b716479a906d2fc62c43ec81e7fdc6120225684b3f9ee3a0b757fad` |
+| Assembly identity | `dac05b5bb2c831c86ad066d138faf5b374f8c6b614248fa80a51ca5ee843e9d4` |
+| Counts-only Census comparison | `a36696270c7d0d59e9500b7f54d91ed74e303ca1b7513dd0456e7f5edbf4b30b` |
+| Corpus Parquet | `b4c120d9dc95f91b186ed9f8479bee522ff1982426bd3778244c0db99f4a2309` |
+| Report JSON | `6d0dea4f5a85da0c73073e6c87a1e3a3774febdaaa4ce47126b3cb6978e1a718` |
+
+The checkpoint lives at `operator/wave-5/cumulative/493120166b716479a906d2fc62c43ec81e7fdc6120225684b3f9ee3a0b757fad/` in the Plan 7 continuation root. Independent data QA verified every wave 5 admission against the frozen responses, eligible screen, exact blind label, and current independent activity audit. It also checked normalized uniqueness, occupied slots, complete role counts, and earlier-row equality.
+
+A fresh source-verified process reproduced all four checkpoint files byte for byte, including the isolated counts-only comparison. The cold replay preserves the original serialized field order for every reconstructed screen. The pinned repository suite passed all 429 tests. The independent data validation report is `operator/wave-5/validation_report.md` in the continuation root.
