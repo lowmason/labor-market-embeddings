@@ -29,7 +29,11 @@ def test_unconfirmed_primary_work():
     )
 
 
-def test_scoped_packet_and_review_replay(tmp_path):
+@pytest.mark.parametrize(
+    "case",
+    ["tampered", "screen", "proposal", "resolution_metadata", "blank_assignment"],
+)
+def test_scoped_packet_and_review_replay(tmp_path, case, monkeypatch):
     from types import SimpleNamespace
 
     import polars as pl
@@ -143,8 +147,27 @@ def test_scoped_packet_and_review_replay(tmp_path):
         )
     with pytest.raises(ValueError, match="independent"):
         qualification.lock_reviews(rows[0], [{**rows[1][0], "reviewer_id": "primary"}])
-    qualification.lock_reviews(*rows)
-    qualification.lock_reviews(*rows)
+    resolutions = []
+    if case in {"resolution_metadata", "blank_assignment"}:
+        rows[1][0]["assigned_code"] = None
+        resolutions = [
+            {
+                "review_id": rows[0][0]["review_id"],
+                "assigned_code": "449210",
+                "resolver_id": "independent resolver",
+                "rationale": "Fixture evidence",
+            }
+        ]
+        if case == "blank_assignment":
+            resolutions[0]["assigned_code"] = ""
+            with pytest.raises(ValueError, match="assigned code"):
+                qualification.lock_reviews(*rows, resolutions)
+            return
+        resolutions[0].update(
+            model_version="fixture", review_config={"setting": "fixture"}
+        )
+    qualification.lock_reviews(*rows, resolutions)
+    qualification.lock_reviews(*rows, resolutions)
     assert list(qualification.assignments.values()) == ["449210"]
     audit = {
         "code": "449210",
@@ -164,7 +187,19 @@ def test_scoped_packet_and_review_replay(tmp_path):
     assert summary["ordinary_repair_rounds_spent"] == 2
     assert summary["followup_attempts"] == 0
     assert report["admitted"] == corpus.height == 2
+
+    def reject_staging(*args, **kwargs):
+        pytest.fail("Replay attempted to stage evidence on disk")
+
+    monkeypatch.setattr(q, "TemporaryDirectory", reject_staging)
     assert qualification.replay()[1] == summary
+    if case in {"screen", "proposal"}:
+        directory = tmp_path / case
+        directory.rename(tmp_path / ("archived-" + case))
+        with pytest.raises((FileNotFoundError, ValueError)):
+            qualification.replay()
+        assert not directory.exists()
+        return
     (paths["secondary"] / "packet.jsonl").write_bytes(b"changed")
     with pytest.raises(ValueError):
         qualification.replay()

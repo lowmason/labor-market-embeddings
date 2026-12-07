@@ -402,7 +402,9 @@ def freeze_requests(parent_root, run, design_path, design_sha256):
     return data
 
 
-def freeze_request_context(parent_root, run, design_path, design_sha256):
+def freeze_request_context(
+    parent_root, run, design_path, design_sha256, *, existing_only=False
+):
     """Return the verified request bytes and the same verified source snapshot."""
     root, run = Path(parent_root).absolute(), Path(run).absolute()
     if run != run.resolve() or run != root.parent / RUN_NAME:
@@ -444,6 +446,9 @@ def freeze_request_context(parent_root, run, design_path, design_sha256):
         }
     )
     directory = _owned_path(run, "requests")
+    if existing_only or directory.exists():
+        _receipt_files(run, "requests", _hash(evidence))
+        return data, source
     run.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=run) as temporary:
         stage = Path(temporary) / "requests"

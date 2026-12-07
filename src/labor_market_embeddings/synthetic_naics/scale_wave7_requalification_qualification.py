@@ -43,7 +43,7 @@ def _index(rows, keys):
     return result
 
 
-def _publish_node(run, name, files, parents):
+def _publish_node(run, name, files, parents, *, existing_only=False):
     receipt = _json(
         {
             "stage": name,
@@ -51,14 +51,16 @@ def _publish_node(run, name, files, parents):
             "files": {k: _hash(v) for k, v in files.items()},
         }
     )
+    dest = source._owned_path(run, name)
+    if existing_only or dest.exists():
+        source._receipt_files(run, name, _hash(receipt))
+        return _hash(receipt)
     with TemporaryDirectory(dir=run) as temporary:
         path = Path(temporary) / name
         path.mkdir()
         for filename, data in {**files, "receipt.json": receipt}.items():
             (path / filename).write_bytes(data)
-        dest = source._owned_path(run, name)
-        if not dest.exists():
-            _publish(path, dest)
+        _publish(path, dest)
         source._receipt_files(run, name, _hash(receipt))
     return _hash(receipt)
 
@@ -91,11 +93,13 @@ def _response_rows(requests, responses, generator):
 class Qualification:
     """A run bound to frozen design, historical attempts, and eligible references."""
 
+    _verify_only = False
+
     def __init__(self, parent, run, design_path):
         self.root, self.run = Path(parent), Path(run)
         verify_preflight(design_path)
         raw, self.source = source.freeze_request_context(
-            parent, run, design_path, source.DESIGN_SHA256
+            parent, run, design_path, source.DESIGN_SHA256, existing_only=True
         )
         self.requests = review._load_lines(raw)
         self.design = json.loads(
@@ -149,7 +153,11 @@ class Qualification:
         for parent in parents:
             source._receipt_files(self.run, parent, self.nodes[parent])
         digest = _publish_node(
-            self.run, node, files, {p: self.nodes[p] for p in parents}
+            self.run,
+            node,
+            files,
+            {p: self.nodes[p] for p in parents},
+            existing_only=self._verify_only or node in self.nodes,
         )
         self.nodes[node] = digest
         return digest
@@ -302,20 +310,21 @@ class Qualification:
     def lock_reviews(self, primary, secondary, resolutions=()):
         self.review_disagreements(primary, secondary)
         judgments = list(self.decisions.values())
-        if any(
-            review._identity(r["resolver_id"]) in self.excluded for r in resolutions
-        ):
-            raise ValueError("Independent adjudicator required")
+        for row in resolutions:
+            if not review._valid_fields(row, RESOLUTION_FIELDS):
+                raise ValueError("Unexpected adjudication fields")
+            review._validate_assignment(row, self.config)
+            if review._identity(row["resolver_id"]) in self.excluded:
+                raise ValueError("Independent adjudicator required")
         self.excluded.update(review._identity(r["resolver_id"]) for r in resolutions)
         labels = pl.DataFrame(
             [{k: r[k] for k in JUDGMENT_FIELDS} for r in judgments],
             schema=dict.fromkeys(sorted(JUDGMENT_FIELDS), pl.String),
         )
-        if any(set(row) != RESOLUTION_FIELDS for row in resolutions):
-            raise ValueError("Unexpected adjudication fields")
         self.adjudications = len(resolutions)
         resolution_frame = pl.DataFrame(
-            resolutions, schema=dict.fromkeys(sorted(RESOLUTION_FIELDS), pl.String)
+            [{k: r[k] for k in RESOLUTION_FIELDS} for r in resolutions],
+            schema=dict.fromkeys(sorted(RESOLUTION_FIELDS), pl.String),
         )
         self.assignments = reconcile(self.key, labels, resolution_frame, self.config)
         self.decisions = {r["review_id"]: r for r in judgments}
@@ -366,6 +375,13 @@ class Qualification:
     def replay(self):
         """Rebuild every stage from its immutable inputs and verify published bytes."""
 
+        self._verify_only = True
+        try:
+            return self._replay_existing()
+        finally:
+            self._verify_only = False
+
+    def _replay_existing(self):
         def raw(node, filename):
             return source._owned_path(self.run, f"{node}/{filename}").read_bytes()
 
