@@ -64,14 +64,14 @@ def _check_inventory(root):
                 raise ValueError(f"Invalid {stage} payload inventory")
 
 
-def _evidence(ledger):
+def _evidence(ledger, *, slots=None):
     _check_inventory(ledger.root)
     latest, evidence, judged = scoped._reconciled(ledger)
     full = ledger.read_full_screen()
     fresh = full.filter(pl.col("origin") == ledger.fresh_origin)
-    cohort.validate_slots(
-        fresh.select(*cohort.approved_slots()[0]).sort("slot").to_dicts()
-    )
+    slots = cohort.approved_slots() if slots is None else slots
+    if fresh.select(*slots[0]).sort("slot").to_dicts() != slots:
+        raise ValueError("Unexpected scoped fresh slots")
     if _hash(_dump(fresh)) != latest[1]["files"]["screened.jsonl"]:
         raise ValueError("Fresh attempts differ from the verified screen")
     return full, fresh, judged, evidence
@@ -236,7 +236,7 @@ def _coverage(ledger, corpus, reviewed, admitted, decisions):
     return coverage
 
 
-def _current_pairs(ledger, reviewed, corpus, child, decisions):
+def _current_pairs(ledger, reviewed, corpus, child, decisions, *, prior_review_ids=()):
     parent = ledger.parent_history
     boundaries = {
         rid for group in parent.activities["boundary_review_ids"] for rid in group
@@ -252,7 +252,8 @@ def _current_pairs(ledger, reviewed, corpus, child, decisions):
         ),
         boundaries,
         continuation_review_ids=ledger.parent.opening.fresh_reviews
-        | set(child["review_id"]),
+        | set(child["review_id"])
+        | set(prior_review_ids),
     )
     current = {tuple(p["codes"]): p for p in pairs}
     for old in parent.qualifications[-1]["recurring_pairs"]:
@@ -304,18 +305,35 @@ def _cohort_counts(fresh, reviewed, admitted):
     return counts, grouped
 
 
-def _selection(ledger, full, fresh, child, decisions, digest):
+def _selection(
+    ledger,
+    full,
+    fresh,
+    child,
+    decisions,
+    digest,
+    *,
+    base=None,
+    history=None,
+    slots=None,
+    adopted=None,
+    expected_secondary=2,
+    sequence_name="w006-requalified",
+    prior_review_ids=(),
+):
     parent = ledger.parent_history
     stop = parent.qualifications[-1]
-    judged = scoped._combined_judgments(parent, child)
+    history = parent if history is None else history
+    slots = cohort.approved_slots() if slots is None else slots
+    judged = scoped._combined_judgments(history, child)
     _, reviewed = _joined(full, judged)
     corpus, admitted, valid = scoped._scoped_corpus(
-        ledger.prior_corpus,
+        ledger.prior_corpus if base is None else base,
         full,
         reviewed,
         {eid: decision for eid, decision in decisions.items() if eid in reviewed},
         digest,
-        slots=cohort.approved_slots(),
+        slots=slots,
     )
     changed = []
     # Every retained row must still be the same active, exact, text-bound selection.
@@ -341,13 +359,25 @@ def _selection(ledger, full, fresh, child, decisions, digest):
         ):
             changed.append(row["example_id"])
     valid = valid and not changed
-    coverage = _coverage(ledger, corpus, reviewed, admitted, decisions)
+    combined = dict(admitted)
+    coverage_decisions = dict(decisions)
+    for slot, (eid, decision) in (adopted or {}).items():
+        combined[(cohort.HOMES, slot)] = reviewed[eid]
+        coverage_decisions[eid] = decision
+    coverage = _coverage(ledger, corpus, reviewed, combined, coverage_decisions)
     activity_pass = all(c["passes"] for c in coverage.values()) and all(
         c["passes"]
         for code, c in stop["activity_coverage"].items()
         if code not in cohort.TARGETS
     )
-    pairs, confusion_pass = _current_pairs(ledger, reviewed, corpus, child, decisions)
+    pairs, confusion_pass = _current_pairs(
+        ledger,
+        reviewed,
+        corpus,
+        child,
+        coverage_decisions,
+        prior_review_ids=prior_review_ids,
+    )
     occupied = set(corpus.select("code", "slot").iter_rows())
     required = {
         (c, s)
@@ -360,11 +390,11 @@ def _selection(ledger, full, fresh, child, decisions, digest):
     )
     counts, grouped = _cohort_counts(fresh, reviewed, admitted)
     mechanical_pass = (
-        counts["generated"] == counts["eligible"] == counts["attempted"] == 3
+        counts["generated"] == counts["eligible"] == counts["attempted"] == len(slots)
     )
     exact_pass = (
-        counts["reviewed"] == counts["exact"] == 3
-        and sum(child["needs_second_review"]) == 2
+        counts["reviewed"] == counts["exact"] == len(slots)
+        and sum(child["needs_second_review"]) == expected_secondary
     )
     rates = stop["wave_rates"]
     passed = all(
@@ -396,11 +426,11 @@ def _selection(ledger, full, fresh, child, decisions, digest):
         "historical_qualification_sha256": dict(parent.evidence),
     }
     history = replace(
-        parent,
+        history,
         judged=judged,
         sequences={
-            **parent.sequences,
-            "w006-requalified": max(parent.sequences.values()) + 1,
+            **history.sequences,
+            sequence_name: max(history.sequences.values()) + 1,
         },
     )
     return corpus, report, history
@@ -422,7 +452,7 @@ def build_selection(ledger):
         return corpus, report, history
 
 
-def _proposal_payloads(ledger, corpus, report):
+def _proposal_payloads(ledger, corpus, report, *, binding=None):
     if report["selection_pass"] is not True:
         raise ValueError(
             "Cannot export a comparison handoff with invalid selected rows"
@@ -445,6 +475,7 @@ def _proposal_payloads(ledger, corpus, report):
         "parent_stop_sha256": cohort.STOP_SHA,
         "parent_checkpoint_sha256": cohort.CHECKPOINT_SHA,
         "activity_sha256": report["activity_sha256"],
+        **(binding or {}),
         "files": {k: _hash(v) for k, v in files.items()},
     }
     files["identity.json"] = _json(identity)

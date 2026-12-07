@@ -14,7 +14,7 @@ from . import scale_wave5
 from . import scale_wave6_requalification as prior
 from . import scale_wave6_requalification_release as diagnostic
 from .cli import _hash, _json
-from .scale_ledger import _generator_ids, freeze_requests
+from .scale_ledger import _generator_ids, freeze_requests, screen_snapshot
 from .scale_requalification import _owned_path
 from .scale_resume import _owned_bytes
 from .scale_review import _identity
@@ -205,6 +205,7 @@ def _verified_diagnostic(ledger, review):
             decisions[eid],
             alternative,
         )
+    ledger.diagnostic_decisions = decisions
     return full, corpus, history
 
 
@@ -219,11 +220,30 @@ def _verified_sources(parent_root, review):
         try:
             fcntl.flock(fd, fcntl.LOCK_SH)
             screen, corpus, history = _verified_diagnostic(ledger, review)
+            ledger.qualification_source_actors = {
+                _identity(ledger.preflight[k]) for k in ("designer_id", "reviewer_id")
+            }
+            for settings in screen.filter(pl.col("wave") == 6)[
+                "generation_config"
+            ].unique():
+                ledger.qualification_source_actors.update(
+                    _generator_ids(json.loads(settings))
+                )
             ledger.diagnostic_corpus = corpus
             ledger.diagnostic_history = history
             yield ledger, screen
         finally:
             os.close(fd)
+
+
+def _unique_history(original, additions):
+    history = pl.concat([original, additions], how="diagonal_relaxed")
+    duplicate_rows = history.filter(pl.col("example_id").is_duplicated())
+    seen = {}
+    for row in duplicate_rows.iter_rows(named=True):
+        if seen.setdefault(row["example_id"], row) != row:
+            raise ValueError("Conflicting historical records for one attempt ID")
+    return history.unique("example_id", keep="first", maintain_order=True)
 
 
 class Slot16Cohort(scale_wave5._ScopedCohort):
@@ -244,6 +264,31 @@ class Slot16Cohort(scale_wave5._ScopedCohort):
             raise ValueError(
                 f"{role} must be independent of design and witness adoption"
             )
+
+    def _screen_histories(self, historical, fresh, references, *, confirmed_ids):
+        additions = self.plan11_screen.filter(
+            pl.col("origin") == self.plan11.fresh_origin
+        )
+        historical = _unique_history(historical, additions)
+        if set(additions["example_id"]) != set(self.plan11.diagnostic_decisions):
+            raise ValueError("Plan 11 screen differs from its verified decisions")
+        corpus_ids = set(self.plan11.diagnostic_corpus["example_id"])
+        full = pl.concat(
+            [historical, fresh.with_columns(pl.lit(self.fresh_origin).alias("origin"))],
+            how="diagonal_relaxed",
+        )
+        screened = screen_snapshot(
+            full,
+            references,
+            confirmed_ids=confirmed_ids | set(ADOPTIONS.values()),
+            incumbent_ids=set(historical["example_id"]),
+        )
+        allowed = corpus_ids | set(fresh["example_id"])
+        return screened.with_columns(
+            (pl.col("active") & pl.col("example_id").is_in(sorted(allowed))).alias(
+                "active"
+            )
+        ).select(sorted(screened.columns))
 
     def verify_ready(self):
         self.verify_progress()
@@ -344,6 +389,7 @@ def _cohort(parent_root, run, evidence, *, prepare):
         ledger.source_actors = {
             _identity(review[key]) for key in ("designer_id", "reviewer_id")
         }
+        ledger.source_actors.update(old.qualification_source_actors)
         ledger.artifacts = parent_root.parent
         ledger.evidence_dir = evidence
         ledger.design = design

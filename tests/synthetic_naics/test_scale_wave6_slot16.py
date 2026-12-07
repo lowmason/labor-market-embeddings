@@ -132,6 +132,7 @@ def dry(tmp_path, monkeypatch):
             SimpleNamespace(
                 parent=parent,
                 parent_history=ReviewHistory(),
+                qualification_source_actors=set(),
                 prior_corpus=pl.DataFrame(),
             ),
             pl.DataFrame({"slot_id": ["old"], "example_id": ["old"]}),
@@ -212,3 +213,13 @@ def test_request_rechecks_active_custody(dry, change):
             preflight.write_bytes(b"stale")
         with pytest.raises(ValueError):
             cached.read_batch(f"{prior.COHORT}.623990")
+
+
+def test_history_collapses_identical_attempts_and_refuses_conflicts():
+    old = pl.DataFrame({"example_id": ["old"], "description": ["original"]})
+    rows = pl.DataFrame({"example_id": ["new", "new"], "description": ["one", "one"]})
+    assert scoped._unique_history(old, rows)["example_id"].to_list() == ["old", "new"]
+    with pytest.raises(ValueError, match="Conflicting"):
+        scoped._unique_history(
+            old, rows.with_columns(pl.Series("description", ["one", "two"]))
+        )
