@@ -16,6 +16,7 @@ from ctypes import CDLL
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -31,6 +32,10 @@ from .scale_review import (
     read_review_history,
 )
 from .screen import METHOD, comparison_receipt, normalize
+
+if TYPE_CHECKING:
+    from .scale_wave8_requalification import Wave8Stop
+
 
 CODE_COUNT = 1012
 QUOTAS = {fmt: n for fmt, n, _ in FORMATS}
@@ -1006,6 +1011,229 @@ def run_wave7_contributor_exclusion(
     raise ValueError("Wave 7 Census contributor exclusion failed; no outputs released")
 
 
+# Canonical JSON of the signed ordinary protection inventory and held ID-to-code map.
+_WAVE8_PROTECTION_PIN = (
+    "0226c3f1887a4d0b7dc78a78ea86c0ca628664014cb0d22f4ee2b406a80eda9c"
+)
+_WAVE8_CODES_PIN = "1d53becf15845d0727af33f563824a3f7b271c13b94905670e18369e3c09b59a"
+_WAVE8_SIZE = 19837
+_WAVE8_MATRIX = {
+    "validation": {"exact": 1, "near_duplicate": 0},
+    "test": {"exact": 3, "near_duplicate": 1},
+}
+_WAVE8_HOLD = "Wave 8 Census contributor exclusion failed; no outputs released"
+
+
+def _wave8_receipt(binding, baseline_digest, wire, excluded):
+    zero = {role: {"exact": 0, "near_duplicate": 0} for role in ROLE_COUNTS}
+    count = len(wire.splitlines())
+    if (
+        type(excluded) is not int
+        or not 0 < excluded <= _WAVE8_SIZE
+        or count + excluded != _WAVE8_SIZE
+    ):
+        raise ValueError(_WAVE8_HOLD)
+    return {
+        "schema_version": 1,
+        "method": METHOD,
+        "input_sha256": dict(INPUT_SHA256),
+        "role_counts": dict(ROLE_COUNTS),
+        "baseline_sha256": baseline_digest,
+        "baseline_match_counts": zero,
+        **binding,
+        "selection": {
+            "assembly_sha256": binding["assembly_sha256"],
+            "candidate_sha256": binding["candidate_sha256"],
+            "candidate_count": _WAVE8_SIZE,
+            "excluded_synthetic_rows": excluded,
+            "survivor_count": count,
+            "survivor_sha256": _hash(wire),
+            "match_counts": _WAVE8_MATRIX,
+            "contributors_match_counts": _WAVE8_MATRIX,
+            "survivors_match_counts": zero,
+        },
+    }
+
+
+def _wave8_selection(
+    candidates, template, data, roles, upstream, binding, protection, codes
+):
+    from .scale_wave8_requalification import check_protection
+
+    frame, handoff = _read_handoff(
+        candidates, template, expected_sha256=binding["template_sha256"]
+    )
+    if (
+        handoff["assembly_sha256"] != binding["assembly_sha256"]
+        or handoff["augmented"]["candidate_sha256"] != binding["candidate_sha256"]
+        or frame.height != _WAVE8_SIZE
+        or set(frame["example_id"]) != set(codes)
+        or _hash(_json(protection)) != binding["protection_sha256"]
+    ):
+        raise ValueError(_WAVE8_HOLD)
+    zero = {role: {"exact": 0, "near_duplicate": 0} for role in ROLE_COUNTS}
+    with _comparison_inputs(data, roles, upstream) as inputs:
+        if inputs.match_counts(frame.clear()) != zero:
+            raise ValueError(_WAVE8_HOLD)
+        leakage = importlib.import_module(f"{inputs.method.__package__}.leakage")
+        queries = inputs.roles.filter(pl.col("role").is_in(list(ROLE_COUNTS)))[
+            "text"
+        ].to_list()
+        wire, evidence = _exclude_contributors(
+            frame, handoff, inputs, leakage, queries, zero, _WAVE8_MATRIX
+        )
+    selected = pl.read_ndjson(
+        wire, schema={"example_id": pl.String, "description": pl.String}
+    )
+    selected = selected.with_columns(
+        pl.col("example_id").replace_strict(codes).alias("code")
+    )
+    check_protection(protection, selected)
+    receipt = _wave8_receipt(
+        binding, handoff["baseline_sha256"], wire, evidence["excluded_synthetic_rows"]
+    )
+    if _json(receipt["selection"]) != _json(evidence):
+        raise ValueError(_WAVE8_HOLD)
+    return wire, receipt
+
+
+def _wave8_binding():
+    from .scale_wave8_requalification import ASSEMBLY, ASSEMBLY_PATH, PINS
+
+    return {
+        "assembly_sha256": ASSEMBLY,
+        "candidate_sha256": PINS[f"{ASSEMBLY_PATH}/candidates.jsonl"],
+        "template_sha256": PINS[f"{ASSEMBLY_PATH}/comparison-template.json"],
+        "protection_sha256": _WAVE8_PROTECTION_PIN,
+    }
+
+
+def _wave8_child(args):
+    directory, *paths = map(Path, args)
+    try:
+        with _suppress_comparison_output():
+            request = json.loads((directory / "request.json").read_bytes())
+            if (
+                set(request) != {"binding", "protection", "codes"}
+                or request["binding"] != _wave8_binding()
+                or _hash(_json(request["protection"])) != _WAVE8_PROTECTION_PIN
+                or _hash(_json(request["codes"])) != _WAVE8_CODES_PIN
+            ):
+                raise ValueError(_WAVE8_HOLD)
+            wire, receipt = _wave8_selection(*paths, **request)
+            (directory / "survivors.jsonl").write_bytes(wire)
+            (directory / "counts.json").write_bytes(_json(receipt))
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed isolated failure
+        return 1
+    return 0
+
+
+def run_wave8_contributor_exclusion(
+    candidates_path: Path,
+    template_path: Path,
+    data_dir: Path,
+    roles_csv: Path,
+    upstream_repo: Path,
+    *,
+    stop: "Wave8Stop",
+) -> tuple[bytes, dict]:
+    """Return protected Wave 8 survivors and aggregate evidence from a fresh process."""
+    try:
+        binding = {
+            "assembly_sha256": stop.assembly_sha256,
+            "candidate_sha256": stop.candidate_sha256,
+            "template_sha256": stop.template_sha256,
+            "protection_sha256": _hash(_json(stop.protection)),
+        }
+        if binding != _wave8_binding():
+            raise ValueError(_WAVE8_HOLD)
+        template = template_path.read_bytes()
+        if _hash(template) != stop.template_sha256:
+            raise ValueError(_WAVE8_HOLD)
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            request = {
+                "binding": binding,
+                "protection": stop.protection,
+                "codes": dict(stop.corpus.select("example_id", "code").iter_rows()),
+            }
+            (directory / "request.json").write_bytes(_json(request))
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "labor_market_embeddings.synthetic_naics.scale_release",
+                    "--wave8-child",
+                    directory,
+                    candidates_path,
+                    template_path,
+                    data_dir,
+                    roles_csv,
+                    upstream_repo,
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            wire = (directory / "survivors.jsonl").read_bytes()
+            raw = (directory / "counts.json").read_bytes()
+            receipt = json.loads(raw)
+            expected = _wave8_receipt(
+                binding,
+                json.loads(template)["baseline_sha256"],
+                wire,
+                receipt["selection"]["excluded_synthetic_rows"],
+            )
+            if raw != _json(expected):
+                raise ValueError(_WAVE8_HOLD)
+            return wire, expected
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001, S110 - discard diagnostics
+        pass
+    raise ValueError(_WAVE8_HOLD)
+
+
+def _publish_wave8_stage(root):
+    from .scale_wave8_requalification import RUN_NAME, verify_wave8_stop
+
+    run = root.absolute() / RUN_NAME
+    if run != run.resolve():
+        raise ValueError(_WAVE8_HOLD)
+    run.mkdir(exist_ok=True)
+    destination = run / "exclusion"
+    with TemporaryDirectory(dir=run) as temporary:
+        stage = Path(temporary) / "exclusion"
+        stage.mkdir()
+        try:
+            with _suppress_comparison_output():
+                stop = verify_wave8_stop(root)
+                upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
+                wire, receipt = run_wave8_contributor_exclusion(
+                    stop.assembly / "candidates.jsonl",
+                    stop.assembly / "comparison-template.json",
+                    upstream / "data",
+                    upstream / "conf/data/index_roles.csv",
+                    upstream,
+                    stop=stop,
+                )
+        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
+            receipt = {"status": "hold"}
+            status = 1
+        else:
+            (stage / "survivors.jsonl").write_bytes(wire)
+            status = 0
+        (stage / "counts.json").write_bytes(_json(receipt))
+        try:
+            stage.rename(destination)
+        except OSError:
+            if not destination.is_dir() or {
+                p.name: p.read_bytes() for p in destination.iterdir()
+            } != {p.name: p.read_bytes() for p in stage.iterdir()}:
+                raise ValueError(_WAVE8_HOLD) from None
+        return status
+
+
 def _publish_counts(destination: Path, evidence: dict) -> None:
     payload = _json(evidence)
     with TemporaryDirectory(dir=destination.parent) as directory:
@@ -1049,4 +1277,8 @@ def _audit_cli():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--wave8-child"]:
+        sys.exit(_wave8_child(sys.argv[2:]))
+    if sys.argv[1:2] == ["--wave8-stage"] and len(sys.argv) == 3:
+        sys.exit(_publish_wave8_stage(Path(sys.argv[2])))
     _audit_cli()

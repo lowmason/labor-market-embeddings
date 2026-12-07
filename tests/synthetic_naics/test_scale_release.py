@@ -611,18 +611,28 @@ def test_exclusion_holds_without_protected_diagnostics(
     assert "amber cobalt garnet" not in str(caught.value) + out + err
 
 
-def test_exclusion_agrees_with_pinned_verifier_on_fictional_text(fictional_exclusion):
-    import os
+@pytest.fixture
+def fresh_pinned_verifier():
     import sys
+
+    yield
+    # Leave native dependencies loaded. Each pinned archive supplies a fresh package.
+    for name in tuple(sys.modules):
+        if name.split(".", 1)[0] == "naics_embedder":
+            del sys.modules[name]
+
+
+def test_exclusion_agrees_with_pinned_verifier_on_fictional_text(
+    fictional_exclusion, fresh_pinned_verifier
+):
+    import os
     from pathlib import Path
-    from unittest.mock import patch
 
     upstream = os.environ.get("NAICS_EMBEDDER_REPO")
     if upstream is None:
         pytest.skip("set NAICS_EMBEDDER_REPO with the isolated verifier dependencies")
     # Run the real comparator and contributor matcher strictly inside the pinned boundary.
-    with patch.dict(sys.modules):
-        assert_fictional_exclusion(fictional_exclusion, Path(upstream))
+    assert_fictional_exclusion(fictional_exclusion, Path(upstream))
 
 
 def test_exclusion_holds_on_changed_historical_candidate(
@@ -950,3 +960,261 @@ def plan9_write_evidence(root, source, corpus, report, history, design, monkeypa
     }.items():
         monkeypatch.setattr(scale_wave5_release, name, value)
     return operator
+
+
+@pytest.mark.parametrize(
+    "loss", [None, "predecessor", "code", "boundary", "activity", "handoff"]
+)
+def test_wave8_exclusion_gates(
+    fictional_exclusion, fictional_method, monkeypatch, loss
+):
+    old, old_template, candidates, template, data, roles = fictional_exclusion
+    frame, handoff = release._read_handoff(candidates, template)
+    codes = dict.fromkeys(frame["example_id"], "000001")
+    protection = {
+        "predecessor_ids": ["e"],
+        "opened_codes": ["000001"],
+        "boundary_groups": [["c"]],
+        "activities": {"000001": {"x": ["c"], "y": ["e"]}},
+        "required_activity_counts": {"000001": 2},
+    }
+    if loss == "predecessor":
+        protection["predecessor_ids"].append("a")
+    if loss == "code":
+        codes["a"] = "000002"
+        protection["opened_codes"].append("000002")
+    if loss == "boundary":
+        protection["boundary_groups"].append(["a", "b"])
+    if loss == "activity":
+        protection["activities"]["000001"]["x"] = ["a", "b"]
+    binding = {
+        "assembly_sha256": handoff["assembly_sha256"],
+        "candidate_sha256": _hash(candidates.read_bytes()),
+        "template_sha256": _hash(template.read_bytes()),
+        "protection_sha256": _hash(_json(protection)),
+    }
+    expected = {
+        "validation": {"exact": 0, "near_duplicate": 1},
+        "test": {"exact": 1, "near_duplicate": 1},
+    }
+    monkeypatch.setattr(release, "_WAVE8_MATRIX", expected)
+    monkeypatch.setattr(release, "_WAVE8_SIZE", 7)
+    if loss == "handoff":
+        candidates, template = old, old_template
+        monkeypatch.setattr(
+            release, "_comparison_inputs", lambda *args: pytest.fail("opened")
+        )
+    args = candidates, template, data, roles, data, binding, protection, codes
+    if loss:
+        with pytest.raises(ValueError):
+            release._wave8_selection(*args)
+    else:
+        wire, receipt = release._wave8_selection(*args)
+        assert receipt["selection"]["excluded_synthetic_rows"] == 4
+        assert receipt["selection"]["survivor_count"] == 3
+        assert receipt["selection"]["match_counts"] == expected
+        assert _hash(wire) == receipt["selection"]["survivor_sha256"]
+
+
+def test_wave8_stage_publishes_only_fixed_hold(tmp_path, monkeypatch, capsys):
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave8_requalification as wave,
+    )
+
+    def failed_stop(_):
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(wave, "verify_wave8_stop", failed_stop)
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    assert release._publish_wave8_stage(tmp_path) == 1
+    destination = tmp_path / wave.RUN_NAME / "exclusion"
+    assert [entry.name for entry in destination.iterdir()] == ["counts.json"]
+    assert (destination / "counts.json").read_bytes() == _json({"status": "hold"})
+    assert capsys.readouterr() == ("", "")
+
+
+def test_wave8_pinned_mixed_matrix(tmp_path, monkeypatch, fresh_pinned_verifier):
+    import os
+    from pathlib import Path
+
+    upstream = os.environ.get("NAICS_EMBEDDER_REPO")
+    if upstream is None:
+        pytest.skip("set NAICS_EMBEDDER_REPO to test the pinned comparator")
+    roles = pl.DataFrame(
+        {
+            "entry_id": [1, 2, 3, 4],
+            "code": ["000001"] * 4,
+            "role": ["validation", "test", "test", "test"],
+            "text": [
+                "amber cobalt garnet",
+                "quartz spindle",
+                "crimson orchard",
+                "a b c d e f g h i",
+            ],
+        }
+    )
+    roles_csv = tmp_path / "index_roles.csv"
+    roles.select("entry_id", "code", "role").write_csv(roles_csv)
+    roles.write_parquet(tmp_path / "naics_index_roles.parquet")
+    pl.DataFrame(
+        {col: ["incumbent"] for col in ("title", "description", "examples", "excluded")}
+    ).write_parquet(tmp_path / "naics_descriptions.parquet")
+    pl.DataFrame({"activity": ["violet lantern"]}).write_parquet(
+        tmp_path / "naics_redirections.parquet"
+    )
+    pins = {
+        name: _hash((tmp_path / name).read_bytes()) for name in release.INPUT_SHA256
+    }
+    monkeypatch.setattr(release, "INPUT_SHA256", pins)
+    monkeypatch.setattr(release, "ROLE_SHA256", pins["index_roles.csv"])
+    monkeypatch.setattr(release, "ROLE_COUNTS", {"validation": 1, "test": 3})
+    rows = [
+        ("a", "An exhibit featuring amber cobalt garnet and crimson orchard."),
+        ("b", "We work with amber cobalt garnet in this workshop."),
+        ("c", "An exhibit featuring a quartz spindle for moving fabric."),
+        ("d", "We arrange a b c d e f g h i on a board."),
+        ("e", "We spin quartz spindles."),
+        (
+            "f",
+            "i h g f e d c b a. A long separate sentence about an unrelated workshop.",
+        ),
+        ("g", "An unrelated shape."),
+        ("h", "Our team works in the crimson orchard during harvest."),
+        # Each single-letter word contributes one distinct padded trigram.
+        ("i", "i h g f e d c b a j"),  # 9/10
+        ("j", "i h g f e d c b a j k"),  # 9/11
+    ]
+    monkeypatch.setattr(release, "_WAVE8_SIZE", len(rows))
+    frame = pl.DataFrame(rows, schema=["example_id", "description"], orient="row")
+    candidates, template = tmp_path / "candidates.jsonl", tmp_path / "template.json"
+    candidates.write_bytes(release.candidate_bytes(frame))
+    template.write_bytes(_json(release.comparison_template(frame, "a" * 64)))
+    protection = {
+        "predecessor_ids": ["g"],
+        "opened_codes": ["000001"],
+        "boundary_groups": [["f"]],
+        "activities": {"000001": {"x": ["e"], "y": ["f"]}},
+        "required_activity_counts": {"000001": 2},
+    }
+    codes = dict.fromkeys(frame["example_id"], "000001")
+    binding = {
+        "assembly_sha256": "a" * 64,
+        "candidate_sha256": _hash(candidates.read_bytes()),
+        "template_sha256": _hash(template.read_bytes()),
+        "protection_sha256": _hash(_json(protection)),
+    }
+    wire, receipt = release._wave8_selection(
+        candidates,
+        template,
+        tmp_path,
+        roles_csv,
+        Path(upstream),
+        binding,
+        protection,
+        codes,
+    )
+    assert pl.read_ndjson(wire)["example_id"].to_list() == ["e", "f", "g", "j"]
+    assert receipt["selection"]["excluded_synthetic_rows"] == 6
+    assert receipt["selection"]["match_counts"] == {
+        "validation": {"exact": 1, "near_duplicate": 0},
+        "test": {"exact": 3, "near_duplicate": 1},
+    }
+    assert set(receipt) == {
+        "schema_version",
+        "method",
+        "role_counts",
+        "input_sha256",
+        "baseline_sha256",
+        "baseline_match_counts",
+        *binding,
+        "selection",
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["assembly_sha256", "template_sha256", "candidate_sha256", "protection", "codes"],
+)
+def test_wave8_raw_child_rejects_substituted_requests(tmp_path, monkeypatch, change):
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave8_requalification as wave,
+    )
+
+    protection = {"predecessor_ids": ["a"]}
+    codes = {"a": "000001"}
+    binding = {
+        "assembly_sha256": wave.ASSEMBLY,
+        "candidate_sha256": wave.PINS[f"{wave.ASSEMBLY_PATH}/candidates.jsonl"],
+        "template_sha256": wave.PINS[f"{wave.ASSEMBLY_PATH}/comparison-template.json"],
+        "protection_sha256": _hash(_json(protection)),
+    }
+    monkeypatch.setattr(
+        release, "_WAVE8_PROTECTION_PIN", binding["protection_sha256"], raising=False
+    )
+    monkeypatch.setattr(release, "_WAVE8_CODES_PIN", _hash(_json(codes)), raising=False)
+    if change in binding:
+        binding[change] = "a" * 64
+    elif change == "protection":
+        protection["predecessor_ids"] = []
+        binding["protection_sha256"] = _hash(_json(protection))
+    else:
+        codes["a"] = "000002"
+    request = {"binding": binding, "protection": protection, "codes": codes}
+    (tmp_path / "request.json").write_bytes(_json(request))
+
+    def reached(*args, **kwargs):
+        pytest.fail("Substituted request reached attribution")
+
+    monkeypatch.setattr(release, "_wave8_selection", reached)
+    assert release._wave8_child([tmp_path, *([tmp_path] * 5)]) == 1
+    assert {p.name for p in tmp_path.iterdir()} == {"request.json"}
+
+
+@pytest.mark.parametrize("fault", ["extra_field", "wrong_count", "changed_wire"])
+def test_wave8_parent_rejects_noncanonical_response(
+    fictional_exclusion, monkeypatch, fault
+):
+    import subprocess
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    _, _, candidates, template, data, roles = fictional_exclusion
+    frame, handoff = release._read_handoff(candidates, template)
+    protection = {}
+    stop = SimpleNamespace(
+        assembly_sha256=handoff["assembly_sha256"],
+        candidate_sha256=_hash(candidates.read_bytes()),
+        template_sha256=_hash(template.read_bytes()),
+        protection=protection,
+        corpus=frame.with_columns(pl.lit("000001").alias("code")),
+    )
+    binding = {
+        "assembly_sha256": stop.assembly_sha256,
+        "candidate_sha256": stop.candidate_sha256,
+        "template_sha256": stop.template_sha256,
+        "protection_sha256": _hash(_json(protection)),
+    }
+    monkeypatch.setattr(release, "_wave8_binding", lambda: binding)
+    monkeypatch.setattr(release, "_WAVE8_SIZE", frame.height)
+
+    def substitute(command, *, stdin, stdout, stderr, check):
+        assert stdin == stdout == stderr == subprocess.DEVNULL and check
+        directory = Path(command[command.index("--wave8-child") + 1])
+        wire = release.candidate_bytes(frame.slice(1))
+        receipt = release._wave8_receipt(binding, handoff["baseline_sha256"], wire, 1)
+        if fault == "extra_field":
+            receipt["extra"] = "private diagnostic"
+        elif fault == "wrong_count":
+            receipt["selection"]["candidate_count"] += 1
+        else:
+            wire += b"private diagnostic"
+        (directory / "survivors.jsonl").write_bytes(wire)
+        (directory / "counts.json").write_bytes(_json(receipt))
+
+    monkeypatch.setattr(release.subprocess, "run", substitute)
+    with pytest.raises(ValueError) as error:
+        release.run_wave8_contributor_exclusion(
+            candidates, template, data, roles, data, stop=stop
+        )
+    assert str(error.value) == release._WAVE8_HOLD
+    assert error.value.__context__ is None
