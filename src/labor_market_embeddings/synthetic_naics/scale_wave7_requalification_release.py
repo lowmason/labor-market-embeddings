@@ -18,7 +18,7 @@ from .scale_wave7_requalification_qualification import _publish_node, verify_pre
 
 # Installed only after the independent live reviews are complete.
 REPLAY_SHA256 = "4fd567876013e3d6a803e41ac50430d5bc5453ab55befc79bd8f55019f257256"
-DESIGN_AUDIT_SHA256 = None
+DESIGN_AUDIT_SHA256 = "b5cc0ea8f5e405d0e60c3627355ee778ee06b85c2f2a4e5e32f00814e329e014"
 
 
 def survivor_subset(proposed, wire):
