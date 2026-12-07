@@ -557,3 +557,48 @@ The isolated counts-only Census comparison is `clear`. Model fitting is out of s
 The held checkpoint is in `scale-2022-wave6-execution/releases/664248e22c90b69ac5ae9e6b8e84a357576711a97dc6e8b4a328356beb3200d2/`. Independent whole-change review found no actionable issues before the checkpoint was written. The report retains the activity and wave qualification blockers.
 
 A fresh source-verified process reproduced the assembly, counts-only comparison, corpus, report, and receipts byte for byte. It verified all 76 signed Plan 9 witness rows, the 58 inherited gaps and five Wave 6 gaps, and zero Wave 7 request directories. Waves 7–11 account for 10,300 unopened slots. The replay attestation is `operator/wave6/round-3/cold-review.json` in the Plan 9 continuation root, with SHA-256 `94e5f932c90a289e1e8cfc32f7e9d83b0e4e8ffb88653c762e494b17774394ea`.
+
+## Plan 11 Wave 6 targeted requalification
+
+The owner approved a single-activity exception for `112210` and a three-request test of a second activity for `623990`. The signed source preflight verified all 47 retained target rows against the frozen parent, exact-label receipts, and activity audits, including five independently exact close boundaries. The eligible references support treating breeding, farrowing, nursery care, and finishing as parts of raising live hogs. They also support testing a noncorrectional residential disciplinary camp as a distinct operation under `623990`.
+
+The scoped cohort used three occupied slots for `623990`. No new hog descriptions were needed. All three descriptions generated and passed mechanical screening. The primary blind review covered all three and the secondary review covered the close description and one seeded non-close description. Both overlapping judgments agreed. The compact description in slot 16 received a broader or ambiguous label because the reviewer could not establish whether residential care or instruction was the primary activity. It was outside the secondary sample. The owner-style and close descriptions received exact reconciled labels.
+
+| Cohort slot | Format | Mechanically eligible | Reconciled label |
+| ---: | --- | --- | --- |
+| 16 | Compact description | Yes | Broader or ambiguous |
+| 22 | Owner style | Yes | Exact |
+| 25 | Close code | Yes | Exact |
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Approved Plan 11 | `8f062218bb7b9ab640d4c10e694e3d1bc0bd682963a5c4fcb2d74fe6276ddc8d` |
+| Signed source preflight | `236957c7bd4d05061f9c4973a916f2eb4038cafa3e86f77b2992c686db37de7e` |
+| Frozen cohort request receipt | `662bfcd4f5c4edc02c38a4141586d7c30805e74408c9ea9a3e06ea5c3e271cce` |
+| Mechanical screen receipt | `468af147be4b664eea273e7264ad6973a88333c10a6dcb973b957d32a7683903` |
+| Reconciled label receipt | `7508ed594a2ca7a7c7445a08881038ef6688a620f16a73ef0b583a0bd61996dc` |
+
+[Plan 11](plans/11-synthetic-naics-2022-wave-6-requalification.md)
+
+The independent activity auditor confirmed that each description shows both staffed overnight residence and a structured disciplinary program. Slot 25 also demonstrated the intended boundary with a contracted correctional facility operator. Slot 16 retained its broader or ambiguous label. The plan requires an exact label and a confirmed activity for all three fresh replacements. The requalification recorded `hold` with two of three exact labels. The single-activity exception for `112210` passed its activity check.
+
+The held selection used the two exact and activity-confirmed rows in slots 22 and 25. It retained the original slot 16 row and preserved 14,935 parent rows field for field. The diagnostic selection contains 14,937 descriptions, with 63 opened quota gaps and zero open recurring confusion pairs. The original Wave 6 checkpoint remains the parent of record. Wave 7 has zero requests. Model fitting is out of scope.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The fresh pinned Census comparison was `clear` for the held diagnostic selection. The qualification remained `hold`.
+
+| Diagnostic evidence | SHA-256 |
+| --- | --- |
+| Independent activity receipt | `259b44cbfd69f4c3b2c105ab0205f607a8af4aecb5bbc4cc5b15dff1b4b0a323` |
+| Held assembly identity | `b54f4f5fdf000a27598ad07716bad153cd5065f79a7632ea46f8c645cd57e454` |
+| Held report JSON | `2c77948045bb163b04e3fc5362131330cd87a10f65e3413956e73bc1d6d90a28` |
+| Held corpus Parquet | `d72630be1b46621b4d1926e5fba20ee2a72e387ba62ff1c32427ee2543977264` |
+| Counts-only Census comparison | `1458a2fec51ab022e1d699749af3e15d720ac637ecce322da03d5dbf6f8ece6d` |
+
+An independent fresh process reproduced all six diagnostic files and the isolated counts-only comparison byte for byte. It verified the four resolved recurring pairs and their surviving witnesses, the historical rates, and zero Wave 7 request directories. The replay refused to issue a pass. Evidence is stored in `scale-2022-wave6-requalification/operator/`. The independent `hold-replay.json` has SHA-256 `c250175626b5ae40f29165defc1fd9f1b4e8ece2d0f3b668a471e03189c8fe2b`. The full pinned suite passed 536 tests at `f152ef3`.
