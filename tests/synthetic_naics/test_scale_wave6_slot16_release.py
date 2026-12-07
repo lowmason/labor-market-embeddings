@@ -103,9 +103,13 @@ def test_activity_confirmation_needs_each_affirmative_finding(field):
 
 @pytest.mark.parametrize("failure", ["ambiguous", "activity", "collision", "none"])
 def test_plan12_selection_replays_ambiguous_history_and_two_adoptions(
-    monkeypatch, failure
+    monkeypatch, tmp_path, failure
 ):
     ledger, rows, diagnostic = fictional_selection()
+    ledger.root = tmp_path / cohort.RUN_NAME / "cohort"
+    ledger.root.mkdir(parents=True)
+    (tmp_path / prior.RUN_NAME).mkdir()
+    (tmp_path / prior.PARENT_NAME).mkdir()
     monkeypatch.setattr(
         release,
         "EXPECTED_INVENTORY",
@@ -161,7 +165,7 @@ def test_plan12_selection_replays_ambiguous_history_and_two_adoptions(
             "review_id": label["review_id"],
         }
     }
-    corpus, report, combined = release._selection(
+    args = (
         ledger,
         pl.DataFrame(rows + diagnostic + [fresh]),
         pl.DataFrame([fresh]),
@@ -169,6 +173,24 @@ def test_plan12_selection_replays_ambiguous_history_and_two_adoptions(
         decision,
         "6" * 64,
     )
+    corpus, report, combined = release._selection(*args)
+    assert report["wave7_request_exports"] == 0
+    sibling = ledger.root.parent / "dispatch/requests/w007-r1-initial"
+    sibling.mkdir(parents=True)
+    current, reopened, _ = release._selection(*args)
+    if failure == "none":
+        assert release._proposal_payloads(
+            ledger, current, reopened
+        ) == release._proposal_payloads(ledger, corpus, report)
+    else:
+        assert reopened["decision"] == "hold"
+        assert reopened["wave7_request_exports"] == 1
+        assert reopened["replacements_verified"] is False
+        (ledger.root.parent / "unknown").symlink_to(
+            tmp_path / prior.PARENT_NAME, target_is_directory=True
+        )
+        with pytest.raises(ValueError, match="Linked directory"):
+            release._selection(*args)
     assert report["decision"] == ("pending_comparison" if failure == "none" else "hold")
     assert report["exact_pass"] == (failure != "ambiguous")
     assert report["activity_pass"] == (failure not in {"activity", "ambiguous"})

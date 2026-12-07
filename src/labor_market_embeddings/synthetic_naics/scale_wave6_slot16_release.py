@@ -12,7 +12,11 @@ from .cli import _hash, _json
 from .scale_requalification import _owned_path, _verified_node
 from .scale_resume import _owned_bytes
 from .scale_review import _identity
-from .scale_wave6_slot16_operator import hold_on_history_conflict, require_no_hold
+from .scale_wave6_slot16_operator import (
+    _inventory,
+    hold_on_history_conflict,
+    require_no_hold,
+)
 
 EXPECTED_INVENTORY = {
     "selected_rows": 14_937,
@@ -168,6 +172,14 @@ def _selection(ledger, full, fresh, child, decisions, digest):
     )
     if not preserved:
         report.update(decision="hold", precomparison_pass=False)
+    if report["decision"] == "hold":
+        # Holds describe the current inventory, including sibling dispatch exports.
+        # Successful replay retains the checkpoint taken before initial dispatch.
+        exports = _inventory(ledger.root.parent)
+        report.update(
+            wave7_request_exports=len(exports),
+            replacements_verified=preserved and not exports,
+        )
     return corpus, report, history
 
 
