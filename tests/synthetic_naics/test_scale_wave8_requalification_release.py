@@ -216,7 +216,7 @@ def wave9_inputs(qualified_stop, monkeypatch):
         "design_sha256": _hash(raw),
         "approved_codes": codes,
         "designers": ["designer"],
-        "reviewer_id": "reviewer",
+        "reviewer_id": "plan14-wave9-source-auditor",
     }
     for name, frame in (("manifest", manifest), ("references", references)):
         path = frozen / f"{name}.parquet"
@@ -340,7 +340,7 @@ def test_wave9_requires_independent_source_audit_even_with_pin(
     run, pins, _ = wave9_inputs
     path = run / "operator/wave9-design-audit.json"
     audit = json.loads(path.read_bytes())
-    audit["reviewer_id"] = " DESIGNER "
+    audit["designers"] = [" PLAN14-WAVE9-SOURCE-AUDITOR "]
     raw = _json(audit)
     path.write_bytes(raw)
     monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
@@ -348,3 +348,26 @@ def test_wave9_requires_independent_source_audit_even_with_pin(
     with pytest.raises(ValueError, match="held"):
         scoped.dispatch_wave9(run, **pins)
     assert not (run / "wave9-initial").exists()
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "auditor", ["alternate-auditor", " PLAN14-INDEPENDENT-REPLAY-REVIEWER "]
+)
+def test_wave9_reserved_auditor(wave9_inputs, monkeypatch, cached, auditor):
+    import json
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    run, pins, _ = wave9_inputs
+    if cached:
+        scoped.dispatch_wave9(run, **pins)
+    path = run / "operator/wave9-design-audit.json"
+    audit = json.loads(path.read_bytes())
+    audit["reviewer_id"] = auditor
+    raw = _json(audit)
+    path.write_bytes(raw)
+    monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
+    pins["audit_sha256"] = _hash(raw)
+    with pytest.raises(ValueError, match="held"):
+        scoped.dispatch_wave9(run, **pins, reopen=cached)
+    assert (run / "wave9-initial").exists() == cached

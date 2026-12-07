@@ -322,6 +322,7 @@ PLAN = (
 )
 PLAN_SHA256 = "1e5cdf9f68c62589948929d6411a53cc1fc37fb55e3891f7487f8026b4193b05"
 DESIGN_AUDIT_SHA256 = ""
+DESIGN_AUDITOR = "plan14-wave9-source-auditor"
 
 
 def _dispatch_inputs(run, replay_sha256, audit_sha256):
@@ -387,7 +388,9 @@ def _initial_requests(stop, run, reopen):
         raise ValueError("Invalid canonical Wave 9 design")
     designers, auditor = signed["designers"], signed["reviewer_id"]
     if (
-        not isinstance(designers, list)
+        auditor != DESIGN_AUDITOR
+        or _identity(auditor) == _identity(packet["reviewer_id"])
+        or not isinstance(designers, list)
         or not designers
         or len({_identity(i) for i in [*designers, auditor]}) != len(designers) + 1
     ):
