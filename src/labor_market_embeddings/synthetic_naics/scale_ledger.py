@@ -811,7 +811,7 @@ class ScaleLedger:
             if (self.root / key).exists():
                 return self._verify(key)[0]
             latest, seen = self._history()
-            metadata, files = self._screen_contents(
+            metadata, history = self._screen_contents(
                 name,
                 wave,
                 round_no,
@@ -820,7 +820,7 @@ class ScaleLedger:
                 seen,
                 require_prior_qualification=require_prior_qualification,
             )
-            return self._publish_node(key, metadata, files)
+            return self._publish_node(key, metadata, {"screened.jsonl": _dump(history)})
 
     def _screen_contents(
         self,
@@ -889,7 +889,7 @@ class ScaleLedger:
                 "reasons": reasons,
                 "deficits": _deficits(history, self.config["format_quotas"]),
             },
-            {"screened.jsonl": _dump(history)},
+            history,
         )
 
 

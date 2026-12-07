@@ -1060,6 +1060,23 @@ def test_wave4_pass_continues_from_frozen_wave5_initial(
         ledger.requests(6, 1, "initial", design)
     assert (output / attempt / "receipt.json").read_bytes() == frozen
 
+    previous = output / "screens" / "w005-r1-initial" / "screened.jsonl"
+    previous_bytes = previous.read_bytes()
+    repair_screen = output / "screens" / "w005-r2-repair" / "receipt.json"
+    repair_digest = _hash(repair_screen.read_bytes())
+
+    def decode_with_reordered_columns(raw):
+        frame = decode(raw)
+        return (
+            frame.select(list(reversed(frame.columns)))
+            if raw == previous_bytes
+            else frame
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scale_ledger, "_ndjson", decode_with_reordered_columns)
+        assert ledger.read_screen_receipt(5, 2, "repair")[1] == repair_digest
+
     from shutil import copyfile
 
     binding = output / "receipt.json"

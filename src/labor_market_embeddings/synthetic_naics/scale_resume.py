@@ -19,6 +19,7 @@ from .scale_ledger import (
     ReviewState,
     ScaleLedger,
     _dispatch,
+    _dump,
     _generator_ids,
     _ndjson,
     screen_snapshot,
@@ -1178,7 +1179,7 @@ class Wave4Dispatch(ScaleLedger):
             previous = WAVE5_TRANCHES[round_no - 2]
             record, digest = self._verify(f"screens/{previous}", seen=seen)
             latest = record["sequence"], previous, record, digest
-        return self._screen_contents(
+        metadata, history = self._screen_contents(
             name,
             5,
             round_no,
@@ -1187,6 +1188,17 @@ class Wave4Dispatch(ScaleLedger):
             seen,
             require_prior_qualification=True,
         )
+        filename = "screened.jsonl"
+        raw = _owned_bytes(
+            self.root, f"screens/{name}/{filename}", receipt["files"][filename]
+        )
+        first_row = json.loads(raw[: raw.index(b"\n")])
+        if not isinstance(first_row, dict) or first_row.keys() != set(history.columns):
+            raise ValueError(
+                f"screens/{name} field inventory differs from verified inputs"
+            )
+        # Polars may infer a different field order when decoding a large NDJSON screen.
+        return metadata, {filename: _dump(history.select(list(first_row)))}
 
     def _verify(self, key, expected=None, *, seen=None):
         with self._current_dispatch() as current:
