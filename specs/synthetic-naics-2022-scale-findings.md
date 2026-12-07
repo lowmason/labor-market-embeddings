@@ -264,3 +264,53 @@ The continuation root is `artifacts/synthetic-naics/scale-2022-wave3-requalifica
 The standard resume command rebuilt the corpus, report and qualification receipt byte for byte. Independent readback verified normalized uniqueness, the exact judgment and activity lineage of all 7,468 admissions, the 32 quota gaps, all 3,436 historical files and four source files. The complete locked test suite passed 401 tests, and `git diff --check` passed before dispatch.
 
 The standard request command consumed the verified qualification and opened wave 4. The request receipt at `dispatch/requests/w004-r1-initial/receipt.json` has SHA-256 `a977228e9c1ffa7af20906c668478051382e23a0710f2fdb76493cd43f1a15b4`. Readback verified 100 batches, 2,500 initial slots and all 102 request files in the frozen manifest order. The wave 4 checkpoint is at request export. [Plan 6](plans/completed/6-synthetic-naics-2022-wave-3-requalification.md)
+
+## Wave 4 qualification
+
+Wave 4 completed all three allowed tranches and stopped on the code-level activity gate for `561450` (Credit Bureaus). The frozen design covers compiling credit and employment histories and furnishing reports. The eligible 2022 NAICS index also lists credit rating services at row 17494. The independent audit declined the single-activity exception in each tranche. Both replacement rounds retained the original design and supplied additional credit-reporting descriptions. The stop requires a targeted design and requalification decision before wave 5 can open.
+
+| Tranche | Attempted and generated | Mechanically eligible and primary-reviewed | Exact labels | Secondary-reviewed | Initial agreements | Adjudications |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,497 | 2,462 | 400 | 395 | 5 |
+| Replacement 1 | 100 | 99 | 92 | 52 | 52 | 0 |
+| Replacement 2 | 26 | 26 | 26 | 9 | 9 | 0 |
+| **Wave 4** | **2,626** | **2,622** | **2,580** | **461** | **456** | **5** |
+
+The first-round mechanical yield was 99.88% against the 80% floor. Blind exact-label accuracy was 98.60% overall against the 90% floor. Each format cleared its 80% floor. Short phrases scored 777/797, compact descriptions 896/900, owner-style descriptions 492/500, and close-code descriptions 297/300. The first-round denominator stayed fixed during repairs. The reviewed rates reflect model-assisted classification on mechanically eligible synthetic descriptions.
+
+The first activity audit confirmed 2,375 descriptions and supported 14 single-activity exceptions. The first replacement audit confirmed 89 new exact rows, and the final audit confirmed 25. The recurring-confusion check retained one resolved historical pair. There were 44 empty slots through wave 4 before the isolated Census exclusion.
+
+Generation used separate `gpt-6.2-sol` medium-effort collaboration workers. Primary review, resolution and activity audit used distinct `gpt-6.2-astra` high-effort workers. Secondary review used an independent `gpt-6.2-sol` high-effort worker. The bounded repair change passed independent spec and code review, a focused replay of both repair rounds, and the full repository suite (401 tests). Repair receipts preserve the initial request and bind each new tranche to the preceding screen and locked review.
+
+| Qualification evidence | SHA-256 |
+| --- | --- |
+| Wave 4 initial qualification | `e440b411c5b27763b820d1ea1975f1a8154ff535513688566a249ad289eb6a62` |
+| Wave 4 first replacement qualification | `87abeb164ef73c7edbf8322d06829693cb61b0a9bfbe5ab860724650222d5668` |
+| Wave 4 stop qualification | `6bc04a6d38eebc1632ca3069d66c890c07591fdaed4bad0c0d5680cd7de818e4` |
+
+### Held cumulative snapshot and Census comparison
+
+The isolated exclusion reduced the 9,956-row proposal by two synthetic rows contributing exact validation matches. The held partial snapshot contains 9,954 rows across 400 codes. Waves 1–3 contribute all 7,468 previously admitted rows. Wave 4 contributes 2,486 rows, with 797 short phrases, 899 compact descriptions, 491 owner-style descriptions and 299 close-code descriptions. There are 46 quota gaps among the opened codes and 15,300 slots in unopened waves 5–11.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 1 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The comparison status is `issue`. The outstanding near duplicate and the unresolved `561450` activity gate both hold the cumulative snapshot. Wave 5 remains unopened. Model fitting remains out of scope.
+
+| Cumulative evidence | SHA-256 |
+| --- | --- |
+| Held checkpoint receipt | `e1afc4feb3b7f4715f1a5e6cc18f60ca32d238e42bf1d5400f060ebf21da06ac` |
+| Counts-only Census comparison | `f2e6f7e897f140981f9402f1b46e4e682601c0bcefb96d35bc75a060ce0f6228` |
+| Counts-only exclusion | `a748ca5cbdd5536750b094380e2fe6e26f475d2fca61a7bf6f070c0170c10fcc` |
+| Corpus Parquet | `9d57aa2238a901ec6e3cd66a1b91c9d3389de9cd400b8954bb9f113d3feb53a1` |
+| Report JSON | `43196ca91529f0f1c095190063e82fd00f3511d24defa84acf74404f70522ddb` |
+
+The snapshot is under `operator/wave-4/cumulative/e1afc4feb3b7f4715f1a5e6cc18f60ca32d238e42bf1d5400f060ebf21da06ac/` in the Plan 6 continuation root.
+
+A separate invocation rebuilt the isolated exclusion, comparison, corpus, report and receipt. Replay required the recorded receipt digest and verified every published file byte for byte.
+
+Independent readback verified normalized uniqueness, exact review and activity lineage for all 9,954 rows, and exact preservation of all columns of the prior 7,468 rows. The report at `operator/wave-4/validation_report.md` also reconciles each opened code and format against the frozen quota slots and records the counts-only comparison.
