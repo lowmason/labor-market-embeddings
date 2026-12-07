@@ -2350,7 +2350,14 @@ def finish_resumed_wave(ledger, tmp_path, request, design, collide):
 
 
 def qualify_resumed_tranche(
-    ledger, tmp_path, wave, round_no, tranche, expected_codes=None, unresolved=()
+    ledger,
+    tmp_path,
+    wave,
+    round_no,
+    tranche,
+    expected_codes=None,
+    unresolved=(),
+    reject_descriptions=(),
 ):
     args = (ledger, wave, round_no, tranche)
     export_review(*args)
@@ -2380,14 +2387,18 @@ def qualify_resumed_tranche(
         assert set(cards) == expected_codes
     checks = []
     for code, card in cards.items():
-        rows = card["rows"]
+        rows = [r for r in card["rows"] if r["description"] not in reject_descriptions]
         checks.append(
             {
                 "code": code,
                 "auditor_id": "independent auditor",
                 "independent_of_generation": True,
                 "review_ids": [r["review_id"] for r in rows],
-                "rejected_review_ids": [],
+                "rejected_review_ids": [
+                    r["review_id"]
+                    for r in card["rows"]
+                    if r["description"] in reject_descriptions
+                ],
                 "confirmed_activity_ids": sorted({r["activity_id"] for r in rows}),
                 "scope_exception": card["plan"].get("scope_exception"),
                 "diversity_verified": code not in unresolved,
@@ -3311,3 +3322,381 @@ def check_wave4_batch_consumers(run, operator):
     finally:
         saved.rename(comparison)
     assert ledger.read_batch(batch)[0].equals(requests)
+
+
+def test_wave4_frozen_cohort_cli_and_activity_witnesses(
+    stopped_parent, tmp_path, monkeypatch
+):
+    """Exercise ordinary commands with fictional sources, responses and a held parent."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from contextvars import copy_context
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import scale_wave4 as w4
+    from labor_market_embeddings.synthetic_naics.scale_ledger import freeze_requests
+    from labor_market_embeddings.synthetic_naics.scale_release import candidate_bytes
+    from labor_market_embeddings.synthetic_naics.scale_review import read_review_history
+
+    parent_root = tmp_path / "scale-2022-wave3-requalification"
+    dispatch = parent_root / "dispatch"
+    dispatch.mkdir(parents=True)
+    old_root, old_policy = stopped_parent
+    old = scale_cli.open_ledger(old_root)
+    old_screen, screen_digest = old.read_screen(1, 3, "repair")
+    old_screen = old_screen.with_columns(pl.lit("historical").alias("origin"))
+    prior = pl.read_parquet(
+        old_root / "releases" / old_policy["parent"]["release_id"] / "corpus.parquet"
+    )
+    history = read_review_history(old, require_latest=True)
+    code = "561450"
+    alternatives = ["561611", "561440", "522390"]
+    for i, c in enumerate([code, *alternatives]):
+        monkeypatch.setitem(DEFS, c, 4000 + i)
+    refs = pl.concat(
+        [
+            old.references,
+            pl.DataFrame(
+                [
+                    {
+                        "code": c,
+                        "kind": "definition",
+                        "text": f"Fictional definition {c}",
+                        "locator": definition(c),
+                    }
+                    for c in [code, *alternatives]
+                ]
+            ).select(old.references.columns),
+        ]
+    )
+    manifest = old.manifest.with_columns(
+        pl.when(pl.col("wave") == 1).then(1).otherwise(5).alias("wave").cast(pl.Int64)
+    )
+    manifest = pl.concat(
+        [
+            manifest,
+            pl.DataFrame(
+                [
+                    {"code": c, "wave": 4 if c == code else 5, "sector_code": c[:2]}
+                    for c in [code, *alternatives]
+                ]
+            ).select(manifest.columns),
+        ]
+    )
+    parent = SimpleNamespace(
+        root=dispatch,
+        manifest=manifest,
+        config=old.config,
+        references=refs,
+        opening=SimpleNamespace(fresh_reviews=set(), check_coverage=lambda *a: None),
+        read_screen=lambda *a, **kw: (old_screen, screen_digest),
+    )
+
+    @contextmanager
+    def fictional_parent(root, binding, fingerprint):
+        assert root == parent_root
+        yield parent, history, prior
+
+    monkeypatch.setattr(w4, "_verified_parent", fictional_parent)
+    run = tmp_path / "scale-2022-wave4-requalification/cohort"
+    inputs = run.parent / "operator/preflight"
+    inputs.mkdir(parents=True)
+    report, rating = "credit_history_reporting", "credit_rating_services"
+    plan = {
+        "activities": {
+            report: "Furnish a credit history",
+            rating: "Assign a credit rating",
+        },
+        "activity_locators": {fam: [definition(code)] for fam in [report, rating]},
+        "contrasts": [
+            {
+                "activity_id": fam,
+                "alternative_code": other,
+                "distinguishing_fact": f"Fictional distinction from {other}",
+                "source_locators": [definition(code), definition(other)],
+            }
+            for fam, other in zip([report, report, rating], alternatives, strict=True)
+        ],
+    }
+    from labor_market_embeddings.synthetic_naics.scale_design import validate_design
+
+    normalized = validate_design(
+        manifest.filter(pl.col("code") == code), refs, {code: plan}, wave=4
+    )
+    families = (
+        [report] * 4
+        + [rating] * 4
+        + [report] * 5
+        + [rating] * 4
+        + [report] * 2
+        + [rating] * 3
+        + [report] * 2
+        + [rating]
+    )
+    slots = [
+        {
+            "code": code,
+            "slot": n,
+            "format": fmt,
+            "activity_id": fam,
+            "attempt": 1,
+            **({"alternative_code": alternatives[n - 23]} if n >= 23 else {}),
+        }
+        for (n, fmt), fam in zip(rq.SLOT_FORMAT.items(), families, strict=True)
+    ]
+    run_id, rev = "fictional-renewal", "fictional-revision"
+    frame = freeze_requests(
+        refs, normalized, pl.DataFrame(slots), run_id=run_id, prompt_revision=rev
+    ).sort("slot")
+    allocation = {
+        fmt: {
+            fam: sum(s["format"] == fmt and s["activity_id"] == fam for s in slots)
+            for fam in [report, rating]
+        }
+        for fmt in set(rq.SLOT_FORMAT.values())
+    }
+    plan.update(
+        slots=[
+            {**s, "request_id": row["slot_id"], "candidate_id": row["example_id"]}
+            for s, row in zip(slots, frame.iter_rows(named=True), strict=True)
+        ],
+        allocation=allocation,
+    )
+    envelope = {
+        "codes": {code: plan},
+        "run_id": run_id,
+        "prompt_revision": rev,
+        "designer_id": "fiction-designer",
+        "reference_sha256": "fiction-ref",
+        "normalized_design_sha256": _hash(_json(normalized)),
+    }
+    audit = positive_audit(
+        {
+            "design": normalized,
+            "design_sha256": _hash(_json(normalized)),
+            "references_sha256": "fiction-ref",
+        }
+    )
+    audit["envelope_sha256"] = _hash(_json(envelope))
+    audit["decisions"][code].update(approved_allocation=allocation)
+    binding = {
+        "parent_dir": str(parent_root),
+        "screen_sha256": screen_digest,
+        "references_sha256": "fiction-ref",
+        "checkpoint_sha256": "fiction-checkpoint",
+        "stop_sha256": "fiction-stop",
+    }
+    payloads = {
+        "design.json": envelope,
+        "scale-design.json": normalized,
+        "parent-binding.json": binding,
+        "source-fingerprints.json": {},
+        "design-audit.json": audit,
+    }
+
+    def pin_inputs():
+        for name, value in payloads.items():
+            (inputs / name).write_bytes(_json(value))
+        monkeypatch.setattr(
+            w4, "PREFLIGHT_PINS", {n: _hash(_json(v)) for n, v in payloads.items()}
+        )
+
+    pin_inputs()
+    prepare = [
+        "wave4-cohort",
+        "--parent-run-dir",
+        str(parent_root),
+        "--run-dir",
+        str(run),
+    ]
+    request = [
+        "requests",
+        "--run-dir",
+        str(run),
+        "--wave",
+        "4",
+        "--round",
+        "1",
+        "--design",
+        str(inputs / "scale-design.json"),
+    ]
+    audit["decisions"][code]["approved"] = False
+    pin_inputs()
+    with pytest.raises(ValueError, match="audit"):
+        scale_cli.main(prepare)
+    assert not run.exists()
+    audit["decisions"][code]["approved"] = True
+    pin_inputs()
+    scale_cli.main(prepare)
+    scale_cli.main(request)
+    scale_cli.main(request)
+    for pos, value in [(4, "5"), (6, "2")]:
+        invalid = request.copy()
+        invalid[pos] = value
+        with pytest.raises(ValueError, match="fixed"):
+            scale_cli.main(invalid)
+    bad = tmp_path / "changed.json"
+    bad.write_bytes(_json({}))
+    with pytest.raises(ValueError, match="design"):
+        scale_cli.main([*request[:-1], str(bad)])
+    ledger = scale_cli.open_ledger(run)
+    batch = w4.COHORT + "." + code
+    # A caller can retain the ledger after open_ledger releases its source locks.
+    audit_path = inputs / "design-audit.json"
+    frozen_audit = audit_path.read_bytes()
+    with w4.verified_cohort(run) as held, ThreadPoolExecutor(max_workers=1) as executor:
+        inherited_context = copy_context()
+        audit_path.write_bytes(frozen_audit + b" ")
+        try:
+            future = executor.submit(inherited_context.run, held.read_batch, batch)
+            with pytest.raises(ValueError, match="Digest mismatch"):
+                future.result(timeout=10)
+        finally:
+            audit_path.write_bytes(frozen_audit)
+    audit_path.write_bytes(frozen_audit + b" ")
+    try:
+        with pytest.raises(ValueError, match="Digest mismatch"):
+            ledger.read_batch(batch)
+        with pytest.raises(ValueError, match="Digest mismatch"):
+            ledger.requests(4, 1, "initial", normalized)
+        with pytest.raises(ValueError, match="Digest mismatch"):
+            ledger.ingest(batch, b"", "fiction", {"worker_id": "fiction-generator"})
+        with pytest.raises(ValueError, match="Digest mismatch"):
+            inherited_context.run(held.read_batch, batch)
+        assert not (run / "responses" / batch).exists()
+    finally:
+        audit_path.write_bytes(frozen_audit)
+    frozen = ledger.read_batch(batch)[0].sort("slot")
+    assert frozen["example_id"].to_list() == frame["example_id"].to_list()
+    assert frozen["slot_id"].to_list() == frame["slot_id"].to_list()
+    assert frozen.height == 25
+    rows = [
+        {
+            "example_id": r["example_id"],
+            "description": f"Fictional service {code} {r['slot']} {r['example_id'][:10]}",
+            "response_status": "generated",
+        }
+        for r in frozen.iter_rows(named=True)
+    ]
+    rows[4]["description"] = (
+        f"Fictional report {code} furnishing payment history to a bank"
+    )
+    ledger.ingest(
+        batch,
+        pl.DataFrame(rows).write_ndjson().encode(),
+        "fiction",
+        {"worker_id": "fiction-generator"},
+    )
+    ledger.screen(4, 1, "initial")
+    qualify_resumed_tranche(
+        ledger, tmp_path, 4, 1, "initial", reject_descriptions={rows[4]["description"]}
+    )
+    corpus, report_card, combined = w4.build_selection(ledger)
+    assert rows[4]["example_id"] not in corpus["example_id"]
+    assert report_card["counts"] == {
+        "attempted": 25,
+        "generated": 25,
+        "eligible": 25,
+        "reviewed": 25,
+        "exact": 25,
+        "admitted": 24,
+    }
+    assert (
+        combined.qualifications[-1]["wave_rates"]
+        == history.qualifications[-1]["wave_rates"]
+    )
+    assert (
+        corpus.filter(pl.col("code") != code)
+        .sort("example_id")
+        .equals(prior.sort("example_id"))
+    )
+    survivors = corpus.filter(
+        (pl.col("activity_id") != rating) | (pl.col("slot") == 25)
+    )
+    _, held, _ = w4.build_selection(ledger, candidate_bytes(survivors))
+    assert (
+        not held["activity_coverage"][code]["passes"] and not held["precomparison_pass"]
+    )
+    stored = run / "requests" / w4.COHORT / (code + ".jsonl")
+    stored.write_bytes(stored.read_bytes() + b" ")
+    with pytest.raises(ValueError):
+        scale_cli.main(request)
+
+
+def test_wave4_parent_context_holds_dispatch_lock_and_rechecks_inventory(
+    tmp_path, monkeypatch
+):
+    import fcntl
+    import os
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import scale_wave4 as w4
+
+    root = tmp_path / "parent"
+    dispatch = root / "dispatch"
+    dispatch.mkdir(parents=True)
+    corpus = pl.DataFrame({"example_id": ["fictional-survivor"]})
+    stop = "fictional-stop"
+    prepare = "fictional-prepare"
+    screen = "fictional-screen"
+    receipt = {"prepare_sha256": prepare, "decision": "hold", "screen_sha256": screen}
+    checkpoint = _hash(_json(receipt))
+    directory = root / "operator/wave-4/cumulative" / checkpoint
+    directory.mkdir(parents=True)
+    (directory / "receipt.json").write_bytes(_json(receipt))
+    corpus.write_parquet(directory / "corpus.parquet")
+    binding = {
+        "dispatch_prepare_sha256": prepare,
+        "checkpoint_sha256": checkpoint,
+        "screen_sha256": screen,
+        "stop_sha256": stop,
+        "checkpoint_files": {
+            "corpus.parquet": _hash((directory / "corpus.parquet").read_bytes())
+        },
+    }
+    inventory = artifact_hashes(root)
+    fingerprint = {
+        "tree": {"sha256": _hash(_json(inventory)), "file_count": len(inventory)}
+    }
+    ancestor_locks = []
+
+    @contextmanager
+    def verified_dispatch(path):
+        assert path == dispatch
+        ancestor_locks.append(True)
+        try:
+            yield SimpleNamespace(prepare_sha256=prepare)
+        finally:
+            ancestor_locks.pop()
+
+    history = SimpleNamespace(
+        evidence=[("qualifications/w004-r3-repair/receipt.json", stop)],
+        qualifications=[
+            {
+                "decision": "stop",
+                "exhausted_semantic_codes": ["561450"],
+                "failed_rate_waves": [],
+                "wave_rates": dict.fromkeys("1234"),
+            }
+        ],
+    )
+    monkeypatch.setattr(w4, "verified_wave3_dispatch", verified_dispatch)
+    monkeypatch.setattr(w4, "read_review_history", lambda *a, **kw: history)
+    fd = os.open(dispatch, os.O_RDONLY)
+    try:
+        with w4._verified_parent(root, binding, fingerprint) as (_, _, prior):
+            assert ancestor_locks and prior.equals(corpus)
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        assert not ancestor_locks
+        (dispatch / "unexpected").write_bytes(b"changed")
+        with (
+            pytest.raises(ValueError, match="inventory"),
+            w4._verified_parent(root, binding, fingerprint),
+        ):
+            pytest.fail("A changed held tree cannot authorize the cohort")
+    finally:
+        os.close(fd)

@@ -156,6 +156,10 @@ def load_prepared(
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = json.loads((run / "receipt.json").read_bytes()).get("stage")
+    if stage == "wave4-cohort":
+        from .scale_wave4 import open_cohort
+
+        return open_cohort(run)
     if stage == "wave3-cohort":
         from .scale_wave3 import open_cohort
 
@@ -176,7 +180,13 @@ def open_ledger(run: Path) -> ScaleLedger:
 
 @contextmanager
 def _batch_ledger(run):
-    if json.loads((run / "receipt.json").read_bytes()).get("stage") == "wave3-dispatch":
+    stage = json.loads((run / "receipt.json").read_bytes()).get("stage")
+    if stage == "wave4-cohort":
+        from .scale_wave4 import verified_cohort
+
+        with verified_cohort(run) as ledger:
+            yield ledger
+    elif stage == "wave3-dispatch":
         from .scale_resume import verified_wave3_dispatch
 
         with verified_wave3_dispatch(run) as ledger:
@@ -212,38 +222,42 @@ def _ingest(args):
 
 
 def _screen(args):
-    open_ledger(args.run_dir).screen(
-        args.wave, args.round, args.tranche, require_prior_qualification=True
-    )
+    with _batch_ledger(args.run_dir) as ledger:
+        ledger.screen(
+            args.wave, args.round, args.tranche, require_prior_qualification=True
+        )
 
 
 def _review(args):
-    export_review(open_ledger(args.run_dir), args.wave, args.round, args.tranche)
+    with _batch_ledger(args.run_dir) as ledger:
+        export_review(ledger, args.wave, args.round, args.tranche)
 
 
 def _lock_pass(args):
-    lock_pass(
-        open_ledger(args.run_dir),
-        args.wave,
-        args.round,
-        args.tranche,
-        args.phase,
-        args.judgments,
-    )
-
-
-def _qualify(args):
-    print(
-        qualify(
-            open_ledger(args.run_dir),
+    with _batch_ledger(args.run_dir) as ledger:
+        lock_pass(
+            ledger,
             args.wave,
             args.round,
             args.tranche,
+            args.phase,
             args.judgments,
-            args.resolutions,
-            args.activities,
         )
-    )
+
+
+def _qualify(args):
+    with _batch_ledger(args.run_dir) as ledger:
+        print(
+            qualify(
+                ledger,
+                args.wave,
+                args.round,
+                args.tranche,
+                args.judgments,
+                args.resolutions,
+                args.activities,
+            )
+        )
 
 
 def main(argv=None) -> None:
@@ -260,6 +274,15 @@ def main(argv=None) -> None:
     for name in ("parent-run-dir", "run-dir"):
         cohort.add_argument(f"--{name}", type=Path, required=True)
     cohort.set_defaults(handler=lambda a: prepare_cohort(a.parent_run_dir, a.run_dir))
+
+    from .scale_wave4 import prepare_cohort as prepare_wave4_cohort
+
+    wave4 = commands.add_parser("wave4-cohort")
+    for name in ("parent-run-dir", "run-dir"):
+        wave4.add_argument(f"--{name}", type=Path, required=True)
+    wave4.set_defaults(
+        handler=lambda a: prepare_wave4_cohort(a.parent_run_dir, a.run_dir)
+    )
 
     wave3 = commands.add_parser("resume-wave3")
     for name in ("parent-run-dir", "continuation-run-dir", "qualification", "run-dir"):

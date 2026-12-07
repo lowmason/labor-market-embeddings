@@ -39,17 +39,19 @@ class _Selection:
     fresh: pl.DataFrame
     screen_receipt: dict
     screen_digest: str
+    wave: int
+    targets: tuple[str, ...]
 
 
-def _prepare_selection(ledger):
+def _prepare_selection(ledger, *, wave=3, targets=wave3.TARGETS, prior_corpus=None):
     full = ledger.read_full_screen()
     parent = ledger.parent_history
     child = read_review_history(ledger, require_latest=True)
-    fresh = full.filter(pl.col("origin") == "wave3_fresh")
-    screen, digest = ledger.read_screen_receipt(3, 1)
+    fresh = full.filter(pl.col("origin") == f"wave{wave}_fresh")
+    screen, digest = ledger.read_screen_receipt(wave, 1)
     if _hash(_dump(fresh)) != screen["files"]["screened.jsonl"]:
         raise ValueError("Fresh selection differs from the verified cohort screen")
-    score = score_cohort(fresh, child.judged, targets=wave3.TARGETS)
+    score = score_cohort(fresh, child.judged, targets=targets)
     offset = max(parent.sequences.values())
     fresh_judged = child.judged.with_columns(
         pl.col("sequence", "generated_sequence", "dispatch_review_sequence") + offset
@@ -57,12 +59,12 @@ def _prepare_selection(ledger):
     judged = pl.concat([parent.judged, fresh_judged], how="diagonal_relaxed")
     activities = pl.concat(
         [
-            parent.activities.filter(~pl.col("code").is_in(wave3.TARGETS)),
+            parent.activities.filter(~pl.col("code").is_in(targets)),
             child.activities,
         ],
         how="diagonal_relaxed",
     )
-    opened = set(ledger.manifest.filter(pl.col("wave") <= 3)["code"])
+    opened = set(ledger.manifest.filter(pl.col("wave") <= wave)["code"])
     if set(activities["code"]) != opened or set(full["code"]) != opened:
         raise ValueError("Activity evidence must cover every opened code")
     _, reviewed = _joined(full, judged)
@@ -74,15 +76,18 @@ def _prepare_selection(ledger):
         | set(child.judged["review_id"]),
     )
 
-    pins = ledger.policy["parent"]
-    prior = pl.read_parquet(
-        _verified(
-            ledger.parent.root / "releases" / pins["release_id"],
-            "corpus.parquet",
-            pins["corpus_sha256"],
+    if prior_corpus is None:
+        pins = ledger.policy["parent"]
+        prior = pl.read_parquet(
+            _verified(
+                ledger.parent.root / "releases" / pins["release_id"],
+                "corpus.parquet",
+                pins["corpus_sha256"],
+            )
         )
-    )
-    prior = prior.filter(~pl.col("code").is_in(wave3.TARGETS))
+    else:
+        prior = prior_corpus
+    prior = prior.filter(~pl.col("code").is_in(targets))
     eligible = full.filter(pl.col("active") & pl.col("mechanically_eligible"))
     carried = prior.join(eligible.select("example_id"), on="example_id", how="semi")
     allowed = set(carried["example_id"]) | set(fresh["example_id"])
@@ -92,7 +97,7 @@ def _prepare_selection(ledger):
     proposed = select_corpus(
         pool, judged, activities, ledger.manifest, recurring_pairs=pairs
     )
-    selected_old = proposed.filter(~pl.col("code").is_in(wave3.TARGETS))
+    selected_old = proposed.filter(~pl.col("code").is_in(targets))
     if not selected_old.sort("example_id").equals(carried.sort("example_id")):
         raise ValueError("Carried selection differs from its pinned row provenance")
     history = ReviewHistory(
@@ -101,10 +106,21 @@ def _prepare_selection(ledger):
         qualifications=parent.qualifications,
         evidence=parent.evidence,
         original_eligible=parent.original_eligible | child.original_eligible,
-        sequences={**parent.sequences, "w003-requalified": offset + 1},
+        sequences={**parent.sequences, f"w{wave:03d}-requalified": offset + 1},
     )
     return _Selection(
-        ledger, proposed, reviewed, history, child, pairs, score, fresh, screen, digest
+        ledger,
+        proposed,
+        reviewed,
+        history,
+        child,
+        pairs,
+        score,
+        fresh,
+        screen,
+        digest,
+        wave,
+        targets,
     )
 
 
@@ -146,7 +162,7 @@ def _selected_coverage(selection, rows_by_code):
             ),
         }
         selection.ledger.parent.opening.check_coverage(code, check, rows)
-        if code in wave3.TARGETS:
+        if code in selection.targets:
             families = set(selection.ledger.design[code]["activities"])
             check["selected_counts"] = {a: counts[a] for a in sorted(families)}
             check["passes"] &= (
@@ -219,9 +235,9 @@ def _score_selection(selection, survivors):
     child_result = selection.child.qualifications[-1]
     summary = {
         **child_result,
-        "wave": 3,
-        "dispatch": "w003-requalified",
-        "sequence": selection.history.sequences["w003-requalified"],
+        "wave": selection.wave,
+        "dispatch": f"w{selection.wave:03d}-requalified",
+        "sequence": selection.history.sequences[f"w{selection.wave:03d}-requalified"],
         "decision": "pass" if passes else "stop",
         "first_round": stop["first_round"],
         "wave_rates": stop["wave_rates"],
@@ -247,7 +263,7 @@ def _score_selection(selection, survivors):
         "eligible": sum(c["eligible"] for c in score["by_code"].values()),
         "reviewed": score["overall"]["reviewed"],
         "exact": score["overall"]["exact"],
-        "admitted": sum(len(rows_by_code[c]) for c in wave3.TARGETS),
+        "admitted": sum(len(rows_by_code[c]) for c in selection.targets),
     }
     cohort_counts = (
         selection.fresh.with_columns(
