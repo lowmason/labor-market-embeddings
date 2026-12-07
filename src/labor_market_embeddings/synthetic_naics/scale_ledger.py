@@ -533,9 +533,9 @@ class ScaleLedger:
             for i, f in SLOT_FORMAT.items()
         ]
 
-    def _schedule(self, wave, round_no, cohort, latest, state, seen):
+    def _schedule(self, wave, round_no, cohort, latest, state, seen, prior_requests):
         spent = set(self.opening.spent) if self.opening and wave == 1 else set()
-        for name in self._names("requests"):
+        for name in prior_requests:
             receipt, _ = self._verify(f"requests/{name}", seen=seen)
             if receipt["wave"] == wave:
                 spent.update(
@@ -636,37 +636,57 @@ class ScaleLedger:
                     "A pending dispatch must be screened and qualified before another export"
                 )
             latest, seen = self._history()
-            parents = {f"screens/{latest[1]}": latest[3]} if latest else {}
-            if round_no > 1:
-                original, digest = _round_one_parent(wave, _hash(_json(cohort)), seen)
-                parents[original] = digest
-            state = self._state(latest)
-            if (
-                self.opening
-                and latest
-                and f"qualifications/{latest[1]}/receipt.json"
-                not in dict(state.evidence)
-            ):
-                raise ValueError("Complete the latest qualification before dispatch")
-            if round_no > 1 and (require_prior_qualification or self.opening):
-                if not latest or f"qualifications/{latest[1]}/receipt.json" not in dict(
-                    state.evidence
-                ):
-                    raise ValueError(
-                        "Complete the latest qualification before dispatching replacements"
-                    )
-                if (
-                    state.first_stopped_wave is not None
-                    and wave >= state.first_stopped_wave
-                ):
-                    raise ValueError(
-                        f"Replacement dispatch is stopped from wave {state.first_stopped_wave}"
-                    )
-            slots = self._schedule(wave, round_no, cohort, latest, state, seen)
+            slots, parents, state = self._plan_request(
+                wave,
+                round_no,
+                cohort,
+                latest,
+                seen,
+                self._names("requests"),
+                require_prior_qualification=require_prior_qualification,
+            )
             metadata, files = self._request_contents(
                 name, wave, round_no, tranche, cohort, slots, parents, state
             )
             return self._publish_node(key, metadata, files)
+
+    def _plan_request(
+        self,
+        wave,
+        round_no,
+        cohort,
+        latest,
+        seen,
+        prior_requests,
+        *,
+        require_prior_qualification,
+    ):
+        parents = {f"screens/{latest[1]}": latest[3]} if latest else {}
+        if round_no > 1:
+            original, digest = _round_one_parent(wave, _hash(_json(cohort)), seen)
+            parents[original] = digest
+        state = self._state(latest)
+        qualified = latest and f"qualifications/{latest[1]}/receipt.json" in dict(
+            state.evidence
+        )
+        if self.opening and latest and not qualified:
+            raise ValueError("Complete the latest qualification before dispatch")
+        if round_no > 1 and (require_prior_qualification or self.opening):
+            if not qualified:
+                raise ValueError(
+                    "Complete the latest qualification before dispatching replacements"
+                )
+            if (
+                state.first_stopped_wave is not None
+                and wave >= state.first_stopped_wave
+            ):
+                raise ValueError(
+                    f"Replacement dispatch is stopped from wave {state.first_stopped_wave}"
+                )
+        slots = self._schedule(
+            wave, round_no, cohort, latest, state, seen, prior_requests
+        )
+        return slots, parents, state
 
     def _replay_request(self, key, wave, round_no, tranche, cohort):
         receipt, _ = self._verify(key)

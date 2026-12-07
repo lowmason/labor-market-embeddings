@@ -2791,7 +2791,10 @@ def verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch):
         scale_wave3_selection as selection,
     )
     from labor_market_embeddings.synthetic_naics.scale_release import candidate_bytes
-    from labor_market_embeddings.synthetic_naics.scale_resume import WAVE3_PROOF
+    from labor_market_embeddings.synthetic_naics.scale_resume import (
+        WAVE3_PROOF,
+        verified_wave3_dispatch,
+    )
 
     parent = ledger.parent
     monkeypatch.setattr(
@@ -2977,6 +2980,95 @@ def verify_fictional_wave4_gate(ledger, tmp_path, monkeypatch):
         for k, v in ledger.parent_history.qualifications[-1]["wave_rates"].items()
         if k != "1"
     }
+
+    with verified_wave3_dispatch(run) as current:
+        design = resume_design(parent, 4)
+        target = next(iter(design))
+        initial = current.requests(4, 1, "initial", design)
+        fictional_responses(current, initial)
+        current.screen(4, 1, "initial")
+        with pytest.raises(ValueError):
+            current.requests(4, 2, "repair", design)
+        assert (
+            qualify_resumed_tranche(
+                current, tmp_path, 4, 1, "initial", unresolved={target}
+            )
+            == "needs_repair"
+        )
+        with pytest.raises(ValueError):
+            current.requests(4, 3, "repair", design)
+        assert not (run / "requests/w004-r3-repair").exists()
+        with pytest.raises(ValueError):
+            current.requests(4, 2, "repair", {})
+        second = current.requests(4, 2, "repair", design)
+        assert second["manifest_order"] == list(second["batches"].values()) == [target]
+        assert (
+            second["parents"]["requests/w004-r1-initial"]
+            == current.read_requests(4, 1)[3]
+        )
+        assert current.requests(4, 2, "repair", design) == second
+        fictional_responses(current, second)
+        current.screen(4, 2, "repair")
+        with pytest.raises(ValueError):
+            current.requests(4, 3, "repair", design)
+        assert (
+            qualify_resumed_tranche(
+                current, tmp_path, 4, 2, "repair", unresolved={target}
+            )
+            == "needs_repair"
+        )
+        third = current.requests(4, 3, "repair", design)
+        assert third["manifest_order"] == [target]
+        assert (
+            third["parents"]["screens/w004-r2-repair"]
+            == current.read_screen_receipt(4, 2, "repair")[1]
+        )
+        fictional_responses(current, third)
+        current.screen(4, 3, "repair")
+        assert qualify_resumed_tranche(current, tmp_path, 4, 3, "repair") == "pass"
+
+    with verified_wave3_dispatch(run) as current:
+        check_rewritten_repair_cache(current, third, second)
+        assert current.requests(4, 2, "repair", design) == second
+        assert current.requests(4, 3, "repair", design) == third
+        check_rewritten_repair_cache(current, third, second)
+        with pytest.raises(ValueError):
+            current.requests(5, 1, "initial", design)
+
+
+def check_rewritten_repair_cache(ledger, third, second):
+    batch, code = next(iter(second["batches"].items()))
+    directory = ledger.root / "requests/w004-r2-repair"
+    receipt = directory / "receipt.json"
+    payload = directory / f"{code}.jsonl"
+    original_receipt = receipt.read_bytes()
+    original_payload = payload.read_bytes()
+    modified = (
+        pl.read_ndjson(original_payload)
+        .with_columns(pl.lit("changed repair prompt").alias("prompt"))
+        .write_ndjson()
+        .encode()
+    )
+    try:
+        payload.write_bytes(modified)
+        changed = json.loads(original_receipt)
+        changed["files"][payload.name] = _hash(modified)
+        receipt.write_bytes(_json(changed))
+        with pytest.raises(ValueError):
+            ledger.read_batch(batch)
+        with pytest.raises(ValueError):
+            ledger.read_batch(next(iter(third["batches"])))
+    finally:
+        payload.write_bytes(original_payload)
+        receipt.write_bytes(original_receipt)
+    judgments = ledger.root / "locked-primary/w004-r1-initial/judgments.jsonl"
+    original = judgments.read_bytes()
+    try:
+        judgments.write_bytes(original + b" ")
+        with pytest.raises(ValueError):
+            ledger.read_batch(batch)
+    finally:
+        judgments.write_bytes(original)
 
 
 def check_rewritten_wave4_cache(run, design_file):
