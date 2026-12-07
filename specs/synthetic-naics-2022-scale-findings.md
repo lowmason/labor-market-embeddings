@@ -466,3 +466,18 @@ The counts-only comparison is `clear`. The cumulative disposition is `hold` beca
 The checkpoint lives at `operator/wave-5/cumulative/493120166b716479a906d2fc62c43ec81e7fdc6120225684b3f9ee3a0b757fad/` in the Plan 7 continuation root. Independent data QA verified every wave 5 admission against the frozen responses, eligible screen, exact blind label, and current independent activity audit. It also checked normalized uniqueness, occupied slots, complete role counts, and earlier-row equality.
 
 A fresh source-verified process reproduced all four checkpoint files byte for byte, including the isolated counts-only comparison. The cold replay preserves the original serialized field order for every reconstructed screen. The pinned repository suite passed all 429 tests. The independent data validation report is `operator/wave-5/validation_report.md` in the continuation root.
+
+### Plan 8 requalification preflight
+
+The owner approved Plan 8 execution. The independent preflight reviewed all 28 proposed activity decisions against the frozen eligible sources and final Wave 5 activity audits. It affirmed 24 decisions and held four. Both dealer designs and both contrast codes were supported. Source rows below refer to the eligible 2022 NAICS definition or index workbooks.
+
+| Code | Preflight finding |
+| --- | --- |
+| `111199` | Definition row 19 and index rows 26–29 support grain-seed production. They do not substantiate the proposed seed-stock management with germination or varietal-purity controls. The prior audit found that growing grain for a different destination did not establish distinct work. |
+| `533110` | Index row 16768 includes oil royalty traders acting other than for their own account. The reviewer held the exception pending adjudication of whether trading for others is distinct from an asset holder licensing its own rights. |
+| `622210` | Definition row 1822 includes outpatient and clinical diagnostic services alongside inpatient operations. These are source-supported counterexamples to the proposed single-activity exception. |
+| `713950` | Definition row 1922 includes food and beverage service at bowling centers. This is a source-supported counterexample to the proposed single-activity exception. |
+
+Plan 8 stopped at the design gate. Zero of 36 requalification requests were exported. No requalification comparison ran. The frozen Wave 5 counts above are the last Census evidence and remain counts-only. Wave 6 remains closed. Model fitting is recorded as `out_of_scope`.
+
+The independent preflight report is retained in the local Plan 8 execution ledger with SHA-256 `439167507f53b7451b8f0fdbc2470303d3ae441bbff671369bc759c2afb9c724`. It binds the approved plan, the frozen eligible references, the terminal qualification and the final Wave 5 activity decision files. The next design needs to resolve the four held decisions and pass independent review before any cohort export. [Plan 8](plans/8-synthetic-naics-2022-wave-5-requalification.md)
