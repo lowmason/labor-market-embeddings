@@ -168,6 +168,10 @@ def open_ledger(run: Path) -> ScaleLedger:
         from .scale_resume import open_wave4_dispatch
 
         return open_wave4_dispatch(run)
+    if stage == "wave5-cohort":
+        from .scale_wave5 import open_cohort
+
+        return open_cohort(run)
     if stage == "wave4-cohort":
         from .scale_wave4 import open_cohort
 
@@ -197,6 +201,11 @@ def _batch_ledger(run):
         from .scale_resume import verified_wave4_dispatch
 
         with verified_wave4_dispatch(run) as ledger:
+            yield ledger
+    elif stage == "wave5-cohort":
+        from .scale_wave5 import verified_cohort
+
+        with verified_cohort(run) as ledger:
             yield ledger
     elif stage == "wave4-cohort":
         from .scale_wave4 import verified_cohort
@@ -299,6 +308,17 @@ def main(argv=None) -> None:
         wave4.add_argument(f"--{name}", type=Path, required=True)
     wave4.set_defaults(
         handler=lambda a: prepare_wave4_cohort(a.parent_run_dir, a.run_dir)
+    )
+
+    from .scale_wave5 import prepare_cohort as prepare_wave5_cohort
+
+    wave5 = commands.add_parser("wave5-cohort")
+    for name in ("parent-run-dir", "run-dir", "evidence-dir"):
+        wave5.add_argument(f"--{name}", type=Path, required=True)
+    wave5.set_defaults(
+        handler=lambda a: prepare_wave5_cohort(
+            a.parent_run_dir, a.run_dir, a.evidence_dir
+        )
     )
 
     from .scale_resume import prepare_wave4_dispatch

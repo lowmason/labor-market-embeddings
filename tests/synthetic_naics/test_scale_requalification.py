@@ -3700,3 +3700,505 @@ def test_wave4_parent_context_holds_dispatch_lock_and_rechecks_inventory(
             pytest.fail("A changed held tree cannot authorize the cohort")
     finally:
         os.close(fd)
+
+
+def test_wave5_plan9_has_only_the_approved_schedule():
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    slots = scale_wave5.approved_slots()
+    expected = (
+        {
+            (code, slot, family)
+            for code in ("441222", "441227")
+            for family, numbers in (("A", (1, 2, 9, 18)), ("B", (3, 10, 11, 19, 23)))
+            for slot in numbers
+        }
+        | {
+            (code, slot, "B")
+            for code in ("533110", "622210", "713950")
+            for slot in (10, 19, 23)
+        }
+        | {("459410", slot, "office_retail") for slot in range(14, 23)}
+    )
+    assert {(r["code"], r["slot"], r["activity_id"]) for r in slots} == expected
+    assert len(slots) == 36
+    assert {f: sum(r["format"] == f for r in slots) for f in rq.QUOTAS} == {
+        "short_phrase": 6,
+        "compact_description": 13,
+        "owner_style": 12,
+        "close_code": 5,
+    }
+    for changed in [
+        [dict(slots[0], code="111199"), *slots[1:]],
+        [*slots, dict(slots[0], slot=4)],
+        slots[1:],
+    ]:
+        with pytest.raises(ValueError, match="Plan 9"):
+            scale_wave5.validate_slots(changed)
+
+
+def test_wave5_plan9_refuses_unsigned_authorization(tmp_path):
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    with pytest.raises(ValueError, match="stale Plan 9 authorization"):
+        scale_wave5.prepare_cohort(
+            tmp_path / scale_wave5.PARENT_NAME,
+            tmp_path / scale_wave5.RUN_NAME / "cohort",
+            tmp_path / "unsigned",
+        )
+
+
+def test_wave5_plan9_request_frame_refuses_reused_id_and_changed_boundary():
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    design = {
+        code: {"contrasts": [{"alternative_code": alt}]}
+        for code, alt in scale_wave5.BOUNDARY.items()
+    }
+    frame = (
+        pl.DataFrame(scale_wave5.approved_slots())
+        .with_columns(
+            pl.col("code").alias("sector_code"),
+            pl.col("code").is_not_null().alias("unused"),
+        )
+        .with_row_index("example_id")
+        .with_columns(
+            pl.col("example_id").cast(pl.String),
+            (pl.lit("slot-") + pl.col("example_id").cast(pl.String)).alias("slot_id"),
+            pl.when(pl.col("slot") == 23)
+            .then(pl.col("code").replace_strict(scale_wave5.BOUNDARY, default=None))
+            .otherwise(None)
+            .alias("alternative_code"),
+        )
+    )
+    prior = pl.DataFrame({"example_id": ["historical"], "slot_id": ["historical"]})
+    scale_wave5.validate_requests(frame, design, prior)
+    with pytest.raises(ValueError, match="prior request or candidate"):
+        scale_wave5.validate_requests(
+            frame, design, prior.with_columns(pl.lit("slot-1").alias("slot_id"))
+        )
+    with pytest.raises(ValueError, match="boundary"):
+        scale_wave5.validate_requests(
+            frame.with_columns(
+                pl.when(pl.col("slot") == 23)
+                .then(pl.lit("123456"))
+                .otherwise(pl.col("alternative_code"))
+                .alias("alternative_code")
+            ),
+            design,
+            prior,
+        )
+
+
+def test_wave5_plan9_rates_require_all_eligible_labels_and_every_format():
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    fresh = pl.DataFrame(
+        [
+            {
+                **r,
+                "example_id": str(i),
+                "description": f"Fictional description {i}",
+                "response_status": "generated",
+                "mechanically_eligible": r["slot"] != 23,
+            }
+            for i, r in enumerate(scale_wave5.approved_slots())
+        ]
+    )
+    judged = pl.DataFrame(
+        [
+            {
+                "example_id": r["example_id"],
+                "review_id": f"review-{r['example_id']}",
+                "assigned_code": r["code"],
+                "outcome": "exact",
+                "description_sha256": _hash(r["description"].encode()),
+                "judgment_sha256": "1" * 64,
+            }
+            for r in fresh.filter(pl.col("mechanically_eligible")).to_dicts()
+        ]
+    )
+    scores = scale_wave5.score_fresh(fresh, judged)
+    assert scores["mechanical_pass"] is True
+    assert scores["exact_pass"] is False
+    assert scores["by_format"]["close_code"]["reviewed"] == 0
+    with pytest.raises(ValueError, match="eligible"):
+        scale_wave5.score_fresh(fresh, judged.slice(1))
+
+
+def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
+    tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    parent_root = tmp_path / scale_wave5.PARENT_NAME
+    run = tmp_path / scale_wave5.RUN_NAME / "cohort"
+    definitions = {
+        "441222": 1074,
+        "441227": 1075,
+        "459410": 1186,
+        "533110": 1544,
+        "622210": 1822,
+        "713950": 1922,
+        "811490": 1987,
+        "423910": 978,
+        "532284": 1528,
+        "449110": 1120,
+        "449210": 1127,
+        "459210": 1180,
+        "523910": 1453,
+        "523999": 1458,
+        "541110": 1549,
+        "621420": 1797,
+        "623220": 1834,
+        "622110": 1819,
+        "722513": 1956,
+        "713120": 1906,
+        "713940": 1920,
+    }
+    refs = pl.DataFrame(
+        [
+            {
+                "code": code,
+                "kind": "definition",
+                "text": f"Definition {code}",
+                "locator": scale_wave5._definition(row),
+            }
+            for code, row in definitions.items()
+        ]
+        + [
+            {
+                "code": code,
+                "kind": "index",
+                "text": f"Index {row}",
+                "locator": scale_wave5._index(row),
+            }
+            for code, rows in {
+                "459410": (14912, 14913),
+                "533110": (16764, 16768, 16769, 16772),
+            }.items()
+            for row in rows
+        ]
+    )
+    parent = SimpleNamespace(
+        references=refs,
+        config={
+            "style_guidance": "Use fictional supporting work.",
+            "format_quotas": rq.QUOTAS,
+            "review_seed": 20221205,
+        },
+        manifest=pl.DataFrame(
+            [{"code": c, "sector_code": c[:2], "wave": 5} for c in definitions]
+        ),
+        opening=SimpleNamespace(fresh_reviews=set()),
+    )
+    historical = pl.DataFrame(schema={"example_id": pl.String, "slot_id": pl.String})
+    parent.read_screen = lambda *args, **kwargs: (historical, scale_wave5.SCREEN_SHA)
+    audited_history = scale_wave5.ReviewHistory(
+        activities=pl.DataFrame(schema={"boundary_review_ids": pl.List(pl.String)}),
+        sequences={"fictional-parent": 9},
+    )
+    monkeypatch.setattr(
+        scale_wave5, "_authorization", lambda _: [{"example_id": "past"}]
+    )
+
+    @contextmanager
+    def fictional_parent(root, witnesses):
+        assert root == parent_root
+        if not witnesses:
+            raise ValueError("Missing a required verified incumbent witness")
+        yield (
+            parent,
+            audited_history,
+            historical,
+            pl.DataFrame(schema=scale_wave5.CORPUS_SCHEMA),
+        )
+
+    monkeypatch.setattr(scale_wave5, "_verified_parent", fictional_parent)
+    prep = [
+        "wave5-cohort",
+        "--parent-run-dir",
+        str(parent_root),
+        "--run-dir",
+        str(run),
+        "--evidence-dir",
+        str(tmp_path),
+    ]
+    scale_cli.main(prep)
+    ledger = scale_cli.open_ledger(run)
+    design, slots, receipt, digest = ledger.read_requests(5, 1)
+    request = [
+        "requests",
+        "--run-dir",
+        str(run),
+        "--wave",
+        "5",
+        "--round",
+        "1",
+        "--design",
+        str(run / "requests" / scale_wave5.COHORT / "design.json"),
+    ]
+    assert ledger.requests(5, 1, "initial", design) == receipt
+    scale_cli.main(request)
+    assert scale_cli.open_ledger(run).read_requests(5, 1)[3] == digest
+    assert (
+        len({r["slot_id"] for r in slots})
+        == len({r["example_id"] for r in slots})
+        == 36
+    )
+    stale = deepcopy(design)
+    stale["441227"]["contrasts"][0]["alternative_code"] = "441222"
+    with pytest.raises(ValueError, match="fixed Plan 9"):
+        ledger.requests(5, 1, "initial", stale)
+    with pytest.raises(ValueError, match="fixed Plan 9"):
+        ledger.requests(6, 1, "initial", design)
+    receipt_path = run / "requests" / scale_wave5.COHORT / "receipt.json"
+    raw = receipt_path.read_bytes()
+    receipt_path.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        scale_cli.main(request)
+    receipt_path.write_bytes(raw)
+    monkeypatch.setattr(scale_wave5, "_authorization", lambda _: [])
+    with pytest.raises(ValueError, match="incumbent witness"):
+        ledger.requests(5, 1, "initial", design)
+
+    monkeypatch.setattr(
+        scale_wave5, "_authorization", lambda _: [{"example_id": "past"}]
+    )
+    with scale_wave5.verified_cohort(run) as current:
+        for batch in receipt["batches"]:
+            frame, _, _ = current.read_batch(batch)
+            responses = [
+                {
+                    "example_id": r["example_id"],
+                    "response_status": "generated",
+                    "description": f"Fiction shop {r['code']} presents original fixture {r['slot']}",
+                }
+                for r in frame.to_dicts()
+            ]
+            current.ingest(
+                batch,
+                pl.DataFrame(responses).write_ndjson().encode(),
+                "fiction",
+                {"worker_id": "fiction-generator"},
+            )
+        current.screen(5, 1, "initial")
+        args = (current, 5, 1, "initial")
+        export_review(*args)
+        judgments = []
+        for phase in ("primary", "secondary"):
+            packet = run / f"review-{phase}" / scale_wave5.COHORT / "packet.jsonl"
+            for row in map(json.loads, packet.read_text().splitlines()):
+                code = row["description"].split()[2]
+                judgments.append(
+                    {
+                        "review_id": row["review_id"],
+                        "review_pass": phase,
+                        "reviewer_id": phase,
+                        "assigned_code": code,
+                        "rationale": "Fixture",
+                        "reference_locator": scale_wave5._definition(definitions[code]),
+                        "description_sha256": _hash(row["description"].encode()),
+                    }
+                )
+        qualify(*args, judgments=write_lines(tmp_path / "answers.jsonl", judgments))
+        qualify(*args, resolutions=write_lines(tmp_path / "no-disagreements.jsonl", []))
+        packet = scale_wave5.activity_packet(current)
+        assert len(packet["rows"]) == 36
+        assert sum(r["independent_exact"] for r in packet["rows"]) == 11
+        submission = {
+            "packet_sha256": _hash(_json(packet)),
+            "auditor_id": "activity-reviewer",
+            "decisions": [
+                {
+                    **{
+                        k: r[k]
+                        for k in (
+                            "example_id",
+                            "review_id",
+                            "description_sha256",
+                            "activity_id",
+                        )
+                    },
+                    "confirmed": r["slot"] != 18,
+                    "boundary_confirmed": r["slot"] == 23,
+                    "rationale": "Fixture decision",
+                    "boundary_rationale": "Fixture boundary" if r["slot"] == 23 else "",
+                }
+                for r in packet["rows"]
+            ],
+        }
+        with pytest.raises(ValueError, match="independent"):
+            scale_wave5.publish_activity(
+                current, {**submission, "auditor_id": " PRIMARY "}
+            )
+        with pytest.raises(ValueError, match="Every exact"):
+            scale_wave5.publish_activity(
+                current, {**submission, "decisions": submission["decisions"][:-1]}
+            )
+        scale_wave5.publish_activity(current, submission)
+        corpus, report, history = scale_wave5.build_selection(current)
+        assert corpus.height == 33
+        assert report["counts"] == {
+            "attempted": 36,
+            "generated": 36,
+            "eligible": 36,
+            "reviewed": 36,
+            "exact": 36,
+            "admitted": 33,
+        }
+        assert report["selection_pass"]
+        assert report["confusion_pass"]
+        assert not report["precomparison_pass"]
+        assert len(report["activity_coverage"]) == 28
+        assert {
+            c
+            for c in scale_wave5.BOUNDARY
+            if report["activity_coverage"][c]["boundary"]
+        } == set(scale_wave5.BOUNDARY)
+        assert history.judged.height == 36
+        assert history.activities.equals(audited_history.activities)
+
+    activity_file = run / scale_wave5.ACTIVITY / "decisions.json"
+    activity_file.write_bytes(activity_file.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        scale_cli.main(request)
+
+
+def test_wave5_plan9_each_required_activity_and_boundary_needs_selected_witnesses():
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    incumbent = [
+        {"code": code, "slot": slot, "example_id": f"incumbent-{code}-{slot}"}
+        for code, slots in scale_wave5.INCUMBENT_SLOTS.items()
+        for slot in slots
+    ]
+    admitted = {
+        (row["code"], row["slot"]): {
+            **row,
+            "example_id": f"fresh-{row['code']}-{row['slot']}",
+        }
+        for row in scale_wave5.approved_slots()
+    }
+    decisions = {
+        row["example_id"]: {"boundary_confirmed": row["slot"] == 23}
+        for row in admitted.values()
+    }
+    corpus = pl.DataFrame(
+        {
+            "example_id": [
+                row["example_id"] for row in incumbent + list(admitted.values())
+            ]
+        }
+    )
+    coverage = scale_wave5._activity_coverage(corpus, incumbent, admitted, decisions)
+    assert len(coverage) == 28
+    assert all(item["passes"] for item in coverage.values())
+    assert (
+        sum(
+            item["boundary"] is not None
+            for c, item in coverage.items()
+            if c in scale_wave5.TARGETS
+        )
+        == 5
+    )
+
+    for code in scale_wave5.BOUNDARY:
+        close = admitted[code, 23]["example_id"]
+        decisions[close]["boundary_confirmed"] = False
+        assert not scale_wave5._activity_coverage(
+            corpus, incumbent, admitted, decisions
+        )[code]["passes"]
+        decisions[close]["boundary_confirmed"] = True
+
+    reduced = corpus.filter(pl.col("example_id") != "incumbent-533110-6")
+    assert not scale_wave5._activity_coverage(reduced, incumbent, admitted, decisions)[
+        "533110"
+    ]["passes"]
+
+
+def test_wave5_plan9_verifies_disjoint_terminal_activity_shards(monkeypatch):
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    codes = ("111130", "111320")
+    monkeypatch.setattr(scale_wave5, "INCUMBENT_SLOTS", dict.fromkeys(codes, (1,)))
+    source, labels, merged, witnesses = [], [], [], []
+    for i, code in enumerate(codes, 1):
+        eid, rid = f"candidate-{code}", f"review-{code}"
+        label_sha = "1" * 64
+        row = {
+            "example_id": eid,
+            "code": code,
+            "slot": 1,
+            "description": f"Fictional farm {i}",
+            "activity_id": "cultivation",
+            "active": True,
+            "mechanically_eligible": True,
+        }
+        text_sha = _hash(row["description"].encode())
+        source.append(row)
+        labels.append(
+            {
+                "example_id": eid,
+                "review_id": rid,
+                "description_sha256": text_sha,
+                "assigned_code": code,
+                "outcome": "exact",
+                "judgment_sha256": label_sha,
+            }
+        )
+        merged.append(
+            {
+                "code": code,
+                "review_ids": [rid],
+                "rejected_review_ids": [],
+                "auditor_id": f"wave5-r3-activity-{i}",
+                "independent_of_generation": True,
+                "confirmed_activity_ids": ["cultivation"],
+                "activity_sha256": scale_wave5.STOP_SHA,
+            }
+        )
+        witnesses.append(
+            {
+                "code": code,
+                "slot": 1,
+                "example_id": eid,
+                "review_id": rid,
+                "description_sha256": text_sha,
+                "label_receipt_sha256": label_sha,
+                "activity_receipt_sha256": scale_wave5.STOP_SHA,
+            }
+        )
+    selected = pl.DataFrame(source).with_columns(
+        pl.lit("1" * 64).alias("judgment_sha256"),
+        pl.lit(scale_wave5.STOP_SHA).alias("activity_sha256"),
+    )
+    history = scale_wave5.ReviewHistory(
+        judged=pl.DataFrame(labels), activities=pl.DataFrame(merged)
+    )
+    teams = [{code: merged[i]} for i, code in enumerate(codes)]
+    scale_wave5._witnesses(witnesses, selected, pl.DataFrame(source), history, teams)
+    with pytest.raises(ValueError, match="coverage"):
+        scale_wave5._witnesses(
+            witnesses, selected, pl.DataFrame(source), history, [teams[0], {}]
+        )
+    with pytest.raises(ValueError, match="coverage"):
+        scale_wave5._witnesses(
+            witnesses,
+            selected,
+            pl.DataFrame(source),
+            history,
+            [teams[0], teams[0] | teams[1]],
+        )
+    mismatched = {codes[1]: {**merged[1], "auditor_id": "different-actor"}}
+    with pytest.raises(ValueError, match="role"):
+        scale_wave5._witnesses(
+            witnesses, selected, pl.DataFrame(source), history, [teams[0], mismatched]
+        )
+    with pytest.raises(ValueError, match="Lost or changed"):
+        scale_wave5._witnesses(
+            witnesses, selected.slice(1), pl.DataFrame(source), history, teams
+        )
