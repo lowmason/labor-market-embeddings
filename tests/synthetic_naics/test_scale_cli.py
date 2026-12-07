@@ -1127,20 +1127,15 @@ def test_plan9_dispatch_directory_cannot_fall_back_to_generic_ledger(tmp_path, r
         pytest.fail("The canonical dispatch root fell back to an ordinary ledger")
 
 
-def test_plan9_verified_initial_request_is_canonical_on_every_entry(
-    tmp_path, monkeypatch, capsys
-):
+@pytest.fixture
+def plan9_dispatch_inputs(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
 
     from test_scale_ledger import plan
     from test_scale_release import example, plan9_write_evidence
 
-    from labor_market_embeddings.synthetic_naics import (
-        scale_resume,
-        scale_wave5,
-        scale_wave5_release,
-    )
+    from labor_market_embeddings.synthetic_naics import scale_wave5
 
     artifact = tmp_path / scale_wave5.RUN_NAME
     cohort = artifact / "cohort"
@@ -1196,6 +1191,18 @@ def test_plan9_verified_initial_request_is_canonical_on_every_entry(
     operator = plan9_write_evidence(
         artifact, source, rows, report, history, design, monkeypatch
     )
+    return dispatch_root, design, codes, operator
+
+
+def test_plan9_verified_initial_request_is_canonical_on_every_entry(
+    plan9_dispatch_inputs, monkeypatch, capsys
+):
+    from labor_market_embeddings.synthetic_naics import (
+        scale_resume,
+        scale_wave5_release,
+    )
+
+    dispatch_root, design, codes, operator = plan9_dispatch_inputs
     scale_resume.prepare_wave5_dispatch(dispatch_root)
     opened = scale_cli.open_ledger(dispatch_root)
     args = [
@@ -1316,3 +1323,80 @@ def test_plan9_verified_initial_request_is_canonical_on_every_entry(
         opened._publish_node("review-primary/w006-r1-initial", {}, {})
     with pytest.raises(ValueError, match="only initial"):
         opened.ingest(batch, b"", "fixture", {})
+
+
+def test_plan9_active_dispatch_uses_the_frozen_render(plan9_dispatch_inputs):
+    from labor_market_embeddings.synthetic_naics import scale_resume
+
+    dispatch_root, design, codes, _ = plan9_dispatch_inputs
+    scale_resume.prepare_wave5_dispatch(dispatch_root)
+    with scale_resume.verified_wave5_dispatch(dispatch_root) as ledger:
+        rendered = ledger._initial_request()
+        ledger.design[codes[0]]["activities"]["a"] = "Unapproved fictional work"
+        with pytest.raises(ValueError, match="audited design"):
+            ledger.requests(6, 1, "initial", ledger.design)
+        assert not (dispatch_root / scale_resume.WAVE6_REQUEST).exists()
+
+        ledger.design = dict(reversed(tuple(ledger.design.items())))
+        ledger.manifest = ledger.manifest.reverse()
+        ledger.references = ledger.references.with_columns(
+            pl.lit("Unapproved fictional reference text").alias("text")
+        )
+        ledger.config = {**ledger.config, "run_id": "unapproved run"}
+        assert ledger._initial_request() == rendered
+        receipt = ledger.requests(6, 1, "initial", design)
+
+    assert receipt["manifest_order"] == codes
+    assert list(receipt["batches"].values()) == codes
+    assert scale_cli.open_ledger(dispatch_root).read_requests(6, 1)[2] == receipt
+
+
+@pytest.mark.parametrize(
+    "operation", ["fresh_export", "cached_export", "read_requests", "read_batch"]
+)
+def test_plan9_copied_context_expires_with_source_locks(
+    plan9_dispatch_inputs, operation
+):
+    from contextvars import copy_context
+
+    from labor_market_embeddings.synthetic_naics import scale_resume
+
+    dispatch_root, design, codes, _ = plan9_dispatch_inputs
+    scale_resume.prepare_wave5_dispatch(dispatch_root)
+    with scale_resume.verified_wave5_dispatch(dispatch_root) as ledger:
+        inherited = copy_context()
+        if operation != "fresh_export":
+            ledger.requests(6, 1, "initial", design)
+
+    (dispatch_root / scale_resume.WAVE5_PROOF).unlink()
+    with pytest.raises(FileNotFoundError):
+        if operation in {"fresh_export", "cached_export"}:
+            inherited.run(ledger.requests, 6, 1, "initial", design)
+        elif operation == "read_requests":
+            inherited.run(ledger.read_requests, 6, 1)
+        else:
+            inherited.run(ledger.read_batch, f"w006-r1-initial.{codes[0]}")
+
+
+def test_plan9_preparation_and_export_share_a_verified_context(plan9_dispatch_inputs):
+    from labor_market_embeddings.synthetic_naics import scale_resume
+
+    dispatch_root, design, codes, operator = plan9_dispatch_inputs
+    cold = operator / "cold-review.json"
+    cold_review = cold.read_bytes()
+    cold.unlink()
+    with (
+        pytest.raises(FileNotFoundError),
+        scale_resume.verified_wave5_dispatch(dispatch_root, prepare=True),
+    ):
+        pytest.fail("Preparation accepted a missing cold review")
+    assert not dispatch_root.exists()
+
+    cold.write_bytes(cold_review)
+    with scale_resume.verified_wave5_dispatch(dispatch_root, prepare=True) as ledger:
+        assert (dispatch_root / scale_resume.WAVE5_PROOF).is_file()
+        assert not (dispatch_root / scale_resume.WAVE6_REQUEST).exists()
+        receipt = ledger.requests(6, 1, "initial", design)
+    assert receipt["manifest_order"] == codes
+    assert list(receipt["batches"].values()) == codes
+    assert scale_cli.open_ledger(dispatch_root).read_requests(6, 1)[2] == receipt

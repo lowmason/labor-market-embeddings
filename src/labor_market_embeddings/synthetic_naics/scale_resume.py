@@ -1367,20 +1367,22 @@ def _wave5_sources(run):
         os.close(fd)
 
 
+def _publish_wave5_binding(run, binding, proof):
+    if run.exists():
+        return
+    with TemporaryDirectory(dir=run.parent) as temporary:
+        stage = Path(temporary) / "dispatch"
+        path = stage / WAVE5_PROOF
+        path.parent.mkdir(parents=True)
+        path.write_bytes(proof)
+        (stage / "receipt.json").write_bytes(_json(binding))
+        _publish(stage, run)
+
+
 def prepare_wave5_dispatch(run):
     """Publish the deterministic Plan 9 pass after verifying the frozen evidence."""
-    with _wave5_sources(run) as (_, _, binding, proof):
-        if run.exists():
-            _owned_bytes(run, "receipt.json", _hash(_json(binding)))
-            _owned_bytes(run, WAVE5_PROOF, _hash(proof))
-            return
-        with TemporaryDirectory(dir=run.parent) as temporary:
-            stage = Path(temporary) / "dispatch"
-            path = stage / WAVE5_PROOF
-            path.parent.mkdir(parents=True)
-            path.write_bytes(proof)
-            (stage / "receipt.json").write_bytes(_json(binding))
-            _publish(stage, run)
+    with verified_wave5_dispatch(run, prepare=True):
+        pass
 
 
 class Wave5Dispatch(ScaleLedger):
@@ -1392,18 +1394,25 @@ class Wave5Dispatch(ScaleLedger):
         super().__init__(
             run,
             (
-                source.parent.config,
+                source.parent.config.copy(),
                 source.references,
                 source.manifest,
                 _hash(_json(binding)),
             ),
         )
         self.design = design
-        self.proof_digest = binding["files"][WAVE5_PROOF]
+        self._source_lock_owner = None
+        self._binding = self.root, self.prepare_sha256
+        metadata, files = self._render_initial_request(
+            design, binding["files"][WAVE5_PROOF]
+        )
+        self._frozen_request = json.dumps(metadata), tuple(files.items())
 
     @contextmanager
     def _current_dispatch(self):
-        if _WAVE5_DISPATCH.get() == (self, get_ident()):
+        if (self.root, self.prepare_sha256) != self._binding:
+            raise ValueError("Plan 9 dispatch binding changed in memory")
+        if _WAVE5_DISPATCH.get() is self and self._source_lock_owner == get_ident():
             yield self
         else:
             with verified_wave5_dispatch(self.root) as current:
@@ -1411,19 +1420,21 @@ class Wave5Dispatch(ScaleLedger):
                     raise ValueError("Plan 9 pass differs from the opened ledger")
                 yield current
 
-    def _initial_request(self):
-        state = ReviewState(
-            evidence=((WAVE5_PROOF, self.proof_digest),), released_wave=6
-        )
+    def _render_initial_request(self, design, proof_digest):
+        state = ReviewState(evidence=((WAVE5_PROOF, proof_digest),), released_wave=6)
         metadata, files = self._request_contents(
             Path(WAVE6_REQUEST).name,
             *WAVE6_INITIAL,
-            self.design,
-            self._initial_slots(self.design),
+            design,
+            self._initial_slots(design),
             {},
             state,
         )
-        return {**metadata, "manifest_order": list(self.design)}, files
+        return {**metadata, "manifest_order": list(design)}, files
+
+    def _initial_request(self):
+        metadata, files = self._frozen_request
+        return json.loads(metadata), dict(files)
 
     def _verify(self, key, expected=None, *, seen=None):
         from .scale_requalification import _verified_node
@@ -1455,13 +1466,13 @@ class Wave5Dispatch(ScaleLedger):
                 "The Plan 9 dispatcher permits only initial Wave 6 requests"
             )
         with self._current_dispatch() as current:
-            if _json(design) != _json(current.design):
+            metadata, files = current._initial_request()
+            if _json(design) != files["design.json"]:
                 raise ValueError("Initial Wave 6 requires the audited design")
             with ScaleLedger._publication_lock(current):
                 _check_wave5_dispatch_root(current.root)
                 if (current.root / WAVE6_REQUEST).exists():
                     return current._verify(WAVE6_REQUEST)[0]
-                metadata, files = current._initial_request()
                 return ScaleLedger._publish_node(
                     current, WAVE6_REQUEST, metadata, files
                 )
@@ -1487,15 +1498,19 @@ class Wave5Dispatch(ScaleLedger):
 
 
 @contextmanager
-def verified_wave5_dispatch(run):
+def verified_wave5_dispatch(run, *, prepare=False):
     with _wave5_sources(run) as (source, design, binding, proof):
+        if prepare:
+            _publish_wave5_binding(run, binding, proof)
         _owned_bytes(run, "receipt.json", _hash(_json(binding)))
         _owned_bytes(run, WAVE5_PROOF, _hash(proof))
         ledger = Wave5Dispatch(run, source, design, binding)
-        token = _WAVE5_DISPATCH.set((ledger, get_ident()))
+        ledger._source_lock_owner = get_ident()
+        token = _WAVE5_DISPATCH.set(ledger)
         try:
             yield ledger
         finally:
+            ledger._source_lock_owner = None
             _WAVE5_DISPATCH.reset(token)
 
 
