@@ -602,3 +602,41 @@ The fresh pinned Census comparison was `clear` for the held diagnostic selection
 | Counts-only Census comparison | `1458a2fec51ab022e1d699749af3e15d720ac637ecce322da03d5dbf6f8ece6d` |
 
 An independent fresh process reproduced all six diagnostic files and the isolated counts-only comparison byte for byte. It verified the four resolved recurring pairs and their surviving witnesses, the historical rates, and zero Wave 7 request directories. The replay refused to issue a pass. Evidence is stored in `scale-2022-wave6-requalification/operator/`. The independent `hold-replay.json` has SHA-256 `c250175626b5ae40f29165defc1fd9f1b4e8ece2d0f3b668a471e03189c8fe2b`. The full pinned suite passed 536 tests at `f152ef3`.
+
+## Plan 12 Wave 6 slot 16 requalification and initial Wave 7 export
+
+The owner approved one fresh compact description for `623990` slot 16. The independent adoption review matched the Plan 11 rows in slots 22 and 25 to both original exact judgments, the reconciled labels, and the activity B evidence. It also confirmed the `561210` boundary for slot 25. Both selected witness rows carried forward field for field.
+
+One response generated and passed mechanical screening against the verified Wave 6 history and all three Plan 11 attempts, including the superseded ambiguous slot 16 attempt. Both blinded reviewers independently assigned `623990`. The activity auditor confirmed that the establishment primarily provides staffed residential care for youth, with overnight supervision and daily personal care, and runs its own structured noncorrectional disciplinary program.
+
+The selection changed slots 16, 22, and 25 of `623990` relative to the original Wave 6 checkpoint and only slot 16 relative to the Plan 11 diagnostic. It contains 14,937 descriptions across 600 opened codes, with 63 quota gaps and four resolved recurring pairs. The verified `112210` single-activity exception and all 25 hog rows carried forward. Historical qualification receipts, rate denominators and outcomes, and spent repair rounds remained intact. [Plan 12](plans/12-synthetic-naics-2022-wave-6-slot-16-requalification.md)
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+An independent fresh process reproduced all six proposal files and the counts-only comparison byte for byte. The verified pass checked the independent replay against its pinned approval. The pass then authorized Wave 7 design preparation against the frozen manifest and eligible references. The independent design audit approved 100 codes, 210 activities, 300 contrasts, and 11 cited single-activity exceptions.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Approved Plan 12 | `36c9b3e1784658f67a578436c43bccb52825bc6175f1e5e357149ffb3cd43a2f` |
+| Independent preflight and witness adoption | `88bd675c30df1a286d9b6b4c13266aedec2d7b1e98eda4711f9e699f6c75c203` |
+| Slot 16 request receipt | `55fc13870be645f66fb2eb588afb4b34c364fa23ce67455c234e77f6fb9b1c3c` |
+| Reconciled slot 16 labels | `e247aec50d7dcefb42101ecbba557f93730ebac4b863ffe4e96e4e0f474a9269` |
+| Independent activity receipt | `d6b4c031eed6848a8c2195f29a56002299290a09c4f2a70810f7471e6ccf1eee` |
+| Assembly identity | `9e379a435814f1393d9f5ec9fc11350c361e0201fba326d572ffd5f23ff9facf` |
+| Selected corpus | `bca8a4a3e45554f33ec3f90ef29442e17289755120d3aa8a1c1e61da7e878f80` |
+| Counts-only Census comparison | `8d65e1b218aeaa4e63f9254b3aa226b9d48719d19453792086d512da21c87dae` |
+| Independent cold replay | `1e9a55143a15e68f96cbd1b18135585a88cd8f110a6818a265a6c93fa256de7e` |
+| Verified Plan 12 pass | `2af336f15ba5318f9ef61368759174ad84c562ad286b04545c780e0bdf4ada51` |
+| Wave 7 design | `ab2ac709d614cef1a238c6b3229a5506d87fb6ea9d6351bba5f8713afac7cbf7` |
+| Independent Wave 7 design audit | `79354c5c544b210b2154d1e293b5bd8e3ffd134ae13318b8c75f6894c85f2e48` |
+| Wave 7 dispatch binding | `e85b2c6677df6081ffbb5efbae547acb2ed5f0d50fc1020410af2614496cb559` |
+| Initial Wave 7 request receipt | `feb74858f851fff5c9c05b6ea2fada14940f11c88179be4ecee3a0360ab91b1b` |
+
+The verified dispatcher exported `w007-r1-initial` under `scale-2022-wave6-slot16-requalification/dispatch/requests/`. The export contains 100 batches and 2,500 slots in frozen manifest order, with 25 slots per code. A fresh process reverified the pass and design bindings, reproduced the request receipt, and verified every cached payload byte for byte. This reached the initial Wave 7 request export milestone.
+
+The 410 synthetic NAICS tests and all 590 tests in the full pinned suite passed at `396e890`. The independent whole-change review and Git whitespace check passed before live export. Fitting status is `out_of_scope`.
