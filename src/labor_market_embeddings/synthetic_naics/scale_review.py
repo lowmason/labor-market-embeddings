@@ -502,6 +502,11 @@ class _Stage:
             "prior_qualification": prior.evidence[-1][1] if prior.evidence else None,
         }
 
+    def validate_role(self, role, identities):
+        validate = getattr(self.ledger, "validate_review_role", None)
+        if validate:
+            validate(self, role, identities)
+
     def exists(self, node):
         directory = self.ledger.root / node / self.name
         if not directory.exists():
@@ -749,6 +754,7 @@ def read_pending_review(ledger, name, receipt, digest, prior):
         _validate_pass(
             rows, packet, phase, _reference_config(ledger), stage.generators_by_digest
         )
+        stage.validate_role("blind review", {_identity(r["reviewer_id"]) for r in rows})
         decisions = {r["review_id"]: r for r in rows}
 
     codes = dict(screen.select("example_id", "code").iter_rows())
@@ -924,6 +930,7 @@ def lock_pass(ledger, wave, round_no, tranche, phase, path):
         _validate_pass(
             rows, packet, phase, _reference_config(ledger), stage.generators_by_digest
         )
+        stage.validate_role("blind review", {_identity(r["reviewer_id"]) for r in rows})
         other = next(p for p in PASSES if p != phase)
         if stage.exists("locked-" + other):
             stage.read("review-" + other)
@@ -971,6 +978,7 @@ def _lock_both(stage, path, *, publish_disagreements=True):
     ):
         raise ValueError("Unexpected review pass")
     teams = [{_identity(r["reviewer_id"]) for r in rows} for rows in by_phase.values()]
+    stage.validate_role("blind review", teams[0] | teams[1])
     if teams[0] & teams[1]:
         raise ValueError("Passes require independent reviewer identities")
     if external is not None:
@@ -1093,6 +1101,9 @@ def _lock_labels(stage, key, decisions, teams, resolutions, screen, plans):
                 "Adjudicators require identities independent of review and generation"
             )
         _validate_assignment(row, config)
+    stage.validate_role(
+        "adjudication", {_identity(row["resolver_id"]) for row in resolutions}
+    )
     assignments = reconcile(
         key,
         _frame(
@@ -1409,9 +1420,9 @@ def qualify(
 
 def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
     _validate_checks(stage, checks, handoff, screen)
-    validate_auditors = getattr(stage.ledger, "validate_activity_auditors", None)
-    if validate_auditors:
-        validate_auditors(stage, checks)
+    stage.validate_role(
+        "activity review", {_identity(row["auditor_id"]) for row in checks}
+    )
     combined = {r["code"]: r for r in stage.prior.activities.iter_rows(named=True)}
     combined.update({r["code"]: r for r in checks})
     audited = _frame(list(combined.values()))

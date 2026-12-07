@@ -15,7 +15,7 @@ import polars as pl
 
 from . import scale_wave5
 from .cli import _hash, _json, _publish
-from .scale_ledger import SLOT_FORMAT, ScaleLedger, _dispatch
+from .scale_ledger import SLOT_FORMAT, ScaleLedger, _dispatch, _generator_ids
 from .scale_release import _digest
 from .scale_requalification import _owned_path
 from .scale_resume import (
@@ -30,7 +30,7 @@ from .scale_resume import (
     _wave5_sources,
 )
 from .scale_review import _frame, _identity, _joined, review_state
-from .scale_wave5_release import verify_release_artifacts
+from .scale_wave5_release import COLD_REVIEWER, verify_release_artifacts
 
 RUN_NAME = "scale-2022-wave6-execution"
 PASS_SHA256 = "e847ba2f4767ca3b58171034c234f3fc967ae0badb797bcb3bcf24e45b6d5daf"
@@ -38,6 +38,7 @@ INITIAL_SHA256 = "a8ac95f849ce8f849e6a3d886c1b887138d33b9557caa6b855f7addddc35df
 INITIAL_CODE_COUNT = 100
 PRIOR_SELECTED = 12_442
 PRIOR_GAPS = 58
+GRAIN_CULTIVATION_CODE = "111199"
 TRANCHES = tuple(
     _dispatch(6, n, "initial" if n == 1 else "repair") for n in range(1, 4)
 )
@@ -147,7 +148,7 @@ def _opening_plans(source, report):
             )
         rationale = (
             "Grain and planting-stock production both witness one field-cultivation activity."
-            if code == "111199"
+            if code == GRAIN_CULTIVATION_CODE
             else "Plan 9 independently confirmed a single substantive work activity in the eligible definition."
         )
         plans[code] = {
@@ -156,6 +157,23 @@ def _opening_plans(source, report):
             "scope_exception_locators": [locator],
         }
     return plans
+
+
+def _scope_crosswalk(code, witnesses, selected):
+    if code != GRAIN_CULTIVATION_CODE:
+        return {}
+    return {
+        "signed_activity_id": "grain_field_cultivation",
+        "witness_crosswalk": [
+            {
+                "example_id": eid,
+                "historical_activity_id": selected[eid]["activity_id"],
+                "signed_activity_id": "grain_field_cultivation",
+            }
+            for eid in witnesses
+            if eid in selected
+        ],
+    }
 
 
 def _audit_projection(corpus, report, history, plans, reviewed):
@@ -181,15 +199,43 @@ def _audit_projection(corpus, report, history, plans, reviewed):
             if len(review) != 1:
                 raise ValueError(f"Missing signed Plan 9 boundary for {code}")
             boundaries.add(reviewed[review.item()]["review_id"])
+        provenance = {}
+        if signed_code:
+            provenance = {
+                "auditor_id": COLD_REVIEWER,
+                "activity_sha256": PASS_SHA256,
+                "audit_provenance": {
+                    "basis": "derived signed Plan 9 opening projection",
+                    "authority_sha256": PASS_SHA256,
+                    "source_activity_sha256": previous["activity_sha256"],
+                    "fresh_activity_sha256": report["activity_sha256"]
+                    if signed_code.get("fresh")
+                    else None,
+                },
+                "rationale": plans[code].get("scope_exception")
+                or (
+                    "Plan 9 verified the selected incumbent and fresh work witnesses and the required close boundary."
+                ),
+                **_scope_crosswalk(
+                    code,
+                    signed_code.get("incumbent", []),
+                    {row["example_id"]: row for row in selected.to_dicts()},
+                ),
+            }
         audits.append(
             {
                 **previous,
+                **provenance,
                 "review_ids": sorted(ids),
                 "rejected_review_ids": [],
                 "confirmed_activity_ids": sorted(set(selected["activity_id"])),
                 "boundary_review_ids": sorted(boundaries),
                 "diversity_verified": code in signed or previous["diversity_verified"],
-                "scope_exception": plans[code].get("scope_exception"),
+                "scope_exception": (
+                    plans[code].get("scope_exception")
+                    if signed_code
+                    else previous["scope_exception"]
+                ),
             }
         )
     if set(old) != {code for (code,) in rows}:
@@ -374,6 +420,7 @@ class Wave6Opening(Opening):
                 incumbent=[eid for eid in incumbent if eid in by_id],
                 fresh=present_fresh,
                 boundary=boundary if boundary in by_id else None,
+                **_scope_crosswalk(code, incumbent, by_id),
             )
             coverage["passes"] &= (
                 (
@@ -478,6 +525,12 @@ class Wave6Execution(Wave4Dispatch):
             raise ValueError(
                 "Initial Wave 6 requests originate in signed Plan 9 custody"
             )
+        if stage == "responses":
+            ((request, sha),) = metadata["parents"].items()
+            receipt = json.loads(
+                _owned_bytes(self.root, Path(request) / "receipt.json", sha)
+            )
+            self._validate_generator_role(metadata["generation_config"], receipt)
         if (
             stage in {"assemblies", "releases"}
             and _digest(name)
@@ -486,26 +539,110 @@ class Wave6Execution(Wave4Dispatch):
             return ScaleLedger._publish_node(self, key, metadata, files)
         return super()._publish_node(key, metadata, files)
 
-    def validate_activity_auditors(self, stage, checks):
-        """Keep activity auditors independent of blind labels and adjudication."""
-        others = {
-            identity
-            for batch in stage.generators_by_batch.values()
-            for identity in batch
-        }
-        for node, filename, identity in (
-            ("locked-primary", "judgments.jsonl", "reviewer_id"),
-            ("locked-secondary", "judgments.jsonl", "reviewer_id"),
-            ("review-labels", "resolutions.jsonl", "resolver_id"),
+    def _verify_response_contents(self, name, receipt, seen):
+        ((request, _),) = receipt["parents"].items()
+        self._validate_generator_role(receipt["generation_config"], seen[request][0])
+        return super()._verify_response_contents(name, receipt, seen)
+
+    def _validate_generator_role(self, settings, request):
+        past = self._prior_roles(request["review_evidence"].items())
+        self._require_independent("generation", _generator_ids(settings), past)
+
+    def _prior_roles(self, evidence):
+        roles = defaultdict(set)
+
+        def node(name, stage, sha):
+            directory = self.root / stage / name
+            receipt = json.loads(_owned_bytes(directory, "receipt.json", sha))
+            return directory, receipt
+
+        for relative, digest in evidence:
+            path = Path(relative)
+            if path.parts[0] != "qualifications" or path.parent.name not in TRANCHES:
+                continue
+            name = path.parent.name
+
+            qualified_dir, qualified = node(name, "qualifications", digest)
+            label_dir, labels = node(
+                name, "review-labels", qualified["parents"]["review-labels"]
+            )
+            _, disagreements = node(
+                name, "review-disagreements", labels["parents"]["review-disagreements"]
+            )
+            for phase in ("primary", "secondary"):
+                stage = "locked-" + phase
+                lock_dir, lock = node(name, stage, disagreements["parents"][stage])
+                roles["blind review"].update(
+                    self._identities(
+                        _owned_bytes(
+                            lock_dir,
+                            "judgments.jsonl",
+                            lock["files"]["judgments.jsonl"],
+                        ),
+                        "reviewer_id",
+                    )
+                )
+            roles["adjudication"].update(
+                self._identities(
+                    _owned_bytes(
+                        label_dir,
+                        "resolutions.jsonl",
+                        labels["files"]["resolutions.jsonl"],
+                    ),
+                    "resolver_id",
+                )
+            )
+            roles["activity review"].update(
+                self._identities(
+                    _owned_bytes(
+                        qualified_dir,
+                        "activities.jsonl",
+                        qualified["files"]["activities.jsonl"],
+                    ),
+                    "auditor_id",
+                )
+            )
+        return roles
+
+    @staticmethod
+    def _identities(raw, field):
+        return {_identity(json.loads(line)[field]) for line in raw.splitlines()}
+
+    @staticmethod
+    def _require_independent(role, identities, roles):
+        if any(
+            identities & existing for other, existing in roles.items() if other != role
         ):
-            others.update(
-                _identity(json.loads(line)[identity])
-                for line in stage.read(node)[filename].splitlines()
-            )
-        if any(_identity(row["auditor_id"]) in others for row in checks):
             raise ValueError(
-                "Require an activity auditor independent of label review and adjudication"
+                f"Wave 6 {role} identities must be independent of other execution roles"
             )
+
+    def validate_review_role(self, stage, role, identities):
+        """Keep generation, blind review, adjudication and activity roles disjoint."""
+        roles = self._prior_roles(stage.prior.evidence)
+        batches = (
+            stage.screened()
+            .filter(pl.col("wave") == self.wave)["batch_sha256"]
+            .unique()
+        )
+        roles["generation"].update(
+            identity
+            for batch in batches
+            for identity in stage.generators_by_batch[batch]
+        )
+        if role == "activity review":
+            for phase in ("primary", "secondary"):
+                roles["blind review"].update(
+                    self._identities(
+                        stage.read("locked-" + phase)["judgments.jsonl"], "reviewer_id"
+                    )
+                )
+            roles["adjudication"].update(
+                self._identities(
+                    stage.read("review-labels")["resolutions.jsonl"], "resolver_id"
+                )
+            )
+        self._require_independent(role, identities, roles)
 
 
 @contextmanager

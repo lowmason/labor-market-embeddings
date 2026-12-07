@@ -18,6 +18,7 @@ from labor_market_embeddings.synthetic_naics.scale_review import (
 )
 
 OLD, NEW = CODES
+ANOTHER = "110003"
 
 
 def args_dispatch(round_no):
@@ -29,7 +30,7 @@ def execution_command(path):
 
 
 @pytest.fixture
-def opening(tmp_path, run):  # noqa: F811
+def opening(tmp_path, run, request):  # noqa: F811
     batch, requests = dispatch(run)
     ingest(run, batch, response(requests))
     run.screen(1, 1, "initial")
@@ -97,6 +98,28 @@ def opening(tmp_path, run):  # noqa: F811
     proof = _json({"decision": "pass", "stage": "wave5-requalification"})
     binding = {"files": {scale_resume.WAVE5_PROOF: _hash(proof)}}
     design = {NEW: plan(NEW, OLD)}
+    if getattr(request, "param", False):
+        source.references = pl.concat(
+            [
+                source.references,
+                pl.DataFrame(
+                    {
+                        "code": [ANOTHER],
+                        "text": ["Fictional third taxonomy"],
+                        "kind": ["definition"],
+                        "locator": [ANOTHER],
+                    }
+                ),
+            ]
+        )
+        source.manifest = pl.concat(
+            [
+                source.manifest,
+                pl.DataFrame({"code": [ANOTHER], "sector_code": ["11"], "wave": [6]}),
+            ],
+            how="vertical_relaxed",
+        )
+        design[ANOTHER] = plan(ANOTHER, OLD)
     original = scale_resume.Wave5Dispatch(root, source, design, binding)
     meta, files = original._initial_request()
     receipt = ScaleLedger._publish_node(
@@ -134,10 +157,11 @@ def execution(opening, monkeypatch):
     monkeypatch.setattr(scale_wave6, "INITIAL_SHA256", _hash(_json(receipt)))
     monkeypatch.setattr(scale_wave6, "PRIOR_SELECTED", selection[0].height)
     monkeypatch.setattr(scale_wave6, "PRIOR_GAPS", 0)
-    monkeypatch.setattr(scale_wave6, "INITIAL_CODE_COUNT", 1)
+    monkeypatch.setattr(scale_wave6, "INITIAL_CODE_COUNT", len(design))
     monkeypatch.setattr(scale_wave5, "HELD_CODES", {OLD})
     monkeypatch.setattr(scale_wave5, "INCUMBENT_SLOTS", {OLD: (1, 2)})
     monkeypatch.setattr(scale_wave6, "INCUMBENT_EXCEPTION_DEFINITIONS", {OLD: 19})
+    monkeypatch.setattr(scale_wave6, "GRAIN_CULTIVATION_CODE", OLD)
     monkeypatch.setattr(scale_wave5, "build_selection", lambda _: selection)
     monkeypatch.setattr(scale_wave6, "verify_release_artifacts", lambda *_: None)
     monkeypatch.setattr(
@@ -215,6 +239,16 @@ def test_wave6_inherits_review_and_preserves_original_row_values(execution, caps
         result.qualifications[-1]["activity_coverage"][OLD]["incumbent"]
         == report["activity_coverage"][OLD]["incumbent"]
     )
+    coverage = result.qualifications[-1]["activity_coverage"][OLD]
+    assert coverage["signed_activity_id"] == "grain_field_cultivation"
+    assert coverage["witness_crosswalk"] == [
+        {
+            "example_id": row["example_id"],
+            "historical_activity_id": row["activity_id"],
+            "signed_activity_id": "grain_field_cultivation",
+        }
+        for row in prior.head(2).iter_rows(named=True)
+    ]
     assert result.qualifications[-1]["new_primary_reviews"] == 25
     assert result.qualifications[-1]["secondary_reviews"] == 4
     assert result.qualifications[-1]["wave_rates"] == {
@@ -305,6 +339,15 @@ def test_wave6_repairs_are_bounded_by_predecessor_and_frozen_rates(execution):
             entries = response(rows, errors=errors).with_columns(
                 (pl.col("description") + f" attempt {round_no}").alias("description")
             )
+            if round_no == 2:
+                with pytest.raises(ValueError, match="independent"):
+                    current.ingest(
+                        batch,
+                        entries.write_ndjson().encode(),
+                        "fixture-model",
+                        {"worker_id": "TEAM-PRIMARY"},
+                    )
+                assert not (output / "responses" / batch).exists()
             ingest(current, batch, entries)
             current.screen(6, round_no, tranche)
         args = [
@@ -356,6 +399,17 @@ def test_wave6_collision_holds_earlier_wave_witness_loss(execution):
     args = ["--run-dir", str(output), "--wave", "6", "--round", "1"]
     scale_cli.main(["review", *args])
     _finish(output, args)
+    card = json.loads(
+        (output / "review-labels/w006-r1-initial/audit.json").read_bytes()
+    )[OLD]["prior_audit"]
+    pass_sha = _hash((output / scale_resume.WAVE5_PROOF).read_bytes())
+    assert card["activity_sha256"] == pass_sha
+    assert card["audit_provenance"]["authority_sha256"] == pass_sha
+    assert (
+        card["audit_provenance"]["source_activity_sha256"]
+        == prior["activity_sha256"][1]
+    )
+    assert card["auditor_id"] != "audit team"
     opened = scale_cli.open_ledger(output)
     result = read_review_history(opened, require_latest=True).qualifications[-1]
     assert result["decision"] == "stop"
@@ -397,3 +451,89 @@ def test_wave6_failed_first_round_gate_refuses_repair(execution):
     assert result["first_round"]["eligible"] == 19
     with pytest.raises(ValueError, match="gate|stopped|needs_repair"):
         opened.requests(6, 2, "repair", design)
+
+
+@pytest.mark.parametrize("opening", [True], indirect=True)
+@pytest.mark.parametrize("command", ["lock-pass", "qualify", "adjudicate"])
+def test_wave6_blocks_generator_review_of_another_batch(execution, command):
+    from labor_market_embeddings.synthetic_naics.scale_wave6 import verified_execution
+
+    output, _, _, receipt, _ = execution
+    with verified_execution(output) as current:
+        for batch, code in receipt["batches"].items():
+            rows = current.read_batch(batch)[0]
+            current.ingest(
+                batch,
+                response(rows).write_ndjson().encode(),
+                "fixture-model",
+                {"worker_id": f"generator-{code}"},
+            )
+        current.screen(6, 1, "initial")
+
+    args = ["--run-dir", str(output), "--wave", "6", "--round", "1"]
+    scale_cli.main(["review", *args])
+    opinions = []
+    for phase in ("primary", "secondary"):
+        packet = output / f"review-{phase}" / "w006-r1-initial" / "packet.jsonl"
+        for line in packet.read_bytes().splitlines():
+            row = json.loads(line)
+            code = ANOTHER if ANOTHER in row["description"] else NEW
+            wrong = command == "adjudicate" and phase == "secondary" and code == ANOTHER
+            reviewer = f"team-{phase}"
+            if command != "adjudicate" and phase == "primary" and code == ANOTHER:
+                reviewer = f"GENERATOR-{NEW}"
+            opinions.append(
+                {
+                    "review_id": row["review_id"],
+                    "review_pass": phase,
+                    "reviewer_id": reviewer,
+                    "assigned_code": NEW if wrong else code,
+                    "reference_locator": code,
+                    "rationale": "Fictional judgment",
+                    "description_sha256": _hash(row["description"].encode()),
+                }
+            )
+
+    labels = output / "labels-cross-role.jsonl"
+    if command == "lock-pass":
+        labels.write_text(
+            "".join(
+                json.dumps(r) + "\n" for r in opinions if r["review_pass"] == "primary"
+            )
+        )
+        invocation = [
+            "lock-pass",
+            *args,
+            "--pass",
+            "primary",
+            "--judgments",
+            str(labels),
+        ]
+    else:
+        labels.write_text("".join(json.dumps(r) + "\n" for r in opinions))
+        invocation = ["qualify", *args, "--judgments", str(labels)]
+
+    if command == "adjudicate":
+        scale_cli.main(invocation)
+        packet = output / "review-disagreements" / "w006-r1-initial" / "packet.jsonl"
+        resolutions = output / "resolution-cross-role.jsonl"
+        resolutions.write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "review_id": json.loads(line)["review_id"],
+                        "assigned_code": ANOTHER,
+                        "rationale": "Fictional resolution",
+                        "resolver_id": f"generator-{NEW}",
+                    }
+                )
+                + "\n"
+                for line in packet.read_text().splitlines()
+            )
+        )
+        invocation += ["--resolutions", str(resolutions)]
+
+    with pytest.raises(ValueError, match="independent"):
+        scale_cli.main(invocation)
+    forbidden = "review-labels" if command == "adjudicate" else "locked-primary"
+    assert not (output / forbidden / "w006-r1-initial").exists()
