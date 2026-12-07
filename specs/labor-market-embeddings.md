@@ -13,6 +13,8 @@ to the predecessor’s record. New studies start from the named use and the avai
 
 A *consumer* is the study or project using the evidence. The first column names the project responsible for the recorded decision or approved design. *Unassigned* means the cited records do not yet assign the evaluation to a consumer. The data producer, `embedding-data`, governs evidence roles and access. [Producer deliverable map][map]
 
+On December 7, 2026, the project owner approved the evaluation designs for occupation uses 4–6 and geography uses 7–8. Each study still requires the evidence described in its row.
+
 | Use and decision owner | What would establish usefulness? | Status at the pinned revisions | Next decision or dependency |
 | --- | --- | --- | --- |
 | [1. Industry retrieval](#1-retrieve-codes-from-establishment-descriptions) · `naics-embedder` (historical) | An owner-written description retrieves an acceptable six-digit industry within a useful shortlist. | **Recorded** validation scores for two references on OSHA Injury Tracking Application (ITA) descriptions. **Approved** candidate design and fixture plan for the predecessor. | For a new study, establish a baseline and measure the coverage of independent training text. Any new ITA comparison requires a successor assignment. [Finding][ita] · [Producer roles][protocol] |
