@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from itertools import product
@@ -701,7 +702,9 @@ def _restore(stage):
 
 def read_review_history(ledger, *, require_latest=False):
     """Return verified completed tranches in screen order, including partial-run history."""
-    return _gather(ledger, ledger.latest_screen(), strict=require_latest)
+    custody = getattr(ledger, "_review_history_context", None)
+    with custody() if custody else nullcontext(ledger) as current:
+        return _gather(current, current.latest_screen(), strict=require_latest)
 
 
 def read_pending_review(ledger, name, receipt, digest, prior):

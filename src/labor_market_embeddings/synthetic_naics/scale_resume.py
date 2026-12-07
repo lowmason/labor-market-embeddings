@@ -1256,6 +1256,9 @@ class Wave4Dispatch(ScaleLedger):
                 current, wave, round_no, tranche, expected_sha256=expected_sha256
             )
 
+    def _review_history_context(self):
+        return self._current_dispatch()
+
     def latest_screen(self):
         with self._current_dispatch() as current:
             return ScaleLedger.latest_screen(current)

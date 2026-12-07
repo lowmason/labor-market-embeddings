@@ -989,6 +989,22 @@ def test_wave4_pass_continues_from_frozen_wave5_initial(
     with pytest.raises(ValueError):
         ledger.requests(5, 2, "repair", design)
     first = review_tranche(1, "initial", repair_required=True)
+    opening_history = resume.Wave4Opening.review_history
+
+    def read_opening_under_custody(opening):
+        current = resume._WAVE4_DISPATCH.get()
+        assert current and current._holds_source_locks()
+        assert opening is current.opening
+        return opening_history(opening)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(resume.Wave4Opening, "review_history", read_opening_under_custody)
+        assert (
+            read_review_history(ledger, require_latest=True).qualifications[-1] == first
+        )
+        with resume.verified_wave4_dispatch(output) as current:
+            assert read_review_history(current).qualifications[-1] == first
+
     screened, _ = ledger.read_screen(5, 1)
     collision = screened.filter(pl.col("description") == retired["description"])
     assert collision.height == 2
