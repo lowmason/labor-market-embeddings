@@ -54,7 +54,7 @@ def test_quota_only_loss_preserves_slots_and_increases_total(scoped, stop):
 
 
 def test_wire_is_canonical_and_original(scoped, stop):
-    wire = release.candidate_bytes(stop.corpus.head(5))
+    wire = release.candidate_bytes(stop.corpus.filter(pl.col("example_id") != "d"))
     for altered in (
         wire.replace(b"fixture", b"revised"),
         b"\n".join(reversed(wire.splitlines())) + b"\n",
@@ -144,6 +144,7 @@ def test_scoped_pass_requires_intact_replayed_files(
         scoped.scoped_pass(stop, run, approval, existing_only=True)
     monkeypatch.setattr(scoped, "REPLAY_SHA256", _hash(approval))
     path = scoped.scoped_pass(stop, run, approval)
+    assert path.is_file()
     assert scoped.scoped_pass(stop, run, approval, existing_only=True) == path
     (run / "assembly/corpus.parquet").write_bytes(b"rewritten provenance")
     with pytest.raises(ValueError, match="held"):
@@ -284,8 +285,10 @@ def test_qualifier_rejects_stale_fresh_comparison(scoped, qualified_stop, monkey
     wire = (run / "exclusion/survivors.jsonl").read_bytes()
     receipt = json.loads((run / "exclusion/counts.json").read_bytes())
 
+    (run / "qualification").rename(run / "prior-qualification")
+
     def compare(_, out):
-        evidence = json.loads((run / "qualification/comparison.json").read_bytes())
+        evidence = json.loads((run / "prior-qualification/comparison.json").read_bytes())
         evidence["assembly_sha256"] = "a" * 64
         out.write_bytes(scoped._json(evidence))
 
