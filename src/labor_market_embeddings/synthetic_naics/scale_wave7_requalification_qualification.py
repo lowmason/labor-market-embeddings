@@ -96,7 +96,8 @@ class Qualification:
     _verify_only = False
 
     def __init__(self, parent, run, design_path):
-        self.root, self.run = Path(parent), Path(run)
+        self.root = Path(parent).absolute()
+        self.run = Path(run).absolute()
         self.design_path = Path(design_path).absolute()
         verify_preflight(self.design_path)
         raw, self.source = source.freeze_request_context(

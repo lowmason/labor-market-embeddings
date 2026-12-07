@@ -393,3 +393,69 @@ def test_relocated_complete_source_context_is_accepted(dispatch_inputs, tmp_path
     (moved / "evidence.json").write_bytes((tmp_path / "evidence.json").read_bytes())
     q.design_path = moved / "review" / "external" / "source.json"
     assert release.dispatch_wave8(q, **pins)["attempted"] == 2500
+
+
+def test_relative_qualification_opens_pinned_held_assembly(
+    dispatch_inputs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave7_requalification_qualification as qualification,
+    )
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    paths, _, _ = dispatch_inputs
+    monkeypatch.chdir(paths.root.parent)
+    corpus = pl.DataFrame({"example_id": ["fictional"]})
+    from io import BytesIO
+
+    buffer = BytesIO()
+    corpus.write_parquet(buffer)
+    corpus_bytes = buffer.getvalue()
+    design = {"designer_id": "designer", "generator_id": "generator", "records": []}
+    paths.design_path.write_bytes(_json(design))
+    monkeypatch.setattr(release.source, "DESIGN_SHA256", _hash(_json(design)))
+    ledger = paths.ledger
+    ledger.opening = SimpleNamespace(history=SimpleNamespace(judged=corpus))
+    monkeypatch.setattr(
+        release.source,
+        "freeze_request_context",
+        lambda *args, **kwargs: (b"", SimpleNamespace(ledger=ledger)),
+    )
+    monkeypatch.setattr(qualification.review, "_reference_config", lambda ledger: {})
+    monkeypatch.setattr(release.source.execution, "TRANCHES", ())
+    load_owned = qualification._owned_bytes
+    monkeypatch.setattr(
+        qualification,
+        "_owned_bytes",
+        lambda root, name, pin: (
+            corpus_bytes
+            if str(name).endswith("corpus.parquet")
+            else load_owned(root, name, pin)
+        ),
+    )
+    q = qualification.Qualification(paths.root.name, paths.run.name, paths.design_path)
+    q.nodes["proposal"] = "fictional"
+    summary = {"decision": "pass"}
+    monkeypatch.setattr(
+        release.source,
+        "_receipt_files",
+        lambda *args: (
+            {},
+            {"corpus.parquet": corpus_bytes, "summary.json": _json(summary)},
+        ),
+    )
+    cold = {"assembly": str(paths.root / "assemblies" / "historical")}
+    monkeypatch.setattr(release.source, "_owned_bytes", lambda *args: _json(cold))
+
+    class ReachedCandidateSerialization(Exception):
+        pass
+
+    def serialize(frame):
+        raise ReachedCandidateSerialization
+
+    monkeypatch.setattr(release.release, "candidate_bytes", serialize)
+    with pytest.raises(ReachedCandidateSerialization):
+        release.exclusion_handoff(q, (corpus, summary, None))
+    assert q.run == paths.run
