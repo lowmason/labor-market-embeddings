@@ -14,7 +14,7 @@ import polars as pl
 from . import scale_release as release
 from . import scale_wave7_requalification as source
 from .cli import _hash, _json
-from .scale_wave7_requalification_qualification import _publish_node
+from .scale_wave7_requalification_qualification import _publish_node, verify_preflight
 
 # Installed only after the independent live reviews are complete.
 REPLAY_SHA256 = "4fd567876013e3d6a803e41ac50430d5bc5453ab55befc79bd8f55019f257256"
@@ -472,6 +472,8 @@ def _authenticate_dispatch_paths(q, cold_sha256):
         raise ValueError("Unexpected Wave 8 dispatch paths")
     # A mistyped source-design argument must never stop a legitimate release.
     source._owned_bytes(q.design_path.parent, q.design_path.name, source.DESIGN_SHA256)
+    verify_preflight(q.design_path)
+    source._owned_bytes(q.design_path.parent, "source-audit.json", source.AUDIT_SHA256)
     cold = json.loads(
         source._owned_bytes(q.run, "operator/cold-review.json", cold_sha256)
     )

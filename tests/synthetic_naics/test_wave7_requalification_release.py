@@ -48,7 +48,7 @@ def dispatch_inputs(tmp_path, monkeypatch):
     q = SimpleNamespace(
         request_digest="a" * 64,
         root=tmp_path / release.source.execution.RUN_NAME,
-        design_path=tmp_path / "external" / "source.json",
+        design_path=tmp_path / "review" / "external" / "source.json",
         run=operator.parent,
         ledger=SimpleNamespace(
             manifest=manifest,
@@ -57,8 +57,20 @@ def dispatch_inputs(tmp_path, monkeypatch):
         ),
     )
     q.root.mkdir()
-    q.design_path.parent.mkdir()
+    q.design_path.parent.mkdir(parents=True)
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave7_requalification_qualification as qualification,
+    )
+
     q.design_path.write_bytes(b"fictional design")
+    evidence = b"fictional evidence"
+    (tmp_path / "evidence.json").write_bytes(evidence)
+    preflight = _json({"evidence": {"evidence.json": _hash(evidence)}})
+    q.design_path.with_name("preflight.json").write_bytes(preflight)
+    monkeypatch.setattr(qualification, "PREFLIGHT_SHA256", _hash(preflight))
+    audit = b"fictional audit"
+    q.design_path.with_name("source-audit.json").write_bytes(audit)
+    monkeypatch.setattr(release.source, "AUDIT_SHA256", _hash(audit))
     design_pin = _hash(q.design_path.read_bytes())
     monkeypatch.setattr(release.source, "DESIGN_SHA256", design_pin)
     (q.run / "requests").mkdir()
@@ -250,7 +262,7 @@ def test_cli_opens_one_fresh_snapshot(dispatch_inputs, monkeypatch, tmp_path):
     )
 
     q, pins, _ = dispatch_inputs
-    path = tmp_path / "external" / "source.json"
+    path = q.design_path
     constructor = Mock(return_value=q)
     monkeypatch.setattr(qualification, "Qualification", constructor)
     monkeypatch.setattr(
@@ -334,3 +346,50 @@ def test_unrecognized_or_read_only_open_failure_preserves_run(
         release.dispatch_wave8(q, **pins, reopen=error == "read_only")
     assert not (q.run / "release-hold").exists()
     assert not (expected_run / "release-hold").exists()
+
+
+@pytest.mark.parametrize("missing", ["preflight", "audit", "referenced_evidence"])
+def test_copied_design_without_complete_context_cannot_hold(
+    dispatch_inputs, monkeypatch, tmp_path, missing
+):
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave7_requalification_qualification as qualification,
+    )
+
+    q, pins, _ = dispatch_inputs
+    copied = tmp_path / "relocated" / "review" / "design" / "source.json"
+    copied.parent.mkdir(parents=True)
+    copied.write_bytes(q.design_path.read_bytes())
+    for filename, key in (
+        ("preflight.json", "preflight"),
+        ("source-audit.json", "audit"),
+    ):
+        if key != missing:
+            copied.with_name(filename).write_bytes(
+                q.design_path.with_name(filename).read_bytes()
+            )
+    if missing != "referenced_evidence":
+        (copied.parent.parent.parent / "evidence.json").write_bytes(
+            b"fictional evidence"
+        )
+    q.design_path = copied
+
+    def open_design(q):
+        qualification.verify_preflight(q.design_path)
+        raise ValueError("source context incomplete")
+
+    monkeypatch.setattr(release, "_fresh_qualification", open_design)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        release.dispatch_wave8(q, **pins)
+    assert not (q.run / "release-hold").exists()
+
+
+def test_relocated_complete_source_context_is_accepted(dispatch_inputs, tmp_path):
+    from shutil import copytree
+
+    q, pins, _ = dispatch_inputs
+    moved = tmp_path / "relocated"
+    copytree(q.design_path.parent.parent, moved / "review")
+    (moved / "evidence.json").write_bytes((tmp_path / "evidence.json").read_bytes())
+    q.design_path = moved / "review" / "external" / "source.json"
+    assert release.dispatch_wave8(q, **pins)["attempted"] == 2500
