@@ -21,7 +21,7 @@ from .scale_review import _identity
 from .scale_wave6_slot16_operator import require_no_hold
 
 # Independently approved digests are installed only after their evidence exists.
-REPLAY_SHA256 = None
+REPLAY_SHA256 = "1e9a55143a15e68f96cbd1b18135585a88cd8f110a6818a265a6c93fa256de7e"
 DESIGN_AUDIT_SHA256 = None
 INITIAL = (7, 1, "initial")
 NAME = _dispatch(*INITIAL)
