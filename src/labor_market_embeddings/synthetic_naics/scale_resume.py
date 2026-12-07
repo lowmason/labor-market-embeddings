@@ -1403,9 +1403,8 @@ class Wave5Dispatch(ScaleLedger):
         self.design = design
         self._source_lock_owner = None
         self._binding = self.root, self.prepare_sha256
-        metadata, files = self._render_initial_request(
-            design, binding["files"][WAVE5_PROOF]
-        )
+        self._proof_digest = binding["files"][WAVE5_PROOF]
+        metadata, files = self._render_initial_request(design, self._proof_digest)
         self._frozen_request = json.dumps(metadata), tuple(files.items())
 
     @contextmanager
@@ -1445,27 +1444,35 @@ class Wave5Dispatch(ScaleLedger):
         metadata, files = self._frozen_request
         return json.loads(metadata), dict(files)
 
-    def _verify(self, key, expected=None, *, seen=None):
+    def _check_current_evidence(self):
+        from .scale_wave5_release import verify_release_artifacts
+
+        _owned_bytes(self.root, "receipt.json", self.prepare_sha256)
+        proof = _owned_bytes(self.root, WAVE5_PROOF, self._proof_digest)
+        verify_release_artifacts(self.root.parent, json.loads(proof))
+
+    def _verify_initial_request(self, expected=None):
         from .scale_requalification import _verified_node
 
+        _check_wave5_dispatch_root(self.root)
+        metadata, files = self._initial_request()
+        directory = _owned_path(self.root, WAVE6_REQUEST)
+        if {p.name for p in directory.iterdir()} != {"receipt.json", *files}:
+            raise ValueError("Initial Wave 6 request has a changed payload inventory")
+        receipt = _verified_node(self, WAVE6_REQUEST, metadata, files)
+        digest = _hash(_json(receipt))
+        if expected is not None and digest != expected:
+            raise ValueError("Initial Wave 6 request differs from its expected digest")
+        self._check_current_evidence()
+        return receipt, digest
+
+    def _verify(self, key, expected=None, *, seen=None):
         if key != WAVE6_REQUEST:
             raise ValueError(
                 "The Plan 9 dispatcher permits only initial Wave 6 requests"
             )
         with self._current_dispatch() as current:
-            metadata, files = current._initial_request()
-            directory = _owned_path(current.root, key)
-            if {p.name for p in directory.iterdir()} != {"receipt.json", *files}:
-                raise ValueError(
-                    "Initial Wave 6 request has a changed payload inventory"
-                )
-            receipt = _verified_node(current, key, metadata, files)
-            digest = _hash(_json(receipt))
-            if expected is not None and digest != expected:
-                raise ValueError(
-                    "Initial Wave 6 request differs from its expected digest"
-                )
-            return receipt, digest
+            return current._verify_initial_request(expected)
 
     def requests(
         self, wave, round_no, tranche, design, *, require_prior_qualification=True
@@ -1479,9 +1486,10 @@ class Wave5Dispatch(ScaleLedger):
             if _json(design) != files["design.json"]:
                 raise ValueError("Initial Wave 6 requires the audited design")
             with ScaleLedger._publication_lock(current):
-                _check_wave5_dispatch_root(current.root)
                 if (current.root / WAVE6_REQUEST).exists():
-                    return current._verify(WAVE6_REQUEST)[0]
+                    return current._verify_initial_request()[0]
+                _check_wave5_dispatch_root(current.root)
+                current._check_current_evidence()
                 return ScaleLedger._publish_node(
                     current, WAVE6_REQUEST, metadata, files
                 )

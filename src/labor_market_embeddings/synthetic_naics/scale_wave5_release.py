@@ -201,3 +201,19 @@ def verified_release(root, source):
         "wave6_design_audit_sha256": WAVE6_AUDIT_SHA256,
     }
     return receipt, design
+
+
+def verify_release_artifacts(root, receipt):
+    """Check the unlocked operator files against the current verified pass."""
+    files = {
+        **{
+            f"proposal/{name}": digest
+            for name, digest in receipt["proposal_files"].items()
+        },
+        "parent-comparison.json": receipt["parent_comparison_sha256"],
+        "cold-review.json": receipt["cold_review_sha256"],
+        "wave6-design.json": receipt["wave6_design_sha256"],
+        "wave6-design-audit.json": receipt["wave6_design_audit_sha256"],
+    }
+    for filename, digest in files.items():
+        _owned_bytes(root, f"{OPERATOR}/{filename}", digest)

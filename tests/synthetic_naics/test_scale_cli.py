@@ -1400,3 +1400,67 @@ def test_plan9_preparation_and_export_share_a_verified_context(plan9_dispatch_in
     assert receipt["manifest_order"] == codes
     assert list(receipt["batches"].values()) == codes
     assert scale_cli.open_ledger(dispatch_root).read_requests(6, 1)[2] == receipt
+
+
+@pytest.mark.parametrize(
+    "operation", ["fresh_export", "cached_export", "read_requests", "read_batch"]
+)
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "receipt.json",
+        "opening/w005-requalified/receipt.json",
+        "proposal/identity.json",
+        "proposal/comparison.json",
+        "parent-comparison.json",
+        "cold-review.json",
+        "wave6-design.json",
+        "wave6-design-audit.json",
+    ],
+)
+def test_plan9_active_context_rechecks_current_evidence(
+    plan9_dispatch_inputs, operation, evidence
+):
+    from labor_market_embeddings.synthetic_naics import scale_resume
+
+    dispatch_root, design, codes, operator = plan9_dispatch_inputs
+    path = (
+        dispatch_root
+        if evidence in {"receipt.json", scale_resume.WAVE5_PROOF}
+        else operator
+    ) / evidence
+
+    with scale_resume.verified_wave5_dispatch(dispatch_root, prepare=True) as ledger:
+        if operation != "fresh_export":
+            ledger.requests(6, 1, "initial", design)
+
+        def attempt():
+            if operation == "read_requests":
+                return ledger.read_requests(6, 1)
+            if operation == "read_batch":
+                return ledger.read_batch(f"w006-r1-initial.{codes[0]}")
+            return ledger.requests(6, 1, "initial", design)
+
+        original = path.read_bytes()
+        path.unlink()
+        with pytest.raises(FileNotFoundError, match=path.name):
+            attempt()
+        path.write_bytes(original + b" ")
+        with pytest.raises(ValueError, match="Digest mismatch"):
+            attempt()
+
+        if operation == "fresh_export":
+            assert not (dispatch_root / scale_resume.WAVE6_REQUEST).exists()
+
+
+def test_plan9_active_direct_reads_reject_unexpected_tranche(plan9_dispatch_inputs):
+    from labor_market_embeddings.synthetic_naics import scale_resume
+
+    dispatch_root, design, codes, _ = plan9_dispatch_inputs
+    with scale_resume.verified_wave5_dispatch(dispatch_root, prepare=True) as ledger:
+        ledger.requests(6, 1, "initial", design)
+        (dispatch_root / "requests/w006-r2-repair").mkdir()
+        with pytest.raises(ValueError, match="outside the initial"):
+            ledger.read_requests(6, 1)
+        with pytest.raises(ValueError, match="outside the initial"):
+            ledger.read_batch(f"w006-r1-initial.{codes[0]}")
