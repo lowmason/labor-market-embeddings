@@ -682,8 +682,11 @@ def _match_counts(verify, descriptions, roles, extra_texts):
     return counts
 
 
-def _read_handoff(candidates_path, template_path):
-    template = json.loads(template_path.read_bytes())
+def _read_handoff(candidates_path, template_path, *, expected_sha256=None):
+    raw_template = template_path.read_bytes()
+    if expected_sha256 is not None and _hash(raw_template) != expected_sha256:
+        raise ValueError("Unexpected comparison handoff")
+    template = json.loads(raw_template)
     wire = candidates_path.read_bytes()
     frame = (
         pl.read_ndjson(wire, schema={"example_id": pl.String, "description": pl.String})
@@ -797,9 +800,11 @@ def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream
 
 
 def _exclude_contributors(
-    frame, template, inputs, leakage, queries, zero, expected=None
+    frame, template, inputs, leakage, queries, zero, expected=None, *, exact_only=False
 ):
     counts = inputs.match_counts(frame)
+    if exact_only and any(role["near_duplicate"] for role in counts.values()):
+        raise ValueError("Unexpected near duplicate")
     if expected is not None and counts != expected:
         raise ValueError("Held comparison changed")
     # Each synthetic row is one extra text in verify_role_leakage, including punctuation.
@@ -898,6 +903,107 @@ def run_contributor_exclusion(
         # Discard third-party diagnostics, including the original exception and its traceback.
         pass
     raise ValueError("Census contributor exclusion failed; no outputs released")
+
+
+def verify_wave7_survivor_selection(candidates_bytes, receipt):
+    """Verify canonical candidate bytes against the isolated survivor artifact digest."""
+    if _hash(candidates_bytes) != receipt["proposed"]["survivor_sha256"]:
+        raise ValueError("Wave 7 survivor selection changed")
+
+
+def run_wave7_contributor_exclusion(
+    held_candidates,
+    held_template,
+    proposed_candidates,
+    proposed_template,
+    data_dir,
+    roles_csv,
+    upstream_repo,
+    *,
+    held_template_sha256,
+    proposed_template_sha256,
+    protected_ids,
+    required_witness_groups=(),
+):
+    """Fresh-process entry point. Supply trusted template file hashes and predecessor IDs.
+
+    Each required witness group contains interchangeable IDs for one semantic gate.
+    Return canonical survivor NDJSON and aggregate evidence. The caller independently
+    audits every survivor in a separate process before accepting the resulting assembly.
+    """
+    try:
+        with _suppress_comparison_output():
+            if not all(
+                _digest(pin) for pin in (held_template_sha256, proposed_template_sha256)
+            ):
+                raise ValueError("Missing template binding")
+            held, held_handoff = _read_handoff(
+                held_candidates, held_template, expected_sha256=held_template_sha256
+            )
+            proposal, proposal_handoff = _read_handoff(
+                proposed_candidates,
+                proposed_template,
+                expected_sha256=proposed_template_sha256,
+            )
+            shared = held.join(proposal, on="example_id", suffix="_proposed")
+            protected = set(protected_ids)
+            if not shared["description"].equals(
+                shared["description_proposed"]
+            ) or not protected.issubset(shared["example_id"]):
+                raise ValueError("Historical selection changed")
+            zero = {role: {"exact": 0, "near_duplicate": 0} for role in ROLE_COUNTS}
+            expected = {
+                "validation": {"exact": 1, "near_duplicate": 0},
+                "test": {"exact": 3, "near_duplicate": 0},
+            }
+            with _comparison_inputs(data_dir, roles_csv, upstream_repo) as inputs:
+                if inputs.match_counts(held.clear()) != zero:
+                    raise ValueError("Incumbent comparison changed")
+                leakage = importlib.import_module(
+                    f"{inputs.method.__package__}.leakage"
+                )
+                queries = inputs.roles.filter(pl.col("role").is_in(list(ROLE_COUNTS)))[
+                    "text"
+                ].to_list()
+                _, held_receipt = _exclude_contributors(
+                    held,
+                    held_handoff,
+                    inputs,
+                    leakage,
+                    queries,
+                    zero,
+                    expected,
+                    exact_only=True,
+                )
+                wire, proposal_receipt = _exclude_contributors(
+                    proposal,
+                    proposal_handoff,
+                    inputs,
+                    leakage,
+                    queries,
+                    zero,
+                    exact_only=True,
+                )
+            survivors = {json.loads(line)["example_id"] for line in wire.splitlines()}
+            if not protected.issubset(survivors) or any(
+                survivors.isdisjoint(group) for group in required_witness_groups
+            ):
+                raise ValueError("Required selection lost")
+            return wire, {
+                "schema_version": 1,
+                "method": METHOD,
+                "input_sha256": dict(INPUT_SHA256),
+                "baseline_sha256": held_handoff["baseline_sha256"],
+                "role_counts": dict(ROLE_COUNTS),
+                "baseline_match_counts": zero,
+                "held_template_sha256": held_template_sha256,
+                "proposed_template_sha256": proposed_template_sha256,
+                "held": held_receipt,
+                "proposed": proposal_receipt,
+            }
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001, S110
+        pass
+    raise ValueError("Wave 7 Census contributor exclusion failed; no outputs released")
 
 
 def _publish_counts(destination: Path, evidence: dict) -> None:
