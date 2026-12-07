@@ -157,7 +157,10 @@ def _ledger_stage(run):
     from .scale_resume import is_wave4_dispatch_dir, is_wave5_dispatch_dir
     from .scale_wave6 import is_execution_dir
     from .scale_wave6_requalification import RUN_NAME as wave6_child_name
+    from .scale_wave7_dispatch import is_dispatch
 
+    if is_dispatch(run):
+        return "wave7-dispatch"
     if run.name == "cohort" and run.parent.name == wave6_child_name:
         return "wave6-cohort"
     if is_execution_dir(run):
@@ -172,6 +175,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave7-dispatch":
+        from .scale_wave7_dispatch import Wave7Dispatch
+
+        return Wave7Dispatch(run)
     if stage == "wave6-cohort":
         from .scale_wave6_requalification import open_cohort
 
