@@ -78,13 +78,62 @@ def _evidence(ledger):
 
 
 def _packet(ledger, fresh, judged, evidence):
-    return scoped._activity_packet(
-        ledger, fresh, judged, evidence, plan_sha=cohort.PLAN_SHA
-    )
+    indexed, reviewed = _joined(fresh, judged)
+    eligible = {
+        eid
+        for eid, row in indexed.items()
+        if row["active"] and row["mechanically_eligible"]
+    }
+    if reviewed.keys() != eligible:
+        raise ValueError(
+            "Activity review requires the locked labels for every eligible fresh row"
+        )
+    rows = []
+    for row in sorted(indexed.values(), key=lambda r: r["slot"]):
+        label = reviewed.get(row["example_id"], {})
+        generated = row["response_status"] == "generated"
+        rows.append(
+            {
+                **{
+                    key: row[key]
+                    for key in (
+                        "example_id",
+                        "code",
+                        "slot",
+                        "format",
+                        "activity_id",
+                        "description",
+                        "activity_locators",
+                        "alternative_code",
+                        "distinguishing_fact",
+                        "contrast_locators",
+                        "batch_sha256",
+                        "response_status",
+                        "mechanically_eligible",
+                        "rejection_reasons",
+                    )
+                },
+                "description_sha256": _hash(row["description"].encode())
+                if generated
+                else None,
+                "review_id": label.get("review_id"),
+                "judgment_sha256": label.get("judgment_sha256"),
+                "outcome": label.get("outcome"),
+                "independent_exact": label.get("independent_exact", False),
+                "needs_second_review": label.get("needs_second_review", False),
+            }
+        )
+    return {
+        "plan_sha256": cohort.PLAN_SHA,
+        "design": ledger.design,
+        "request_sha256": ledger.request_digest,
+        "review_evidence": evidence,
+        "rows": rows,
+    }
 
 
 def activity_packet(ledger):
-    """Return exact rows and their frozen lineage for the independent activity auditor."""
+    """Return every fresh attempt and its frozen screen and label lineage for the independent activity auditor."""
     with ledger._current_cohort() as current:
         _, fresh, judged, evidence = _evidence(current)
         return _packet(current, fresh, judged, evidence)
@@ -98,13 +147,19 @@ def _actors(ledger):
 
 
 def _activity_contents(ledger, submission, packet):
-    return scoped._activity_contents(
+    metadata, files, decisions = scoped._activity_contents(
         ledger, submission, packet, actors=_actors(ledger), boundary_slot=25
     )
+    for row in packet["rows"]:
+        if decisions[row["example_id"]]["confirmed"] and (
+            row["response_status"] != "generated" or not row["description"].strip()
+        ):
+            raise ValueError("Activity confirmation requires a generated description")
+    return metadata, files, decisions
 
 
 def publish_activity(ledger, submission):
-    """Seal every exact row's independent, packet-bound work and boundary decision."""
+    """Seal every fresh attempt's independent, packet-bound work and boundary decision."""
     with ledger._current_cohort() as current, current._publication_lock():
         _, fresh, judged, evidence = _evidence(current)
         packet = _packet(current, fresh, judged, evidence)
@@ -258,7 +313,7 @@ def _selection(ledger, full, fresh, child, decisions, digest):
         ledger.prior_corpus,
         full,
         reviewed,
-        decisions,
+        {eid: decision for eid, decision in decisions.items() if eid in reviewed},
         digest,
         slots=cohort.approved_slots(),
     )
@@ -368,6 +423,10 @@ def build_selection(ledger):
 
 
 def _proposal_payloads(ledger, corpus, report):
+    if report["selection_pass"] is not True:
+        raise ValueError(
+            "Cannot export a comparison handoff with invalid selected rows"
+        )
     parquet = io.BytesIO()
     corpus.rechunk().write_parquet(parquet, row_group_size=16_384)
     files = {

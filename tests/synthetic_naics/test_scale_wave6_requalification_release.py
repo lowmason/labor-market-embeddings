@@ -40,6 +40,7 @@ def example(code, slot, *, fresh=False):
         "mechanically_eligible": True,
         "normalized_text": normalize(text),
         "response_status": "generated",
+        "rejection_reasons": [],
         "attempt": 1,
         "round": 1 if fresh else 3,
         "source_locators": ["source"],
@@ -193,6 +194,9 @@ def test_scoped_selection_changes_only_three_slots_and_holds_losses(change):
     assert bool(report["inactive_or_changed_selected_ids"]) == (
         change == "unrelated_collision"
     )
+    if change == "unrelated_collision":
+        with pytest.raises(ValueError, match="invalid selected"):
+            release._proposal_payloads(ledger, corpus, report)
     if change == "none":
         assert report["counts"]["admitted"] == 3
         assert len(report["activity_coverage"][cohort.HOGS]["incumbent"]) == 25
@@ -242,6 +246,7 @@ def test_cold_replay_checks_all_hashes_roles_and_pending_status():
     corpus = ledger.prior_corpus
     report = {
         "precomparison_pass": True,
+        "selection_pass": True,
         "decision": "pending_comparison",
         "activity_sha256": "3" * 64,
         "historical_wave_rates": {"6": {"passes": True}},
@@ -544,3 +549,99 @@ def test_fictional_cohort_review_to_repeatable_proposal(
         assert json.loads(proposal["report.json"])["decision"] == "pending_comparison"
     with cohort.verified_cohort(run) as cold:
         assert proposal == release.build_proposal(cold)
+
+
+@pytest.mark.parametrize("status", ["ambiguous", "ineligible", "generation_error"])
+def test_every_fresh_attempt_receives_activity_review_without_overriding_label_or_screen(
+    monkeypatch, status
+):
+    ledger, prior, fresh = fictional_selection()
+    target = fresh[1]
+    for row in fresh:
+        row["rejection_reasons"] = []
+    labels = [judgment(row) for row in fresh]
+    if status == "ambiguous":
+        labels[1].update(
+            assigned_code=None, outcome="broader_ambiguous", independent_exact=False
+        )
+    else:
+        labels.pop(1)
+        target.update(
+            active=False,
+            mechanically_eligible=False,
+            rejection_reasons=["census_exact_copy"],
+        )
+        if status == "generation_error":
+            target.update(
+                response_status="generation_error",
+                description=None,
+                rejection_reasons=["generation_error", "empty_text"],
+            )
+
+    judged = pl.DataFrame(labels, schema=JUDGED_SCHEMA)
+    packet = release._packet(ledger, pl.DataFrame(fresh), judged, {"label": "1" * 64})
+    assert [r["slot"] for r in packet["rows"]] == [16, 22, 25]
+    item = packet["rows"][1]
+    assert item["description_sha256"] == (
+        _hash(target["description"].encode()) if target["description"] else None
+    )
+    assert item["review_id"] == (
+        judgment(target)["review_id"] if status == "ambiguous" else None
+    )
+    assert item["judgment_sha256"] == ("1" * 64 if status == "ambiguous" else None)
+    assert item["outcome"] == ("broader_ambiguous" if status == "ambiguous" else None)
+    assert item["rejection_reasons"] == target["rejection_reasons"]
+    monkeypatch.setattr(release, "_actors", lambda _: {"primary"})
+    submission = {
+        "packet_sha256": _hash(_json(packet)),
+        "auditor_id": "separate-activity",
+        "decisions": [
+            {
+                **{
+                    k: r[k]
+                    for k in (
+                        "example_id",
+                        "activity_id",
+                        "description_sha256",
+                        "review_id",
+                    )
+                },
+                "confirmed": r["response_status"] == "generated",
+                "boundary_confirmed": r["slot"] == 25,
+                "rationale": "Reviewed the work or confirmed the explicit failure",
+                "boundary_rationale": "Reviewed the distinction"
+                if r["slot"] == 25
+                else "",
+            }
+            for r in packet["rows"]
+        ],
+    }
+    with pytest.raises(ValueError):
+        release._activity_contents(
+            ledger,
+            {**submission, "decisions": [submission["decisions"][i] for i in (0, 2)]},
+            packet,
+        )
+    if status == "generation_error":
+        invalid = deepcopy(submission)
+        invalid["decisions"][1]["confirmed"] = True
+        with pytest.raises(ValueError):
+            release._activity_contents(ledger, invalid, packet)
+    _, _, decisions = release._activity_contents(ledger, submission, packet)
+    corpus, report, _ = release._selection(
+        ledger,
+        pl.DataFrame(prior + fresh, infer_schema_length=None),
+        pl.DataFrame(fresh),
+        judged,
+        decisions,
+        "5" * 64,
+    )
+    assert report["decision"] == "hold"
+    assert report["counts"]["admitted"] == 2
+    assert target["example_id"] not in corpus["example_id"]
+    handoff = release._proposal_payloads(ledger, corpus, report)
+    exported = {
+        json.loads(line)["example_id"]
+        for line in handoff["candidates.jsonl"].splitlines()
+    }
+    assert exported == set(corpus["example_id"])
