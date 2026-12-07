@@ -750,3 +750,31 @@ The execution ledger is under `artifacts/synthetic-naics/scale-2022-wave8-execut
 A fresh process reproduced the assembly, held report, corpus, and isolated counts-only comparison byte for byte. It verified all 17,427 predecessor rows, the 2,410 Wave 8 additions, and the two authorized request directories. The executed adapter corrected how it carries the two scoped Plan 13 activity records and preserves Plan 4's cross-code duplicate rule. Two corrective contrast submissions were revised to cite the intended activity and the alternative code's definition before qualification. The original submissions remain in the operator evidence.
 
 At `d7ee0e6`, 687 project tests passed alongside a separate passing cold integration test for the signed predecessor. Ruff and Git whitespace checks passed.
+
+## Plan 14 Wave 8 requalification and initial Wave 9 export
+
+[Plan 14](plans/14-synthetic-naics-2022-wave-8-requalification.md) reproduced the held Wave 8 assembly, release and counts-only Census comparison before requalification. The held comparison had one exact validation match, three exact test matches and one test near duplicate in the augmented arm. The isolated comparator excluded four synthetic descriptions in a single pass. The resulting 19,833-row corpus spans 800 codes and preserves all 17,427 Plan 13 descriptions field for field, including the two protected `623990` witnesses. The historical attempt ledger still has 21,637 entries.
+
+The survivor requalification passed all 100 Wave 8 activity decisions, including 44 cited scope exceptions, and preserved the evidence for 12 resolved recurring code pairs. There were zero semantic and fixed-rate failures. The corpus is `partial` with 167 opened quota gaps and 5,300 unopened slots. Fitting remains `out_of_scope`.
+
+| Comparison arm | Held-out role | Role rows | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+An independent process rebuilt the held input, repeated the mixed exclusion and final Census comparison, and verified the survivor assembly, report and all replay-bound artifacts byte for byte. A separate source auditor independently verified the frozen Wave 9 design for 100 codes, 197 activities, three cited scope exceptions and 300 contrasts. Design authors revised the contrasts and activity descriptions flagged in that audit before the design was approved. The dispatcher independently pins the replay and design-audit approvals.
+
+The continuation ledger is under `artifacts/synthetic-naics/scale-2022-wave8-requalification/`. Its sealed `wave9-initial/` export contains 100 manifest-ordered batches and 2,500 requests, with 800 short, 900 compact, 500 owner-style and 300 close-code descriptions requested. A separate dispatcher process reopened the same receipt and verified all 103 payload digests. Plan 14 reached initial request export. No Wave 9 responses were generated.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Qualification receipt | `4433c4b501ec0d2a230a9b64c8ddb918fa17ecd1931e17e1ecbacb3fd2ca6d6e` |
+| Final counts-only Census comparison | `bb801027b121c709dc3c7d9bf474275f5425a177e4573d63e948a710b005c170` |
+| Independent replay approval | `dc97bcacb73b822a68814f9c7224c81c3e3bef0804ef5e806ffbcfa11657dcc2` |
+| Scoped pass receipt | `9491d1b17a19ffcb4b971567e4309d8f7989f0921c02cbf4c09a0f0a52b53255` |
+| Wave 9 design audit | `753fe7481ab60a7691a556234814ae7a2119bc0e36f372e3ae091d745fbda6eb` |
+| Wave 9 initial receipt | `df2725016fca93ec4673fd63d1a71897119734feb5761db29d1e8771870d095c` |
+
+The 756-test project run, separate cold integration test, two whole-change reviews, Ruff and Git whitespace checks passed before the live export. The final review added a regression for stale qualification retries after a sealed export so those retries cannot invalidate an otherwise verified reopen.
