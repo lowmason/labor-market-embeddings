@@ -546,6 +546,10 @@ def _current_selection(ledger):
 
 def publish_local(ledger, *, report=False, comparison_path: Path | None = None) -> Path:
     """Rebuild from verified inputs under the publication lock, then freeze or report."""
+    if not getattr(ledger, "allow_local_publication", True):
+        raise ValueError(
+            "Wave 5 assembly and release require a separate comparison checkpoint"
+        )
     with ledger._publication_lock():
         corpus, summaries, metadata, diagnostics, blockers = _current_selection(ledger)
         query = candidate_bytes(corpus)

@@ -326,6 +326,69 @@ def test_pure_wave_accepts_original_screen_and_rejects_changed_description():
         qualify(rs, js, [audit(CODES[0], js)])
 
 
+@pytest.mark.parametrize(
+    "earlier_wave", [True, False], ids=["prior-code", "skipped-round"]
+)
+def test_bounded_wave5_stops_when_pending_code_cannot_be_dispatched(earlier_wave):
+    from types import SimpleNamespace
+
+    before, before_reviews = rows(wave=4)
+    current, current_reviews = rows(wave=5)
+    old_code = before[0]["code"]
+    current_code = current[0]["code"]
+    target = old_code if earlier_wave else current_code
+    screened = before + current
+    judged = before_reviews + current_reviews
+    codes = [old_code, current_code]
+    if not earlier_wave:
+        repair_code = "110003"
+        codes.append(repair_code)
+        for row, review in zip(current[:2], current_reviews[:2], strict=True):
+            identifier = "replacement-" + row["example_id"]
+            description = "Replacement " + row["description"]
+            screened.append(
+                {
+                    **row,
+                    "code": repair_code,
+                    "round": 3,
+                    "example_id": identifier,
+                    "description": description,
+                    "normalized_text": description,
+                    "initial_eligible": False,
+                }
+            )
+            judged.append(
+                {
+                    **review,
+                    "example_id": identifier,
+                    "review_id": "review-" + identifier,
+                    "assigned_code": repair_code,
+                    "description_sha256": _hash(description.encode()),
+                }
+            )
+    audits = [
+        {**audit(code, judged), "diversity_verified": code != target} for code in codes
+    ]
+    opening = SimpleNamespace(
+        bounded_wave=5,
+        historical_wave_rates={"4": {"passes": True}},
+        fresh_reviews=set(),
+        check_coverage=lambda code, coverage, selected: None,
+    )
+    summary, _ = _wave_evidence(
+        pl.DataFrame(screened),
+        pl.DataFrame(judged),
+        pl.DataFrame(audits),
+        wave=5,
+        opening=opening,
+    )
+    assert summary["decision"] == "stop"
+    assert summary["pending_semantic_codes"] == [target]
+    assert summary["exhausted_semantic_codes"] == []
+    assert summary["deferred_semantic_codes"] == ([target] if earlier_wave else [])
+    assert summary["unrepairable_semantic_codes"] == ([] if earlier_wave else [target])
+
+
 def test_confusion_repair_requires_both_directions_and_reopens_on_later_distinct_miss():
     rs, js = rows(wave=1)
     rs2, js2 = rows(wave=2)

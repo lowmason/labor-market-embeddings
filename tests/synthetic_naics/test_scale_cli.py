@@ -484,7 +484,13 @@ def test_standard_requests_refuses_unbound_wave3_qualification(tmp_path):
     assert not (root / "requests").exists()
 
 
-def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys):  # noqa: F811
+@pytest.mark.parametrize("forgery", ["response", "screen"])
+def test_wave4_pass_continues_from_frozen_wave5_initial(
+    run,  # noqa: F811
+    monkeypatch,
+    capsys,
+    forgery,
+):
     """Build a fictional checkpoint and consume it at the ordinary dispatch boundary."""
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import contextmanager
@@ -499,6 +505,10 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
     from labor_market_embeddings.synthetic_naics import scale_release as release
     from labor_market_embeddings.synthetic_naics import scale_resume as resume
     from labor_market_embeddings.synthetic_naics import scale_wave4 as w4
+    from labor_market_embeddings.synthetic_naics.scale_review import (
+        JUDGED_SCHEMA,
+        read_review_history,
+    )
 
     artifact = run.root / "scale-2022-wave4-requalification"
     child = artifact / "cohort"
@@ -517,6 +527,16 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
         {"code": [old, *reversed(CODES)], "wave": [4, 5, 5], "sector_code": ["11"] * 3}
     )
     run.manifest = manifest
+    run.references = run.references.vstack(
+        pl.DataFrame(
+            {
+                "code": [old],
+                "text": ["Old definition"],
+                "kind": ["definition"],
+                "locator": [old],
+            }
+        )
+    )
     design = run._design(5, {CODES[0]: plan(*CODES), CODES[1]: plan(*reversed(CODES))})
     design_digest = save("operator/wave5-design.json", design)
     audit_digest = save(
@@ -526,7 +546,88 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
     monkeypatch.setattr(resume, "WAVE5_DESIGN_SHA256", design_digest, raising=False)
     monkeypatch.setattr(resume, "WAVE5_AUDIT_SHA256", audit_digest, raising=False)
     corpus = pl.DataFrame([example(old, 1), example(old, 2)])
-    history = SimpleNamespace(qualifications=[wave_summary([old])])
+    summary = wave_summary([old])
+    summary.update(
+        dispatch="w004-requalified",
+        wave=4,
+        sequence=4,
+        wave_rates={str(wave): {"passes": True} for wave in range(1, 5)},
+        repairs=[],
+        exhausted_semantic_codes=[],
+    )
+    old_batch = f"w004-r1-initial.{old}"
+    historical_config = {"worker_id": "historical generator"}
+    old_response = save(
+        f"cohort/responses/{old_batch}/receipt.json",
+        {"batch_id": old_batch, "generation_config": historical_config},
+    )
+    old_request = "e" * 64
+    selected = [example(old, 1), example(old, 2)]
+    retired = {**example(old, 3), "description": f"Output for {CODES[0]} part 1"}
+    historical = pl.DataFrame([*selected, retired]).with_columns(
+        pl.lit(4).alias("wave"),
+        pl.lit(1).alias("round"),
+        pl.lit("initial").alias("tranche"),
+        pl.lit("11").alias("sector_code"),
+        pl.lit("parent").alias("origin"),
+        pl.lit(True).alias("active"),
+        pl.lit("generated").alias("response_status"),
+        pl.lit(old_request).alias("request_sha256"),
+        pl.lit(old_batch).alias("batch_id"),
+        pl.lit(old_response).alias("batch_sha256"),
+        pl.lit(json.dumps(historical_config)).alias("generation_config"),
+    )
+    old_judged = pl.DataFrame(
+        [
+            {
+                "example_id": row["example_id"],
+                "review_id": "review-" + row["example_id"],
+                "assigned_code": old,
+                "outcome": "exact",
+                "description_sha256": _hash(row["description"].encode()),
+                "judgment_sha256": "f" * 64,
+                "needs_second_review": False,
+                "sequence": 4,
+            }
+            for row in selected
+        ],
+        schema=JUDGED_SCHEMA,
+    )
+    old_check = {
+        "code": old,
+        "auditor_id": "historical auditor",
+        "independent_of_generation": True,
+        "confirmed_activity_ids": ["a", "b"],
+        "review_ids": old_judged["review_id"].to_list(),
+        "rejected_review_ids": [],
+        "boundary_review_ids": [],
+        "scope_exception": None,
+        "rationale": "historical coverage",
+        "diversity_verified": True,
+        "corrective_contrasts": [],
+    }
+    history = resume.ReviewHistory(
+        judged=old_judged,
+        activities=pl.DataFrame([old_check]),
+        qualifications=[summary],
+        sequences={"w004-requalified": 4},
+        original_eligible=set(old_judged["example_id"]),
+    )
+    run.opening = SimpleNamespace(
+        plans={},
+        original_request=None,
+        sequence=3,
+        spent=set(),
+        fresh_reviews=set(),
+        request_order={old_request: (4, 3)},
+        source_roots={},
+        check_coverage=lambda code, coverage, selected: None,
+    )
+    monkeypatch.setattr(
+        run,
+        "read_requests",
+        lambda wave, round_no: ({old: plan(old, CODES[0])}, None),
+    )
     score = {"precomparison_pass": True, "activity_pass": True, "confusion_pass": True}
     selection_gate = score.copy()
     wire = release.candidate_bytes(corpus)
@@ -545,7 +646,7 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
         "schema_version": 1,
     }
     proposed = save("operator/census/proposed-receipt.json", proposal)
-    historical = save("operator/census/held-replay.json", {"fixture": "held"})
+    held = save("operator/census/held-replay.json", {"fixture": "held"})
     exclusion = {"proposed": {"survivor_count": 2}}
     exclusion_bytes = _json(exclusion)
     for stage in ("isolated-first", "isolated-replay"):
@@ -559,11 +660,15 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
         root=child,
         parent=run,
         verify_progress=lambda: None,
+        read_full_screen=lambda: historical,
+        _names=lambda stage: [old_batch] if stage == "responses" else [],
+        design={},
+        parent_history=resume.ReviewHistory(),
         policy={
             "parent": {
                 "stop_sha256": "fixture-stop",
                 "checkpoint_sha256": "fixture-held",
-                "checkpoint_files": {"comparison.json": historical},
+                "checkpoint_files": {"comparison.json": held},
             }
         },
         manifest=manifest,
@@ -590,7 +695,7 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
         "parent_stop_sha256": "fixture-stop",
         "parent_checkpoint_sha256": "fixture-held",
         "cohort_qualification_sha256": qual,
-        "historical_comparison_sha256": historical,
+        "historical_comparison_sha256": held,
         "proposal_assembly_sha256": proposed,
         "proposal_candidate_sha256": _hash(wire),
         "candidate_sha256": _hash(wire),
@@ -769,23 +874,175 @@ def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys
 
     with pytest.raises(ValueError):
         ledger.read_batch(batch.replace("w005", "w006"))
-    with pytest.raises(ValueError):
-        ledger.ingest(batch, b"", "fiction", {})
-    assert not (output / "responses").exists()
-
-    def unexpected_publication_lock(_):
-        pytest.fail("Unsupported writes must fail before acquiring the writer lock")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            scale_ledger.ScaleLedger, "_publication_lock", unexpected_publication_lock
+    frozen = (output / attempt / "receipt.json").read_bytes()
+    for code in CODES:
+        name = f"w005-r1-initial.{code}"
+        rows, _, digest = ledger.read_batch(name)
+        committed = ledger.ingest(
+            name, response(rows).write_ndjson().encode(), "fiction", {"worker_id": "g"}
         )
-        with pytest.raises(ValueError, match="request export only"):
+        assert committed["parents"] == {attempt: digest}
+    assert (output / attempt / "receipt.json").read_bytes() == frozen
+    if forgery == "response":
+        node = output / "responses" / batch
+        filename = "candidates.jsonl"
+    else:
+        ledger.screen(5, 1, "initial")
+        node = output / "screens" / "w005-r1-initial"
+        filename = "screened.jsonl"
+    original_payload = (node / filename).read_bytes()
+    original_receipt = (node / "receipt.json").read_bytes()
+    rows = [json.loads(line) for line in original_payload.splitlines()]
+    changed = next(row for row in rows if row["code"] == CODES[0] and row["slot"] == 2)
+    changed["description"] = (
+        "A fabricated description absent from the original response"
+    )
+    raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    forged_receipt = json.loads(original_receipt)
+    forged_receipt["files"][filename] = _hash(raw)
+    (node / filename).write_bytes(raw)
+    (node / "receipt.json").write_bytes(_json(forged_receipt))
+    try:
+        with pytest.raises(ValueError, match="differs from verified"):
             ledger.screen(5, 1, "initial")
-        with pytest.raises(ValueError, match="request export only"):
-            release.publish_local(ledger)
-    assert not (output / "screens").exists()
+    finally:
+        (node / filename).write_bytes(original_payload)
+        (node / "receipt.json").write_bytes(original_receipt)
+
+    with resume.verified_wave4_dispatch(output) as current:
+        for report in (False, True):
+            with pytest.raises(ValueError, match="separate comparison checkpoint"):
+                release.publish_local(current, report=report)
     assert not (output / "assemblies").exists()
+    assert not (output / "releases").exists()
+
+    def review_tranche(round_no, tranche, *, repair_required):
+        stage_args = [
+            *args,
+            "--wave",
+            "5",
+            "--round",
+            str(round_no),
+            "--tranche",
+            tranche,
+        ]
+        name = f"w005-r{round_no}-{tranche}"
+        scale_cli.main(["screen", *stage_args])
+        scale_cli.main(["review", *stage_args])
+        for phase in ("primary", "secondary"):
+            packet = output / f"review-{phase}" / name / "packet.jsonl"
+            decisions = []
+            for line in packet.read_text().splitlines():
+                row = json.loads(line)
+                description = row["description"]
+                code = next(code for code in CODES if code in description)
+                decisions.append(
+                    {
+                        "review_id": row["review_id"],
+                        "review_pass": phase,
+                        "reviewer_id": "team-" + phase,
+                        "assigned_code": code,
+                        "rationale": "fictional judgment",
+                        "reference_locator": code,
+                        "description_sha256": _hash(description.encode()),
+                    }
+                )
+            judgments = output / f"judgments-{phase}.jsonl"
+            judgments.write_text("".join(json.dumps(d) + "\n" for d in decisions))
+            scale_cli.main(
+                [
+                    "lock-pass",
+                    *stage_args,
+                    "--pass",
+                    phase,
+                    "--judgments",
+                    str(judgments),
+                ]
+            )
+        scale_cli.main(["qualify", *stage_args])
+        resolutions = output / "resolutions.jsonl"
+        resolutions.write_bytes(b"")
+        qualify = ["qualify", *stage_args, "--resolutions", str(resolutions)]
+        scale_cli.main(qualify)
+        cards = json.loads(
+            (output / "review-labels" / name / "audit.json").read_bytes()
+        )
+        checks = [
+            {
+                **old_check,
+                "code": code,
+                "auditor_id": "fixture activity auditor",
+                "confirmed_activity_ids": sorted(
+                    {row["activity_id"] for row in card["rows"]}
+                ),
+                "review_ids": sorted(row["review_id"] for row in card["rows"]),
+                "diversity_verified": not (repair_required and code == CODES[0]),
+            }
+            for code, card in cards.items()
+        ]
+        activities = output / "activities.jsonl"
+        activities.write_text("".join(json.dumps(c) + "\n" for c in checks))
+        scale_cli.main([*qualify, "--activities", str(activities)])
+        with resume.verified_wave4_dispatch(output) as current:
+            return read_review_history(current, require_latest=True).qualifications[-1]
+
+    with pytest.raises(ValueError):
+        ledger.requests(5, 2, "repair", design)
+    first = review_tranche(1, "initial", repair_required=True)
+    screened, _ = ledger.read_screen(5, 1)
+    collision = screened.filter(pl.col("description") == retired["description"])
+    assert collision.height == 2
+    assert set(collision["active"]) == {False}
+    assert all(
+        "cross_code_collision" in reasons for reasons in collision["rejection_reasons"]
+    )
+    assert screened.filter(pl.col("wave") == 4).height == 3
+    assert first["decision"] == "needs_repair"
+    assert first["first_round"]["attempted"] == 50
+    assert first["first_round"]["eligible"] == 49
+    assert {
+        wave: first["wave_rates"][wave] for wave in summary["wave_rates"]
+    } == summary["wave_rates"]
+
+    review_path = output / "qualifications" / "w005-r1-initial" / "summary.json"
+    with resume.verified_wave4_dispatch(output) as current:
+        current.requests(5, 2, "repair", design)
+        current.read_requests(5, 2, "repair")
+        moved = review_path.with_suffix(".original")
+        review_path.rename(moved)
+        review_path.symlink_to(moved)
+        try:
+            with pytest.raises(ValueError, match="outside its expected location"):
+                current.requests(5, 2, "repair", design)
+            with pytest.raises(ValueError, match="outside its expected location"):
+                current.read_requests(5, 2, "repair")
+        finally:
+            review_path.unlink()
+            moved.rename(review_path)
+
+    for round_no in (2, 3):
+        repair = ledger.requests(5, round_no, "repair", design)
+        previous = "w005-r1-initial" if round_no == 2 else "w005-r2-repair"
+        assert set(repair["parents"]) == {attempt, f"screens/{previous}"}
+        assert repair["review_evidence"][f"qualifications/{previous}/receipt.json"]
+        assert ledger.requests(5, round_no, "repair", design) == repair
+        for repair_batch, code in repair["batches"].items():
+            rows, _, _ = ledger.read_batch(repair_batch)
+            raw = response(rows).with_columns(
+                pl.concat_str(
+                    pl.lit(f"New replacement {code} round {round_no} slot "),
+                    pl.col("description"),
+                ).alias("description")
+            )
+            ledger.ingest(
+                repair_batch, raw.write_ndjson().encode(), "fiction", {"worker_id": "g"}
+            )
+        result = review_tranche(round_no, "repair", repair_required=(round_no == 2))
+        assert result["decision"] == ("needs_repair" if round_no == 2 else "pass")
+        assert result["wave_rates"] == first["wave_rates"]
+    with pytest.raises(ValueError):
+        ledger.requests(6, 1, "initial", design)
+    assert (output / attempt / "receipt.json").read_bytes() == frozen
 
     from shutil import copyfile
 

@@ -731,6 +731,21 @@ class ScaleLedger:
 
     def ingest(self, batch_id, raw, model_version, settings):
         request, key, digest = self.read_batch(batch_id)
+        metadata, files = self._response_contents(
+            batch_id, raw, model_version, settings, request, key, digest
+        )
+        response_key = f"responses/{batch_id}"
+        # An existing response is immutable. Replay verifies it without acquiring a writer lock.
+        if (self.root / response_key).is_dir():
+            return self._publish_node(response_key, metadata, files)
+        with self._publication_lock():
+            _generator_ids(settings)
+            return self._publish_node(response_key, metadata, files)
+
+    @staticmethod
+    def _response_contents(
+        batch_id, raw, model_version, settings, request, request_key, request_digest
+    ):
         candidates = import_responses(
             request,
             _ndjson(raw),
@@ -743,7 +758,6 @@ class ScaleLedger:
             "responses.jsonl": raw,
             "candidates.jsonl": _dump(candidates.drop("prompt")),
         }
-        response_key = f"responses/{batch_id}"
         metadata = {
             "batch_id": batch_id,
             "model_version": model_version,
@@ -752,14 +766,9 @@ class ScaleLedger:
             "generated": candidates.filter(
                 pl.col("response_status") == "generated"
             ).height,
-            "parents": {key: digest},
+            "parents": {request_key: request_digest},
         }
-        # An existing response is immutable. Replay verifies it without acquiring a writer lock.
-        if (self.root / response_key).is_dir():
-            return self._publish_node(response_key, metadata, files)
-        with self._publication_lock():
-            _generator_ids(settings)
-            return self._publish_node(response_key, metadata, files)
+        return metadata, files
 
     def _response_frames(self, request_key, request, req_digest, seen):
         parents, frames = {}, []
@@ -802,65 +811,86 @@ class ScaleLedger:
             if (self.root / key).exists():
                 return self._verify(key)[0]
             latest, seen = self._history()
-            request_key = f"requests/{name}"
-            request, req_digest = self._verify(request_key, seen=seen)
-            state = self._state(latest)
-            evidence = dict(state.evidence)
-            if (
-                latest
-                and (require_prior_qualification or self.opening)
-                and f"qualifications/{latest[1]}/receipt.json" not in evidence
-            ):
-                raise ValueError(
-                    f"Complete qualification for {latest[1]} before screening {name}"
-                )
-            parents = {request_key: req_digest}
-            frames = []
-            if latest:
-                previous_key = f"screens/{latest[1]}"
-                parents[previous_key] = latest[3]
-                previous = _ndjson(
-                    _verified(
-                        self.root / previous_key,
-                        "screened.jsonl",
-                        latest[2]["files"]["screened.jsonl"],
-                    )
-                )
-                frames.append(previous)
-            response_parents, attempted = self._response_frames(
-                request_key, request, req_digest, seen
+            metadata, files = self._screen_contents(
+                name,
+                wave,
+                round_no,
+                tranche,
+                latest,
+                seen,
+                require_prior_qualification=require_prior_qualification,
             )
-            parents.update(response_parents)
-            frames.extend(attempted)
-            if self.opening and not latest:
-                frames.insert(0, self.opening.screen)
-            history = self.screen_candidates(frames, state.confirmed_ids)
+            return self._publish_node(key, metadata, files)
 
-            current = history.filter(
-                (pl.col("wave") == wave)
-                & (pl.col("round") == round_no)
-                & (pl.col("tranche") == tranche)
+    def _screen_contents(
+        self,
+        name,
+        wave,
+        round_no,
+        tranche,
+        latest,
+        seen,
+        *,
+        require_prior_qualification,
+    ):
+        request_key = f"requests/{name}"
+        request, req_digest = self._verify(request_key, seen=seen)
+        state = self._state(latest)
+        evidence = dict(state.evidence)
+        if (
+            latest
+            and (require_prior_qualification or self.opening)
+            and f"qualifications/{latest[1]}/receipt.json" not in evidence
+        ):
+            raise ValueError(
+                f"Complete qualification for {latest[1]} before screening {name}"
             )
-            counts, reasons = _counts(history)
-            return self._publish_node(
-                key,
-                {
-                    "wave": wave,
-                    "round": round_no,
-                    "tranche": tranche,
-                    "sequence": latest[0] + 1
-                    if latest
-                    else (self.opening.sequence + 1 if self.opening else 1),
-                    "previous_screen": latest[1] if latest else None,
-                    "parents": parents,
-                    "review_evidence": evidence,
-                    "first_round": _first_round(current) if round_no == 1 else None,
-                    "counts": counts,
-                    "reasons": reasons,
-                    "deficits": _deficits(history, self.config["format_quotas"]),
-                },
-                {"screened.jsonl": _dump(history)},
+        parents = {request_key: req_digest}
+        frames = []
+        if latest:
+            previous_key = f"screens/{latest[1]}"
+            parents[previous_key] = latest[3]
+            previous = _ndjson(
+                _verified(
+                    self.root / previous_key,
+                    "screened.jsonl",
+                    latest[2]["files"]["screened.jsonl"],
+                )
             )
+            frames.append(previous)
+        response_parents, attempted = self._response_frames(
+            request_key, request, req_digest, seen
+        )
+        parents.update(response_parents)
+        frames.extend(attempted)
+        if self.opening and not latest:
+            frames.insert(0, self.opening.screen)
+        history = self.screen_candidates(frames, state.confirmed_ids)
+
+        current = history.filter(
+            (pl.col("wave") == wave)
+            & (pl.col("round") == round_no)
+            & (pl.col("tranche") == tranche)
+        )
+        counts, reasons = _counts(history)
+        return (
+            {
+                "wave": wave,
+                "round": round_no,
+                "tranche": tranche,
+                "sequence": latest[0] + 1
+                if latest
+                else (self.opening.sequence + 1 if self.opening else 1),
+                "previous_screen": latest[1] if latest else None,
+                "parents": parents,
+                "review_evidence": evidence,
+                "first_round": _first_round(current) if round_no == 1 else None,
+                "counts": counts,
+                "reasons": reasons,
+                "deficits": _deficits(history, self.config["format_quotas"]),
+            },
+            {"screened.jsonl": _dump(history)},
+        )
 
 
 def _first_round(frame):

@@ -318,12 +318,15 @@ def _wave_evidence(screened, judged, activities, *, wave, opening=None):
         for eid, r in indexed.items()
     ):
         raise ValueError("Missing eligible primary judgment")
+    historical_rates = getattr(opening, "historical_wave_rates", {})
     rows_by_wave = defaultdict(list)
     codes = set()
     rounds = defaultdict(int)
     exact = defaultdict(dict)
     for eid, r in indexed.items():
-        if opening is None or r.get("origin") not in {"fresh", "wave3_fresh"}:
+        if str(r["wave"]) not in historical_rates and (
+            opening is None or r.get("origin") not in {"fresh", "wave3_fresh"}
+        ):
             rows_by_wave[r["wave"]].append(r)
         codes.add(r["code"])
         rounds[r["code"]] = max(rounds[r["code"]], r["round"])
@@ -337,7 +340,11 @@ def _wave_evidence(screened, judged, activities, *, wave, opening=None):
     if wave not in rows_by_wave:
         raise ValueError("Wave absent from screen")
     rates = {
-        str(w): _original_rates(rs, reviewed) for w, rs in sorted(rows_by_wave.items())
+        **historical_rates,
+        **{
+            str(w): _original_rates(rs, reviewed)
+            for w, rs in sorted(rows_by_wave.items())
+        },
     }
     checks = {a["code"]: a for a in activities.iter_rows(named=True)}
     if set(checks) != codes or len(checks) != activities.height:
@@ -412,8 +419,21 @@ def _wave_evidence(screened, judged, activities, *, wave, opening=None):
     exhausted = sorted(c for c in pending if rounds[c] >= 3)
     required = {(r["code"], r["slot"]) for r in indexed.values() if r["round"] == 1}
     failed = [w for w, r in rates.items() if not r["passes"]]
-    decision = "stop" if failed or exhausted else "needs_repair" if pending else "pass"
+    blocked = {}
+    if wave == getattr(opening, "bounded_wave", None):
+        current_codes = {row["code"] for row in rows_by_wave[wave]}
+        current_round = max(rounds[code] for code in current_codes)
+        # A replacement can only target a code screened in the preceding tranche.
+        blocked = {
+            "deferred_semantic_codes": sorted(pending - current_codes - set(exhausted)),
+            "unrepairable_semantic_codes": sorted(
+                code for code in pending & current_codes if rounds[code] < current_round
+            ),
+        }
+    stop = failed or exhausted or any(blocked.values())
+    decision = "stop" if stop else "needs_repair" if pending else "pass"
     return {
+        **blocked,
         "wave": wave,
         "decision": decision,
         "first_round": rates[str(wave)],
@@ -765,9 +785,12 @@ def review_state(ledger, latest):
     start = ledger.opening.sequence if ledger.opening else 0
     for qualification in history.qualifications[start:]:
         stopped_waves.update(int(w) for w in qualification["failed_rate_waves"])
-        stopped_waves.update(
-            code_waves[c] for c in qualification["exhausted_semantic_codes"]
-        )
+        for category in (
+            "exhausted_semantic_codes",
+            "deferred_semantic_codes",
+            "unrepairable_semantic_codes",
+        ):
+            stopped_waves.update(code_waves[c] for c in qualification.get(category, ()))
     first_stopped_wave = min(stopped_waves, default=None)
     released = 1
     repairs = ()

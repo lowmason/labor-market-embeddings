@@ -19,6 +19,8 @@ from .scale_ledger import (
     ReviewState,
     ScaleLedger,
     _dispatch,
+    _generator_ids,
+    _ndjson,
     screen_snapshot,
 )
 from .scale_requalification import (
@@ -409,6 +411,25 @@ class Wave3Opening(Opening):
             )
 
 
+def _verify_locked_review(ledger, name, qualification_digest):
+    # The canonical repair receipt pins the qualification and its entire review DAG.
+    # Check all live payloads even when the expensive request rendering is cached.
+    pending = [("qualifications", qualification_digest)]
+    checked = set()
+    while pending:
+        stage, digest = pending.pop()
+        if (stage, digest) in checked:
+            continue
+        relative = Path(stage) / name
+        record = json.loads(
+            _owned_bytes(ledger.root, relative / "receipt.json", digest)
+        )
+        for filename, checksum in record["files"].items():
+            _owned_bytes(ledger.root, relative / filename, checksum)
+        pending.extend(record["parents"].items())
+        checked.add((stage, digest))
+
+
 class Wave3Dispatch(ScaleLedger):
     """Consume a current, replayed pass at the ordinary request boundary."""
 
@@ -528,29 +549,14 @@ class Wave3Dispatch(ScaleLedger):
             receipt, digest = super()._verify(key, canonical, seen=seen)
             if round_no > 1:
                 previous = WAVE4_TRANCHES[round_no - 2]
-                self._verify_locked_review(
+                _verify_locked_review(
+                    self,
                     previous,
                     receipt["review_evidence"][
                         f"qualifications/{previous}/receipt.json"
                     ],
                 )
             return receipt, digest
-
-    def _verify_locked_review(self, name, qualification_digest):
-        # The canonical repair receipt pins the qualification and its entire review DAG.
-        # Check all live payloads even when the expensive request rendering is cached.
-        pending = [("qualifications", qualification_digest)]
-        checked = set()
-        while pending:
-            stage, digest = pending.pop()
-            if (stage, digest) in checked:
-                continue
-            directory = _owned_path(self.root, Path(stage) / name)
-            record = json.loads(_verified(directory, "receipt.json", digest))
-            for filename, checksum in record["files"].items():
-                _verified(directory, filename, checksum)
-            pending.extend(record["parents"].items())
-            checked.add((stage, digest))
 
     def _request_contents(
         self, name, wave, round_no, tranche, cohort, slots, parents, state
@@ -672,7 +678,8 @@ WAVE4_REPLAY_SHA256 = "242e7ef5d0b24561a9a300b2123eb562f925f5ed9d6ed39be0a5b352b
 WAVE5_DESIGN_SHA256 = "a6b5bd243195abad5c75b45103ebd75857909cd6abe2b1fd29d0f53b69f42937"
 WAVE5_AUDIT_SHA256 = "afa211e73b994a488b81822b4b21615e594798120d688878e0190e410c218e76"
 WAVE4_PROOF = "opening/w004-requalified/receipt.json"
-WAVE5_REQUEST = "requests/w005-r1-initial"
+WAVE5_TRANCHES = ("w005-r1-initial", "w005-r2-repair", "w005-r3-repair")
+WAVE5_REQUEST = f"requests/{WAVE5_TRANCHES[0]}"
 _WAVE4_DISPATCH = ContextVar("wave4_dispatch", default=None)
 
 
@@ -816,6 +823,7 @@ def _verify_wave4_selection(ledger, payload):
         raise ValueError(
             "Wave 4 selection, witnesses or comparison do not support dispatch"
         )
+    return corpus, report, history
 
 
 @contextmanager
@@ -841,8 +849,8 @@ def _wave4_sources(run):
         try:
             fcntl.flock(fd, fcntl.LOCK_SH)
             ledger.verify_progress()
-            _verify_wave4_selection(ledger, payload)
-            yield ledger, design, payload["receipt.json"]
+            selection = _verify_wave4_selection(ledger, payload)
+            yield ledger, design, payload["receipt.json"], selection
         finally:
             os.close(fd)
 
@@ -850,7 +858,7 @@ def _wave4_sources(run):
 def prepare_wave4_dispatch(run):
     binding = _wave4_binding(run)
     _check_output_paths(run)
-    with _wave4_sources(run) as (_, _, receipt):
+    with _wave4_sources(run) as (_, _, receipt, _):
         if run.exists() and not (run / "receipt.json").is_file():
             raise ValueError("Dispatch directory exists without its bound receipt")
         with TemporaryDirectory(dir=run.parent) as temp:
@@ -862,12 +870,102 @@ def prepare_wave4_dispatch(run):
             _publish(stage, run)
 
 
+class Wave4Opening(Opening):
+    """Carry the final Wave 4 selection and the complete verified attempt history."""
+
+    wave = 4
+    bounded_wave = 5
+
+    def __init__(self, source, selection):
+        corpus, self.report, history = selection
+        parent = source.parent
+        self.prior_opening = parent.opening
+        self.history = deepcopy(history)
+        self.history.evidence = [(WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256)]
+        last = self.history.qualifications[-1]
+        self.sequence = self.history.sequences["w004-requalified"]
+        if (
+            last["decision"] != "pass"
+            or last["sequence"] != self.sequence
+            or set(last["wave_rates"]) != {"1", "2", "3", "4"}
+        ):
+            raise ValueError("Missing cumulative wave 4 passing history")
+        self.historical_wave_rates = last["wave_rates"]
+        self.screen = source.read_full_screen()
+        self.incumbents = set(corpus["example_id"])
+        self.retired = set(self.screen["example_id"]) - self.incumbents
+        self.screen = self.screen.with_columns(
+            (pl.col("active") & pl.col("example_id").is_in(self.incumbents)).alias(
+                "active"
+            )
+        )
+        self.plans = {
+            **self.prior_opening.plans,
+            **parent.read_requests(4, 1)[0],
+            **source.design,
+        }
+        self.original_request = self.prior_opening.original_request
+        self.spent = self.prior_opening.spent.copy()
+        self.fresh_reviews = self.prior_opening.fresh_reviews | set(
+            history.judged.filter(
+                pl.col("example_id").is_in(
+                    self.screen.filter(pl.col("origin") == "wave4_fresh")[
+                        "example_id"
+                    ].to_list()
+                )
+            )["review_id"]
+        )
+        self.request_order = self.prior_opening.request_order.copy()
+        self.source_roots = self.prior_opening.source_roots.copy()
+        parent_history = source.parent_history
+        evidence_order = {
+            digest: parent_history.sequences[Path(path).parent.name]
+            for path, digest in parent_history.evidence
+        }
+        for ledger in (parent, source):
+            for name in ledger._names("requests"):
+                request, digest = ledger._verify(f"requests/{name}")
+                self.spent.update(
+                    (request["round"], code) for code in request["batches"].values()
+                )
+                self.request_order[digest] = (
+                    parent_history.sequences[name]
+                    if ledger is parent
+                    else self.sequence,
+                    max(
+                        (
+                            evidence_order[sha]
+                            for sha in request["review_evidence"].values()
+                            if sha in evidence_order
+                        ),
+                        default=self.prior_opening.sequence
+                        if ledger is parent
+                        else self.sequence - 1,
+                    ),
+                )
+            for name in ledger._names("responses"):
+                raw = _owned_path(
+                    ledger.root, f"responses/{name}/receipt.json"
+                ).read_bytes()
+                self.source_roots[_hash(raw)] = ledger.root
+
+    def check_coverage(self, code, coverage, selected):
+        from .scale_wave4 import TARGET
+
+        self.prior_opening.check_coverage(code, coverage, selected)
+        if code == TARGET:
+            counts = Counter(row["activity_id"] for row in selected)
+            coverage["passes"] &= not coverage["scope_exception"] and all(
+                counts[a] >= 2 for a in self.plans[code]["activities"]
+            )
+
+
 class Wave4Dispatch(ScaleLedger):
-    """Export the first wave 5 tranche from the frozen wave 4 qualification."""
+    """Continue the approved Wave 5 design from the frozen Wave 4 pass."""
 
-    _EXPORT_ONLY = "The wave 4 pass authorizes request export only"
+    allow_local_publication = False
 
-    def __init__(self, run, source, design, binding):
+    def __init__(self, run, source, design, binding, selection):
         super().__init__(
             run,
             (
@@ -876,6 +974,7 @@ class Wave4Dispatch(ScaleLedger):
                 source.manifest,
                 _hash(_json(binding)),
             ),
+            review_state,
         )
         normalized = super()._design(5, design)
         if _hash(_json(normalized)) != WAVE5_DESIGN_SHA256:
@@ -884,7 +983,10 @@ class Wave4Dispatch(ScaleLedger):
             code: normalized[code]
             for code in self.manifest.filter(pl.col("wave") == 5)["code"]
         }
+        self.opening = Wave4Opening(source, selection)
         self._source_lock_owner = None
+        self._request_digests = {}
+        self._verified_payloads = {}
 
     def _holds_source_locks(self):
         return _WAVE4_DISPATCH.get() is self and self._source_lock_owner == get_ident()
@@ -895,12 +997,14 @@ class Wave4Dispatch(ScaleLedger):
             yield self
         else:
             with verified_wave4_dispatch(self.root) as ledger:
+                if ledger.prepare_sha256 != self.prepare_sha256:
+                    raise ValueError("Dispatch binding differs from the opened ledger")
                 yield ledger
 
     @contextmanager
     def _publication_lock(self):
         if not self._holds_source_locks():
-            raise ValueError(self._EXPORT_ONLY)
+            raise ValueError("Publication requires verified Wave 4 source locks")
         with super()._publication_lock():
             _check_wave4_dispatch_root(self.root)
             _check_output_paths(self.root)
@@ -909,22 +1013,29 @@ class Wave4Dispatch(ScaleLedger):
     def requests(
         self, wave, round_no, tranche, design, *, require_prior_qualification=True
     ):
-        if (wave, round_no, tranche) != (5, 1, "initial"):
-            raise ValueError("Only the initial wave 5 tranche is authorized")
+        self._check_tranche(wave, round_no, tranche)
         with self._current_dispatch() as current:
-            if design != current.design:
-                raise ValueError("Wave 5 requires its approved design")
-            return super(Wave4Dispatch, current).requests(
-                5, 1, "initial", current.design, require_prior_qualification=True
+            return ScaleLedger.requests(
+                current,
+                wave,
+                round_no,
+                tranche,
+                design,
+                require_prior_qualification=True,
+            )
+
+    @staticmethod
+    def _check_tranche(wave, round_no, tranche):
+        name = _dispatch(wave, round_no, tranche)
+        if name not in WAVE5_TRANCHES:
+            raise ValueError(
+                "The Wave 4 pass releases only the bounded Wave 5 tranches"
             )
 
     def _design(self, wave, supplied):
         if wave != 5 or _hash(_json(supplied)) != WAVE5_DESIGN_SHA256:
             raise ValueError("Wave 5 design differs from its approved digest")
-        return {
-            code: supplied[code]
-            for code in self.manifest.filter(pl.col("wave") == 5)["code"]
-        }
+        return self.design
 
     def _plan_request(
         self,
@@ -937,15 +1048,54 @@ class Wave4Dispatch(ScaleLedger):
         *,
         require_prior_qualification,
     ):
-        if latest or prior_requests:
-            raise ValueError("Wave 5 initial dispatch requires a fresh ledger")
-        return (
-            self._initial_slots(cohort),
-            {},
-            ReviewState(
-                evidence=((WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256),), released_wave=5
-            ),
+        prefix = WAVE5_TRANCHES[: round_no - 1]
+        if tuple(prior_requests) != prefix or (latest and latest[1]) != (
+            prefix[-1] if prefix else None
+        ):
+            raise ValueError(
+                "Wave 5 tranches require the preceding qualified dispatch in order"
+            )
+        if round_no == 1:
+            return (
+                self._initial_slots(cohort),
+                {},
+                ReviewState(
+                    evidence=((WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256),), released_wave=5
+                ),
+            )
+        slots, parents, state = super()._plan_request(
+            wave,
+            round_no,
+            cohort,
+            latest,
+            seen,
+            prior_requests,
+            require_prior_qualification=True,
         )
+        evidence = dict(state.evidence)
+        if evidence.get(WAVE4_PROOF) != WAVE4_CHECKPOINT_SHA256 or set(evidence) != {
+            WAVE4_PROOF,
+            *(f"qualifications/{name}/receipt.json" for name in prefix),
+        }:
+            raise ValueError("Wave 5 repair lacks the bound qualification history")
+        previous = Path("qualifications") / prefix[-1]
+        receipt = json.loads(
+            _owned_bytes(
+                self.root,
+                previous / "receipt.json",
+                evidence[str(previous / "receipt.json")],
+            )
+        )
+        summary = json.loads(
+            _owned_bytes(
+                self.root, previous / "summary.json", receipt["files"]["summary.json"]
+            )
+        )
+        if summary["decision"] != "needs_repair":
+            raise ValueError(
+                "Wave 5 repair requires the preceding needs_repair qualification"
+            )
+        return slots, parents, state
 
     def _request_contents(
         self, name, wave, round_no, tranche, cohort, slots, parents, state
@@ -953,36 +1103,147 @@ class Wave4Dispatch(ScaleLedger):
         metadata, files = super()._request_contents(
             name, wave, round_no, tranche, cohort, slots, parents, state
         )
-        return {**metadata, "manifest_order": list(cohort)}, files
+        scheduled = set(metadata["batches"].values())
+        return {
+            **metadata,
+            "manifest_order": [code for code in cohort if code in scheduled],
+        }, files
+
+    def _canonical_request(self, name, seen):
+        round_no = WAVE5_TRANCHES.index(name) + 1
+        prefix = WAVE5_TRANCHES[: round_no - 1]
+        latest = None
+        for offset, prior in enumerate(prefix, 1):
+            receipt, digest = self._verify(f"screens/{prior}", seen=seen)
+            if receipt["previous_screen"] != (latest and latest[1]) or (
+                receipt["sequence"] != self.opening.sequence + offset
+            ):
+                raise ValueError("Broken Wave 5 screen sequence")
+            latest = receipt["sequence"], prior, receipt, digest
+        slots, parents, state = self._plan_request(
+            5,
+            round_no,
+            self.design,
+            latest,
+            seen,
+            prefix,
+            require_prior_qualification=True,
+        )
+        metadata, files = self._request_contents(
+            name,
+            5,
+            round_no,
+            "initial" if round_no == 1 else "repair",
+            self.design,
+            slots,
+            parents,
+            state,
+        )
+        receipt = _verified_node(self, f"requests/{name}", metadata, files)
+        return _hash(_json(receipt))
+
+    def _verify_response_contents(self, name, receipt, seen):
+        ((request_key, request_digest),) = receipt["parents"].items()
+        request = seen[request_key][0]
+        if name not in request["batches"]:
+            raise ValueError("Wave 5 response batch differs from verified request")
+        code = request["batches"][name]
+        filename = f"{code}.jsonl"
+        frozen = _ndjson(
+            _owned_bytes(
+                self.root, Path(request_key) / filename, request["files"][filename]
+            )
+        )
+        raw = _owned_bytes(
+            self.root,
+            f"responses/{name}/responses.jsonl",
+            receipt["files"]["responses.jsonl"],
+        )
+        settings = receipt["generation_config"]
+        _generator_ids(settings)
+        return self._response_contents(
+            name,
+            raw,
+            receipt["model_version"],
+            settings,
+            frozen,
+            request_key,
+            request_digest,
+        )
+
+    def _verify_screen_contents(self, name, receipt, seen):
+        round_no = WAVE5_TRANCHES.index(name) + 1
+        latest = None
+        if round_no > 1:
+            previous = WAVE5_TRANCHES[round_no - 2]
+            record, digest = self._verify(f"screens/{previous}", seen=seen)
+            latest = record["sequence"], previous, record, digest
+        return self._screen_contents(
+            name,
+            5,
+            round_no,
+            receipt["tranche"],
+            latest,
+            seen,
+            require_prior_qualification=True,
+        )
 
     def _verify(self, key, expected=None, *, seen=None):
-        if key != WAVE5_REQUEST:
-            raise ValueError("Only the initial wave 5 request is available")
         with self._current_dispatch() as current:
-            current._check_prepare({})
-            cohort = current.design
-            slots, parents, state = current._plan_request(
-                5, 1, cohort, None, {}, [], require_prior_qualification=True
-            )
-            metadata, files = current._request_contents(
-                WAVE5_REQUEST.split("/")[1],
-                5,
-                1,
-                "initial",
-                cohort,
-                slots,
-                parents,
-                state,
-            )
-            receipt = _verified_node(current, key, metadata, files)
-            digest = _hash(_json(receipt))
-            if expected is not None and expected != digest:
+            if current is not self:
+                return current._verify(key, expected, seen=seen)
+            stage, name = key.split("/", 1)
+            dispatch = name.split(".", 1)[0] if stage == "responses" else name
+            if dispatch not in WAVE5_TRANCHES:
+                raise ValueError("Only bounded Wave 5 tranches are available")
+            directory = _owned_path(self.root, key)
+            if directory.exists() and any(
+                path.is_symlink() for path in directory.iterdir()
+            ):
+                raise ValueError("Wave 5 evidence is outside its expected location")
+            seen = {} if seen is None else seen
+            if stage != "requests":
+                receipt, digest = super()._verify(key, expected, seen=seen)
+                if self._verified_payloads.get(key) != digest:
+                    if stage == "responses":
+                        metadata, files = self._verify_response_contents(
+                            name, receipt, seen
+                        )
+                    else:
+                        metadata, files = self._verify_screen_contents(
+                            name, receipt, seen
+                        )
+                    try:
+                        _verified_node(self, key, metadata, files)
+                    except ValueError as exc:
+                        raise ValueError(f"{key} differs from verified inputs") from exc
+                    self._verified_payloads[key] = digest
+                return receipt, digest
+            if name not in self._request_digests:
+                self._request_digests[name] = self._canonical_request(name, seen)
+            canonical = self._request_digests[name]
+            if expected is not None and expected != canonical:
                 raise ValueError("Unexpected wave 5 request receipt")
+            receipt, digest = super()._verify(key, canonical, seen=seen)
+            for prior in WAVE5_TRANCHES[: WAVE5_TRANCHES.index(name)]:
+                _verify_locked_review(
+                    self,
+                    prior,
+                    receipt["review_evidence"][f"qualifications/{prior}/receipt.json"],
+                )
             return receipt, digest
 
     def _publish_node(self, key, metadata, files):
-        if key != WAVE5_REQUEST:
-            raise ValueError(self._EXPORT_ONLY)
+        stage, name = key.split("/", 1)
+        dispatch = name.split(".", 1)[0] if stage == "responses" else name
+        if (
+            not self._holds_source_locks()
+            or stage not in {"requests", "responses", "screens", *REVIEW_STAGES}
+            or dispatch not in WAVE5_TRANCHES
+        ):
+            raise ValueError(
+                "Only verified Wave 5 tranche artifacts may be published here"
+            )
         return super()._publish_node(key, metadata, files)
 
     def read_batch(self, batch_id):
@@ -995,11 +1256,27 @@ class Wave4Dispatch(ScaleLedger):
                 current, wave, round_no, tranche, expected_sha256=expected_sha256
             )
 
+    def latest_screen(self):
+        with self._current_dispatch() as current:
+            return ScaleLedger.latest_screen(current)
+
+    def read_screen(self, wave, round_no, tranche="initial", *, expected_sha256=None):
+        with self._current_dispatch() as current:
+            return ScaleLedger.read_screen(
+                current, wave, round_no, tranche, expected_sha256=expected_sha256
+            )
+
     def ingest(self, batch_id, raw, model_version, settings):
-        raise ValueError(self._EXPORT_ONLY)
+        with self._current_dispatch() as current:
+            _check_output_paths(current.root)
+            return ScaleLedger.ingest(current, batch_id, raw, model_version, settings)
 
     def screen(self, wave, round_no, tranche, *, require_prior_qualification=False):
-        raise ValueError(self._EXPORT_ONLY)
+        self._check_tranche(wave, round_no, tranche)
+        with self._current_dispatch() as current:
+            return ScaleLedger.screen(
+                current, wave, round_no, tranche, require_prior_qualification=True
+            )
 
 
 @contextmanager
@@ -1008,8 +1285,8 @@ def verified_wave4_dispatch(run):
     _check_output_paths(run)
     _owned_bytes(run, "receipt.json", _hash(_json(binding)))
     _owned_bytes(run, WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256)
-    with _wave4_sources(run) as (source, design, _):
-        ledger = Wave4Dispatch(run, source, design, binding)
+    with _wave4_sources(run) as (source, design, _, selection):
+        ledger = Wave4Dispatch(run, source, design, binding, selection)
         ledger._source_lock_owner = get_ident()
         token = _WAVE4_DISPATCH.set(ledger)
         try:
