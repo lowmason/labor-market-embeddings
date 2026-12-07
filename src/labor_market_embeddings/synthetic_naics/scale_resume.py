@@ -1422,15 +1422,24 @@ class Wave5Dispatch(ScaleLedger):
 
     def _render_initial_request(self, design, proof_digest):
         state = ReviewState(evidence=((WAVE5_PROOF, proof_digest),), released_wave=6)
+        name = Path(WAVE6_REQUEST).name
         metadata, files = self._request_contents(
-            Path(WAVE6_REQUEST).name,
+            name,
             *WAVE6_INITIAL,
             design,
             self._initial_slots(design),
             {},
             state,
         )
-        return {**metadata, "manifest_order": list(design)}, files
+        ordered_batches = {
+            batch: metadata["batches"][batch]
+            for batch in (f"{name}.{code}" for code in design)
+        }
+        return {
+            **metadata,
+            "batches": ordered_batches,
+            "manifest_order": list(design),
+        }, files
 
     def _initial_request(self):
         metadata, files = self._frozen_request
