@@ -527,9 +527,16 @@ class _Stage:
             "batch_sha256",
             "generation_config",
         ]
-        for wave, round_no, tranche, code, batch, digest, raw in (
-            self.screened().select(columns).unique().iter_rows()
-        ):
+        opening = self.ledger.opening
+        scoped_generators = getattr(opening, "scoped_generators_for", None)
+        for identity in self.screened().select(columns).unique().iter_rows():
+            wave, round_no, tranche, code, batch, digest, raw = identity
+            if (
+                scoped_generators
+                and (scoped := scoped_generators(*identity)) is not None
+            ):
+                generators[digest] = scoped
+                continue
             if (
                 not _BATCH.fullmatch(batch)
                 or batch != f"{_dispatch(wave, round_no, tranche)}.{code}"

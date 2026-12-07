@@ -1464,3 +1464,8 @@ def test_plan9_active_direct_reads_reject_unexpected_tranche(plan9_dispatch_inpu
             ledger.read_requests(6, 1)
         with pytest.raises(ValueError, match="outside the initial"):
             ledger.read_batch(f"w006-r1-initial.{codes[0]}")
+
+
+def test_wave8_execution_uses_dedicated_ledger_route(tmp_path):
+    run_dir = tmp_path / "scale-2022-wave8-execution"
+    assert scale_cli._ledger_stage(run_dir) == "wave8-execution"
