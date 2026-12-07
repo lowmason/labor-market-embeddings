@@ -388,6 +388,17 @@ class Wave6Cohort(scale_wave5._ScopedCohort):
     active_context = _CURRENT
     fresh_origin = "wave6_requalification"
 
+    def validate_review_role(self, stage, role, identities):
+        """Exclude the signed design and source reviewers from downstream judgments."""
+        signed = _authorization(self.evidence_dir)
+        source_actors = {
+            _identity(signed[key]) for key in ("designer_id", "reviewer_id")
+        }
+        if identities & source_actors:
+            raise ValueError(
+                f"Wave 6 {role} must be independent of design and source review"
+            )
+
     def _verify(self, key, expected=None, *, seen=None):
         verify_request = key == f"requests/{COHORT}" and (
             seen is None or key not in seen

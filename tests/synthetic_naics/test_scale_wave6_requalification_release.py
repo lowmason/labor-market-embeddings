@@ -19,6 +19,9 @@ from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 from labor_market_embeddings.synthetic_naics.scale_review import (
     JUDGED_SCHEMA,
     ReviewHistory,
+    export_review,
+    lock_pass,
+    qualify,
 )
 from labor_market_embeddings.synthetic_naics.screen import normalize
 
@@ -418,15 +421,9 @@ def test_recorded_recurring_witness_must_survive_even_when_another_resolves_pair
     assert not passes and pairs[0]["status"] == "resolved"
 
 
-def test_fictional_cohort_review_to_repeatable_proposal(
-    tmp_path, monkeypatch, fictional_cohort
-):
-
+@pytest.fixture
+def screened_cohort(monkeypatch, fictional_cohort):
     from labor_market_embeddings.synthetic_naics import scale_cli
-    from labor_market_embeddings.synthetic_naics.scale_review import (
-        export_review,
-        qualify,
-    )
 
     root, run, evidence_dir, signed, evidence = fictional_cohort
     base_verified = cohort._verified_parent
@@ -515,6 +512,96 @@ def test_fictional_cohort_review_to_repeatable_proposal(
                         "reference_locator": cohort.scale_wave5._definition(1841),
                     }
                 )
+    return run, answers, evidence
+
+
+@pytest.mark.parametrize("source_role", ["designer_id", "reviewer_id"])
+@pytest.mark.parametrize("role", ["primary", "secondary", "adjudication"])
+@pytest.mark.parametrize("cached", [False, True], ids=["submission", "imported"])
+def test_source_actors_excluded_from_review(
+    tmp_path, monkeypatch, screened_cohort, source_role, role, cached
+):
+    run, answers, evidence = screened_cohort
+    actor = " " + evidence[source_role].upper() + " "
+
+    def write(name, rows):
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return path
+
+    with cohort.verified_cohort(run) as ledger:
+        args = ledger, 6, 1, "initial"
+        if role == "adjudication":
+            secondary = next(r for r in answers if r["review_pass"] == "secondary")
+            secondary.update(
+                assigned_code=cohort.HOGS, reference_locator="fixture:" + cohort.HOGS
+            )
+            qualify(*args, judgments=write("answers", answers))
+            diff = json.loads(
+                (
+                    run / "review-disagreements" / cohort.COHORT / "packet.jsonl"
+                ).read_bytes()
+            )
+            path = write(
+                "resolutions",
+                [
+                    {
+                        "review_id": diff["review_id"],
+                        "assigned_code": cohort.HOMES,
+                        "resolver_id": actor,
+                        "rationale": "Fixture adjudication",
+                    }
+                ],
+            )
+            stage = "review-labels"
+
+            def submit():
+                qualify(*args, resolutions=path)
+        elif role == "primary":
+            rows = [
+                {**r, "reviewer_id": actor} for r in answers if r["review_pass"] == role
+            ]
+            path = write("primary", rows)
+            stage = "locked-primary"
+
+            def submit():
+                lock_pass(*args, role, path)
+        else:
+            for row in answers:
+                if row["review_pass"] == role:
+                    row["reviewer_id"] = actor
+            path = write("answers", answers)
+            # The combined import must reject the second team before either lock is published.
+            stage = "locked-primary"
+
+            def submit():
+                qualify(*args, judgments=path)
+
+        if not cached:
+            with pytest.raises(ValueError, match="independent of.*design"):
+                submit()
+            assert not (run / stage / cohort.COHORT).exists()
+            return
+
+        # Import byte-consistent evidence produced by the earlier permissive verifier.
+        with monkeypatch.context() as legacy:
+            legacy.setattr(
+                cohort.Wave6Cohort,
+                "validate_review_role",
+                lambda *args: None,
+                raising=False,
+            )
+            submit()
+        assert (run / stage / cohort.COHORT / "receipt.json").is_file()
+
+    with pytest.raises(ValueError, match="independent of.*design"):
+        cohort.open_cohort(run)
+
+
+def test_fictional_cohort_review_to_repeatable_proposal(tmp_path, screened_cohort):
+    run, answers, _ = screened_cohort
+    with cohort.verified_cohort(run) as ledger:
+        args = ledger, 6, 1, "initial"
         answers_path = tmp_path / "answers.jsonl"
         answers_path.write_text("".join(json.dumps(r) + "\n" for r in answers))
         qualify(*args, judgments=answers_path)
