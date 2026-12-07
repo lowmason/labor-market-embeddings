@@ -3826,8 +3826,146 @@ def test_wave5_plan9_rates_require_all_eligible_labels_and_every_format():
         scale_wave5.score_fresh(fresh, judged.slice(1))
 
 
-def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
-    tmp_path, monkeypatch
+def _plan9_fixture_parent_rows():
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+    from labor_market_embeddings.synthetic_naics.scale_review import JUDGED_SCHEMA
+
+    label_sha = _hash(_json({"stage": "review-labels", "fixture": "historical"}))
+    source, labels, witnesses = [], [], []
+    positions = {
+        (code, slot)
+        for code, slots in scale_wave5.INCUMBENT_SLOTS.items()
+        for slot in slots
+    }
+    replacements = {
+        (row["code"], row["slot"])
+        for row in scale_wave5.approved_slots()
+        if row["code"] != scale_wave5.OFFICE
+    }
+
+    def historical_row(code, slot, *, wrong=False):
+        description = (
+            "Historic fictional mistaken wholesale distributor 441222"
+            if wrong
+            else f"Frozen fictional enterprise {code} holding occupied slot {slot}"
+        )
+        example_id = _hash(f"fixture:{description}".encode())
+        return {
+            "example_id": example_id,
+            "slot_id": _hash(f"historical-slot:{code}:{slot}".encode()),
+            "code": code,
+            "slot": slot,
+            "format": rq.SLOT_FORMAT[slot],
+            "activity_id": f"{code}-historic",
+            "description": description,
+            "source_locators": ["original fixture reference"],
+            "alternative_code": None,
+            "distinguishing_fact": None,
+            "prompt_revision": "fixture-original",
+            "model_version": "fiction",
+            "generation_config": '{"worker_id": "fixture-historical-writer"}',
+            "batch_sha256": _hash(b"fixture historical response"),
+            "judgment_sha256": label_sha,
+            "activity_sha256": scale_wave5.STOP_SHA,
+            "provenance": "synthetic",
+            "active": True,
+            "mechanically_eligible": True,
+            "response_status": "generated",
+            "origin": "parent",
+            "wave": 5,
+            "round": 2,
+            "attempt": 2,
+            "tranche": "repair",
+        }
+
+    def judgment(row, assigned_code):
+        return {
+            "example_id": row["example_id"],
+            "review_id": _hash(f"fixture judgment:{row['example_id']}".encode()),
+            "description_sha256": _hash(row["description"].encode()),
+            "judgment_sha256": label_sha,
+            "assigned_code": assigned_code,
+            "outcome": "exact" if row["code"] == assigned_code else "different_code",
+            "needs_second_review": False,
+            "second_review_id": None,
+            "independent_exact": False,
+            "sequence": 9,
+            "generated_sequence": 9,
+            "dispatch_review_sequence": 8,
+        }
+
+    for code, slot in sorted(positions | replacements):
+        row = historical_row(code, slot)
+        label = judgment(row, code)
+        source.append(row)
+        labels.append(label)
+        if (code, slot) in positions:
+            witnesses.append(
+                {
+                    "code": code,
+                    "slot": slot,
+                    "example_id": row["example_id"],
+                    "review_id": label["review_id"],
+                    "description_sha256": label["description_sha256"],
+                    "label_receipt_sha256": label_sha,
+                    "activity_receipt_sha256": scale_wave5.STOP_SHA,
+                }
+            )
+
+    audits = []
+    shards = [{}, {}]
+    for i, code in enumerate(sorted(scale_wave5.INCUMBENT_SLOTS)):
+        reviewer = i % 2 + 1
+        audit = {
+            "code": code,
+            "auditor_id": f"wave5-r3-activity-{reviewer}",
+            "activity_sha256": scale_wave5.STOP_SHA,
+            "confirmed_activity_ids": [f"{code}-historic"],
+            "review_ids": [
+                label["review_id"]
+                for row, label in zip(source, labels, strict=True)
+                if row["code"] == code
+            ],
+            "boundary_review_ids": [],
+            "rejected_review_ids": [],
+            "independent_of_generation": True,
+        }
+        audits.append(audit)
+        shards[reviewer - 1][code] = audit
+
+    prior = pl.DataFrame(source, schema=scale_wave5.CORPUS_SCHEMA)
+    wrong = historical_row("441222", 1, wrong=True)
+    miss = judgment(wrong, "423910")
+    history = scale_wave5.ReviewHistory(
+        judged=pl.DataFrame([*labels, miss], schema=JUDGED_SCHEMA),
+        activities=pl.DataFrame(audits),
+        qualifications=[
+            {
+                "decision": "stop",
+                "wave_rates": {
+                    str(wave): {"passes": True, "exact": 100 + wave}
+                    for wave in range(1, 6)
+                },
+                "first_round": {"attempted": 2500, "reviewed": 2440},
+            }
+        ],
+        evidence=[
+            (
+                f"qualifications/{scale_wave5.STOP_NAME}/receipt.json",
+                scale_wave5.STOP_SHA,
+            )
+        ],
+        original_eligible={row["example_id"] for row in source},
+        sequences={"fictional-parent": 9},
+    )
+    return prior, pl.DataFrame([*source, wrong]), history, witnesses, shards, miss
+
+
+@pytest.mark.parametrize(
+    "scenario", ["pass", "unauthorized_collision", "recurring_pair"]
+)
+def test_wave5_plan9_cli_and_integrated_scoped_selection(
+    tmp_path, monkeypatch, scenario
 ):
     from contextlib import contextmanager
     from types import SimpleNamespace
@@ -3859,6 +3997,14 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
         "713120": 1906,
         "713940": 1920,
     }
+    definitions.update(
+        {
+            code: 20000 + index
+            for index, code in enumerate(
+                sorted(scale_wave5.HELD_CODES - definitions.keys())
+            )
+        }
+    )
     refs = pl.DataFrame(
         [
             {
@@ -3891,31 +4037,30 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
             "review_seed": 20221205,
         },
         manifest=pl.DataFrame(
-            [{"code": c, "sector_code": c[:2], "wave": 5} for c in definitions]
+            [
+                {
+                    "code": c,
+                    "sector_code": c[:2],
+                    "wave": 5 if c in scale_wave5.HELD_CODES else 6,
+                }
+                for c in sorted(definitions)
+            ]
         ),
         opening=SimpleNamespace(fresh_reviews=set()),
     )
-    historical = pl.DataFrame(schema={"example_id": pl.String, "slot_id": pl.String})
-    parent.read_screen = lambda *args, **kwargs: (historical, scale_wave5.SCREEN_SHA)
-    audited_history = scale_wave5.ReviewHistory(
-        activities=pl.DataFrame(schema={"boundary_review_ids": pl.List(pl.String)}),
-        sequences={"fictional-parent": 9},
+    prior, historical, audited_history, witnesses, shards, historical_miss = (
+        _plan9_fixture_parent_rows()
     )
-    monkeypatch.setattr(
-        scale_wave5, "_authorization", lambda _: [{"example_id": "past"}]
+    parent.read_screen = lambda *args, **kwargs: (historical, scale_wave5.SCREEN_SHA)
+    evidence_dir, approval, _, stale_approval = _plan9_fixture_authorization(
+        tmp_path, monkeypatch, witnesses
     )
 
     @contextmanager
-    def fictional_parent(root, witnesses):
+    def fictional_parent(root, approved):
         assert root == parent_root
-        if not witnesses:
-            raise ValueError("Missing a required verified incumbent witness")
-        yield (
-            parent,
-            audited_history,
-            historical,
-            pl.DataFrame(schema=scale_wave5.CORPUS_SCHEMA),
-        )
+        scale_wave5._witnesses(approved, prior, historical, audited_history, shards)
+        yield parent, audited_history, historical, prior
 
     monkeypatch.setattr(scale_wave5, "_verified_parent", fictional_parent)
     prep = [
@@ -3925,7 +4070,7 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
         "--run-dir",
         str(run),
         "--evidence-dir",
-        str(tmp_path),
+        str(evidence_dir),
     ]
     scale_cli.main(prep)
     ledger = scale_cli.open_ledger(run)
@@ -3949,10 +4094,10 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
         == len({r["example_id"] for r in slots})
         == 36
     )
-    stale = deepcopy(design)
-    stale["441227"]["contrasts"][0]["alternative_code"] = "441222"
+    changed_design = deepcopy(design)
+    changed_design["441227"]["contrasts"][0]["alternative_code"] = "441222"
     with pytest.raises(ValueError, match="fixed Plan 9"):
-        ledger.requests(5, 1, "initial", stale)
+        ledger.requests(5, 1, "initial", changed_design)
     with pytest.raises(ValueError, match="fixed Plan 9"):
         ledger.requests(6, 1, "initial", design)
     receipt_path = run / "requests" / scale_wave5.COHORT / "receipt.json"
@@ -3961,13 +4106,23 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
     with pytest.raises(ValueError, match="Digest mismatch"):
         scale_cli.main(request)
     receipt_path.write_bytes(raw)
-    monkeypatch.setattr(scale_wave5, "_authorization", lambda _: [])
-    with pytest.raises(ValueError, match="incumbent witness"):
-        ledger.requests(5, 1, "initial", design)
+    with monkeypatch.context() as unauthorized:
+        unauthorized.setattr(scale_wave5, "_authorization", lambda _: [])
+        with pytest.raises(ValueError, match="incumbent witness"):
+            ledger.requests(5, 1, "initial", design)
 
-    monkeypatch.setattr(
-        scale_wave5, "_authorization", lambda _: [{"example_id": "past"}]
-    )
+    if scenario == "pass":
+        approval_path = evidence_dir / "owner-approval.json"
+        approval_path.write_bytes(stale_approval)
+        with pytest.raises(ValueError, match="stale Plan 9 authorization"):
+            scale_cli.main(request)
+        approval_path.write_bytes(approval)
+
+    authorized = {(r["code"], r["slot"]) for r in slots}
+    affected_witness = prior.filter(
+        (pl.col("code") == "111130") & (pl.col("slot") == 1)
+    ).row(0, named=True)
+
     with scale_wave5.verified_cohort(run) as current:
         for batch in receipt["batches"]:
             frame, _, _ = current.read_batch(batch)
@@ -3979,6 +4134,13 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
                 }
                 for r in frame.to_dicts()
             ]
+            if scenario == "unauthorized_collision" and batch.endswith(".441222"):
+                first = next(
+                    r["example_id"] for r in frame.to_dicts() if r["slot"] == 1
+                )
+                next(r for r in responses if r["example_id"] == first)[
+                    "description"
+                ] = affected_witness["description"]
             current.ingest(
                 batch,
                 pl.DataFrame(responses).write_ndjson().encode(),
@@ -3993,6 +4155,12 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
             packet = run / f"review-{phase}" / scale_wave5.COHORT / "packet.jsonl"
             for row in map(json.loads, packet.read_text().splitlines()):
                 code = row["description"].split()[2]
+                if (
+                    scenario == "recurring_pair"
+                    and code == "441222"
+                    and row["description"].endswith("fixture 1")
+                ):
+                    code = "423910"
                 judgments.append(
                     {
                         "review_id": row["review_id"],
@@ -4007,8 +4175,8 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
         qualify(*args, judgments=write_lines(tmp_path / "answers.jsonl", judgments))
         qualify(*args, resolutions=write_lines(tmp_path / "no-disagreements.jsonl", []))
         packet = scale_wave5.activity_packet(current)
-        assert len(packet["rows"]) == 36
-        assert sum(r["independent_exact"] for r in packet["rows"]) == 11
+        assert len(packet["rows"]) == (36 if scenario == "pass" else 35)
+        assert sum(r["independent_exact"] for r in packet["rows"]) >= 10
         submission = {
             "packet_sha256": _hash(_json(packet)),
             "auditor_id": "activity-reviewer",
@@ -4041,26 +4209,78 @@ def test_wave5_plan9_cli_replays_only_the_approved_request_receipt(
             )
         scale_wave5.publish_activity(current, submission)
         corpus, report, history = scale_wave5.build_selection(current)
-        assert corpus.height == 33
+        assert corpus.height == prior.height + 8
         assert report["counts"] == {
             "attempted": 36,
             "generated": 36,
-            "eligible": 36,
-            "reviewed": 36,
-            "exact": 36,
-            "admitted": 33,
+            "eligible": 35 if scenario == "unauthorized_collision" else 36,
+            "reviewed": 35 if scenario == "unauthorized_collision" else 36,
+            "exact": 36 if scenario == "pass" else 35,
+            "admitted": 33 if scenario == "pass" else 32,
         }
-        assert report["selection_pass"]
-        assert report["confusion_pass"]
-        assert not report["precomparison_pass"]
+        assert report["selection_pass"] == (scenario != "unauthorized_collision")
+        assert report["confusion_pass"] == (scenario != "recurring_pair")
+        assert report["precomparison_pass"] == (scenario == "pass")
+        assert report["activity_pass"]
+        assert report["mechanical_pass"] and report["exact_pass"]
+        before = {(r["code"], r["slot"]): r for r in prior.to_dicts()}
+        after = {(r["code"], r["slot"]): r for r in corpus.to_dicts()}
+        changed = {key for key in after if after[key] != before.get(key)}
+        assert set(before) <= set(after)
+        assert changed == (
+            authorized
+            - {("441222", 18), ("441227", 18), ("459410", 18)}
+            - (set() if scenario == "pass" else {("441222", 1)})
+        )
+        surviving = set(corpus["example_id"])
+        assert len(witnesses) == 50
+        assert surviving >= {r["example_id"] for r in witnesses}
+        assert (
+            report["historical_wave_rates"]
+            == audited_history.qualifications[-1]["wave_rates"]
+        )
+        assert report["historical_qualification_sha256"] == dict(
+            audited_history.evidence
+        )
+        if scenario == "unauthorized_collision":
+            full = current.read_full_screen()
+            collision = full.filter(
+                pl.col("example_id") == affected_witness["example_id"]
+            ).row(0, named=True)
+            assert not collision["mechanically_eligible"]
+            assert "cross_code_collision" in collision["rejection_reasons"]
+            assert after["111130", 1] == affected_witness
+        if scenario == "recurring_pair":
+            pair = report["recurring_pairs"][0]
+            assert pair["codes"] == ["423910", "441222"]
+            assert pair["status"] == "open"
+            assert pair["distinct_descriptions"] == 2
+            assert pair["resolution_review_ids"] == {"441222": []}
+            recent = history.judged.filter(
+                (pl.col("outcome") == "different_code") & (pl.col("sequence") == 10)
+            )
+            assert set(pair["wrong_review_ids"]) == {
+                historical_miss["review_id"],
+                recent["review_id"].item(),
+            }
+        else:
+            assert report["recurring_pairs"] == []
         assert len(report["activity_coverage"]) == 28
         assert {
             c
             for c in scale_wave5.BOUNDARY
             if report["activity_coverage"][c]["boundary"]
         } == set(scale_wave5.BOUNDARY)
-        assert history.judged.height == 36
+        assert (
+            history.judged.height
+            == audited_history.judged.height + report["counts"]["reviewed"]
+        )
+        assert history.judged.head(audited_history.judged.height).equals(
+            audited_history.judged
+        )
         assert history.activities.equals(audited_history.activities)
+        assert history.qualifications == audited_history.qualifications
+        assert history.original_eligible == audited_history.original_eligible
 
     activity_file = run / scale_wave5.ACTIVITY / "decisions.json"
     activity_file.write_bytes(activity_file.read_bytes() + b" ")
@@ -4202,3 +4422,80 @@ def test_wave5_plan9_verifies_disjoint_terminal_activity_shards(monkeypatch):
         scale_wave5._witnesses(
             witnesses, selected.slice(1), pl.DataFrame(source), history, teams
         )
+
+
+def _plan9_fixture_authorization(tmp_path, monkeypatch, witnesses):
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    evidence_dir = tmp_path / ".sdd" / "plan9"
+    evidence_dir.mkdir(parents=True)
+    plan = tmp_path / scale_wave5.PLAN_FILE
+    plan.parent.mkdir(parents=True)
+    plan.write_text("Approved fictional Plan 9 revision")
+    plan_sha = _hash(plan.read_bytes())
+    preflight = b"Independent Plan 9 fixture review"
+    preflight_sha = _hash(preflight)
+    attestation = _json(
+        {
+            "approved": True,
+            "corpus_sha256": scale_wave5.CORPUS_SHA,
+            "plan_sha256": plan_sha,
+            "preflight_sha256": preflight_sha,
+            "prior_preflight_sha256": scale_wave5.PRIOR_PREFLIGHT_SHA,
+            "references_sha256": scale_wave5.REFERENCES_SHA,
+            "reviewer": scale_wave5.PREFLIGHT_REVIEWER,
+            "schema": 1,
+            "stop_sha256": scale_wave5.STOP_SHA,
+            "witnesses": witnesses,
+        }
+    )
+    approval = {
+        "approved": True,
+        "date": "2026-12-06",
+        "plan_sha256": plan_sha,
+        "preflight_sha256": preflight_sha,
+        "production_witnesses_sha256": _hash(attestation),
+        "schema": 1,
+    }
+    authorized = {
+        "owner-approval.json": _json(approval),
+        "production-witnesses.json": attestation,
+        "production-review.md": b"Independent production affirmation",
+        "preflight-review.md": preflight,
+    }
+    pins = {name: _hash(payload) for name, payload in authorized.items()}
+    for name, payload in authorized.items():
+        (evidence_dir / name).write_bytes(payload)
+    monkeypatch.setattr(scale_wave5, "PLAN_SHA", plan_sha)
+    monkeypatch.setattr(scale_wave5, "PREFLIGHT_PINS", pins)
+    assert scale_wave5._authorization(evidence_dir) == witnesses
+
+    stale = _json(
+        {
+            **approval,
+            "plan_sha256": "6e3462589c8da6a309169da36ce17edc71b23c0a09df671c96cc726891623973",
+            "preflight_sha256": scale_wave5.PRIOR_PREFLIGHT_SHA,
+        }
+    )
+    return evidence_dir, authorized["owner-approval.json"], pins, stale
+
+
+def test_wave5_plan9_rejects_substituted_signed_plan8_approval(tmp_path, monkeypatch):
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    _, _, _, witnesses, _, _ = _plan9_fixture_parent_rows()
+    evidence_dir, _, pins, stale = _plan9_fixture_authorization(
+        tmp_path, monkeypatch, witnesses
+    )
+    (evidence_dir / "owner-approval.json").write_bytes(stale)
+    parent = tmp_path / scale_wave5.PARENT_NAME
+    run = tmp_path / scale_wave5.RUN_NAME / "cohort"
+    with pytest.raises(ValueError, match="stale Plan 9 authorization"):
+        scale_wave5.prepare_cohort(parent, run, evidence_dir)
+    assert not run.exists()
+
+    # Even a receipt digest matching this file cannot authorize a different plan.
+    pins["owner-approval.json"] = _hash(stale)
+    with pytest.raises(ValueError, match="stale Plan 9 authorization"):
+        scale_wave5.prepare_cohort(parent, run, evidence_dir)
+    assert not run.exists()
