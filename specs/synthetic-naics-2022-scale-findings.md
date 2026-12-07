@@ -682,3 +682,29 @@ A fresh process reconstructed the assembly, held corpus, report and isolated Cen
 | Fresh-process replay | `f9ba05619fda7e29f598df3719acfcf07c472cda7860256dcd60b9f026c327af` |
 
 All 602 tests in the full project suite passed on the implementation recorded at `5394105`. The independent source review and Git whitespace check passed.
+
+## Plan 13 Wave 7 requalification and initial Wave 8 export
+
+The independent source review confirmed 23 cited single-activity exceptions and approved two requests. Both generated responses passed mechanical screening against 18,899 frozen attempts and received their intended code from both blind reviewers. The activity audit confirmed that `449210` slot 9 describes new-computer sales with paid repair of customer-owned computers. It confirmed that `562219` slot 25 primarily treats discarded organics, with composting as the treatment process. This fresh close-code witness was generated at sequence 28 from a request anchored to the latest distinct miss at sequence 27. The substantive close contrast is with `325315`, which primarily manufactures compost.
+
+Provisional qualification cleared all 24 diversity holds and resolved all nine recurring pairs. The isolated comparison reproduced one exact validation match and three exact test matches in the augmented arm. Five synthetic rows contributed to those four matches. One exclusion pass removed those rows. Survivor qualification preserved all 14,937 Plan 12 predecessors field for field, including `623990` slots 22 and 25, and reconfirmed all activity and pair decisions. The partial corpus now contains 17,427 rows across 700 qualified codes and has 73 open quota gaps, of which 10 are in Wave 7. Fitting status is `out_of_scope`.
+
+| Final comparison arm | Held-out role | Role rows | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+An independent fresh process rebuilt the qualification, exclusion, survivor corpus, report and final comparison byte for byte. The dispatcher verified the separately pinned replay approval and the independent audit of the 100-code Wave 8 design. The design contains 156 activities, 44 cited single-activity exceptions and 300 close contrasts. The initial export contains 100 batches and 2,500 unique requests in manifest order, with eight short phrases, nine compact descriptions, five owner-style descriptions and three close-code descriptions per code.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Survivor assembly | `db544f62d3d45ecc33519955e40ef66a2479d2b1d110db1aed03accebd36dd96` |
+| Counts-only final Census comparison | `e737ed227ec7bb976b8ac7f706152dd490974f0a14f165980742e8f8dcf983ec` |
+| Independent cold replay approval | `4fd567876013e3d6a803e41ac50430d5bc5453ab55befc79bd8f55019f257256` |
+| Verified release pass | `74847b6b54e691f69dafacc04807bf85d28c14acfaaec3b3a661d18f96d0df74` |
+| Independent Wave 8 design audit | `b5cc0ea8f5e405d0e60c3627355ee778ee06b85c2f2a4e5e32f00814e329e014` |
+| Initial Wave 8 request receipt | `8a8279d3ee096c09d4cf6b5e473a39101a7b0fbadf2ecfb5f687e8f6fa4d8dea` |
+
+The continuation ledger is under `artifacts/synthetic-naics/scale-2022-wave7-requalification/`. A fresh dispatcher process reopened the initial export, reconstructed the same receipt, and verified every cached payload byte for byte. This completed Plan 13 at the initial request milestone. The 504 synthetic NAICS tests, all 684 project tests, the independent whole-change review and Git whitespace checks passed on the dispatcher at `4d35e61` before the live export. The approved plan remains at its pinned path for future verification. [Plan 13](plans/13-synthetic-naics-2022-wave-7-requalification.md)
