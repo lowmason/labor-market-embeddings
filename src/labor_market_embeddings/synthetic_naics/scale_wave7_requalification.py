@@ -87,6 +87,7 @@ class Source:
     locators: dict
     protected: set
     audited: dict
+    ledger: object = None
 
 
 def _receipt_files(root, key, digest):
@@ -270,7 +271,7 @@ def verify_source(parent_root):
         .iter_rows()
     ):
         locators[code].add(locator)
-    return Source(pins, slots, locators, protected, accepted)
+    return Source(pins, slots, locators, protected, accepted, ledger)
 
 
 def _request(record, source, designers):
@@ -397,6 +398,12 @@ def _verify_audit(directory, design, design_digest):
 
 def freeze_requests(parent_root, run, design_path, design_sha256):
     """Publish or reopen byte-identical requests from an independently pinned design."""
+    data, _ = freeze_request_context(parent_root, run, design_path, design_sha256)
+    return data
+
+
+def freeze_request_context(parent_root, run, design_path, design_sha256):
+    """Return the verified request bytes and the same verified source snapshot."""
     root, run = Path(parent_root).absolute(), Path(run).absolute()
     if run != run.resolve() or run != root.parent / RUN_NAME:
         raise ValueError("Unexpected requalification output location")
@@ -446,4 +453,4 @@ def freeze_requests(parent_root, run, design_path, design_sha256):
         if not directory.exists():
             _publish(stage, directory)
         _receipt_files(run, "requests", _hash(evidence))
-    return data
+    return data, source
