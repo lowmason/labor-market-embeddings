@@ -359,6 +359,20 @@ def _publish_report(args):
         )
 
 
+def _wave8_initial(args):
+    from .scale_wave7_requalification_qualification import Qualification
+    from .scale_wave7_requalification_release import dispatch_wave8
+
+    q = Qualification(args.parent_run_dir, args.run_dir, args.source_design)
+    result = dispatch_wave8(
+        q,
+        cold_sha256=args.cold_sha256,
+        audit_sha256=args.audit_sha256,
+        reopen=args.reopen,
+    )
+    print(json.dumps(result, sort_keys=True))
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -439,6 +453,23 @@ def main(argv=None) -> None:
     wave7 = commands.add_parser("execute-wave7")
     wave7.add_argument("--run-dir", type=Path, required=True)
     wave7.set_defaults(handler=lambda args: prepare_wave7_execution(args.run_dir))
+
+    wave8 = commands.add_parser(
+        "wave8-initial",
+        help="Verify Plan 13 and export or reopen initial Wave 8 requests",
+    )
+    for name in ("parent-run-dir", "run-dir", "source-design"):
+        wave8.add_argument(f"--{name}", type=Path, required=True)
+    wave8.add_argument(
+        "--cold-sha256", required=True, help="Independently pinned cold replay digest"
+    )
+    wave8.add_argument(
+        "--audit-sha256",
+        required=True,
+        help="Independently pinned Wave 8 design audit digest",
+    )
+    wave8.add_argument("--reopen", action="store_true")
+    wave8.set_defaults(handler=_wave8_initial)
 
     requests = commands.add_parser("requests")
     requests.add_argument("--design", type=Path, required=True)
