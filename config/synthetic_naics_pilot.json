@@ -1,0 +1,627 @@
+{
+  "sources": {
+    "descriptions_2022": {
+      "sha256": "6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c",
+      "sheet": "2022_NAICS_Descriptions",
+      "code_count": 1012
+    },
+    "index_2022": {
+      "sha256": "6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63",
+      "sheet": "2022NAICS",
+      "entry_count": 20373,
+      "code_count": 1010
+    },
+    "index_roles": {
+      "sha256": "05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a",
+      "counts": {
+        "examples": 6118,
+        "training": 7200,
+        "validation": 4042,
+        "test": 3013
+      }
+    }
+  },
+  "pilot_id": "synthetic-naics-2022",
+  "prompt_revision": "v1",
+  "cohort": {
+    "311811": {
+      "rationale": "Tests where retail baked goods are produced.",
+      "activities": {
+        "311811-a1": "Bake loaves from flour for takeaway retail",
+        "311811-a2": "Make take-home cakes from flour in the shop",
+        "311811-a3": "Bake rolls from flour on site for later consumption by retail buyers"
+      },
+      "contrasts": [
+        {
+          "activity_id": "311811-a1",
+          "alternative_code": "445291",
+          "distinguishing_fact": "Bake loaves from flour for takeaway retail"
+        },
+        {
+          "activity_id": "311811-a2",
+          "alternative_code": "311812",
+          "distinguishing_fact": "Make take-home cakes from flour in the shop"
+        },
+        {
+          "activity_id": "311811-a3",
+          "alternative_code": "445291",
+          "distinguishing_fact": "Bake rolls from flour on site for later consumption by retail buyers"
+        }
+      ]
+    },
+    "311812": {
+      "rationale": "Separates commercial bread and fresh bakery manufacturing from frozen nonbread goods.",
+      "activities": {
+        "311812-a1": "Produce frozen bread rolls for distributors",
+        "311812-a2": "Manufacture fresh loaves for grocery chains",
+        "311812-a3": "Supply commercially produced fresh cakes to resellers"
+      },
+      "contrasts": [
+        {
+          "activity_id": "311812-a1",
+          "alternative_code": "311813",
+          "distinguishing_fact": "Produce frozen bread rolls for distributors"
+        },
+        {
+          "activity_id": "311812-a2",
+          "alternative_code": "311811",
+          "distinguishing_fact": "Manufacture fresh loaves for grocery chains"
+        },
+        {
+          "activity_id": "311812-a3",
+          "alternative_code": "311813",
+          "distinguishing_fact": "Supply commercially produced fresh cakes to resellers"
+        }
+      ]
+    },
+    "311813": {
+      "rationale": "Tests the nonbread boundary of frozen bakery manufacturing.",
+      "activities": {
+        "311813-a1": "Manufacture frozen pies for grocers",
+        "311813-a2": "Manufacture frozen doughnuts for distributors",
+        "311813-a3": "Produce frozen cakes for foodservice customers"
+      },
+      "contrasts": [
+        {
+          "activity_id": "311813-a1",
+          "alternative_code": "311812",
+          "distinguishing_fact": "Manufacture frozen pies for grocers"
+        },
+        {
+          "activity_id": "311813-a2",
+          "alternative_code": "311812",
+          "distinguishing_fact": "Manufacture frozen doughnuts for distributors"
+        },
+        {
+          "activity_id": "311813-a3",
+          "alternative_code": "445291",
+          "distinguishing_fact": "Produce frozen cakes for foodservice customers"
+        }
+      ]
+    },
+    "445291": {
+      "rationale": "Tests off-site sourcing and retail sale for later consumption.",
+      "activities": {
+        "445291-a1": "Resell take-home loaves baked by a supplier",
+        "445291-a2": "Sell pies from another bakery for later consumption",
+        "445291-a3": "Retail packaged rolls made off site"
+      },
+      "contrasts": [
+        {
+          "activity_id": "445291-a1",
+          "alternative_code": "311811",
+          "distinguishing_fact": "Resell take-home loaves baked by a supplier"
+        },
+        {
+          "activity_id": "445291-a2",
+          "alternative_code": "311813",
+          "distinguishing_fact": "Sell pies from another bakery for later consumption"
+        },
+        {
+          "activity_id": "445291-a3",
+          "alternative_code": "311812",
+          "distinguishing_fact": "Retail packaged rolls made off site"
+        }
+      ]
+    },
+    "484110": {
+      "rationale": "Tests local service radius with general cargo.",
+      "activities": {
+        "484110-a1": "Move mixed palletized merchandise within one metro area",
+        "484110-a2": "Carry boxed general freight between local warehouses",
+        "484110-a3": "Move general freight between stores within a single metro area spanning a state line"
+      },
+      "contrasts": [
+        {
+          "activity_id": "484110-a1",
+          "alternative_code": "484220",
+          "distinguishing_fact": "Move mixed palletized merchandise within one metro area"
+        },
+        {
+          "activity_id": "484110-a2",
+          "alternative_code": "484121",
+          "distinguishing_fact": "Carry boxed general freight between local warehouses"
+        },
+        {
+          "activity_id": "484110-a3",
+          "alternative_code": "484122",
+          "distinguishing_fact": "Move general freight between stores within a single metro area spanning a state line"
+        }
+      ]
+    },
+    "484121": {
+      "rationale": "Tests direct full-load carriage over long distances.",
+      "activities": {
+        "484121-a1": "Haul a single shipper's full trailer of general freight between metros",
+        "484121-a2": "Carry one uncombined load of boxed goods directly to a distant distribution center",
+        "484121-a3": "Move a dedicated full load of palletized merchandise on an intercity route"
+      },
+      "contrasts": [
+        {
+          "activity_id": "484121-a1",
+          "alternative_code": "484122",
+          "distinguishing_fact": "Haul a single shipper's full trailer of general freight between metros"
+        },
+        {
+          "activity_id": "484121-a2",
+          "alternative_code": "484110",
+          "distinguishing_fact": "Carry one uncombined load of boxed goods directly to a distant distribution center"
+        },
+        {
+          "activity_id": "484121-a3",
+          "alternative_code": "484230",
+          "distinguishing_fact": "Move a dedicated full load of palletized merchandise on an intercity route"
+        }
+      ]
+    },
+    "484122": {
+      "rationale": "Tests consolidation of general freight into network deliveries.",
+      "activities": {
+        "484122-a1": "Consolidate several shippers' partial general loads for intercity delivery",
+        "484122-a2": "Sort mixed customers' pallets at terminals for long-distance network carriage",
+        "484122-a3": "Provide intercity general freight line-haul combining smaller shipments for multiple stops"
+      },
+      "contrasts": [
+        {
+          "activity_id": "484122-a1",
+          "alternative_code": "484121",
+          "distinguishing_fact": "Consolidate several shippers' partial general loads for intercity delivery"
+        },
+        {
+          "activity_id": "484122-a2",
+          "alternative_code": "484110",
+          "distinguishing_fact": "Sort mixed customers' pallets at terminals for long-distance network carriage"
+        },
+        {
+          "activity_id": "484122-a3",
+          "alternative_code": "484230",
+          "distinguishing_fact": "Provide intercity general freight line-haul combining smaller shipments for multiple stops"
+        }
+      ]
+    },
+    "484220": {
+      "rationale": "Tests specialized cargo within a metropolitan area.",
+      "activities": {
+        "484220-a1": "Haul bulk liquid in tank trailers within one metro area",
+        "484220-a2": "Move oversized machinery by lowboy around the same metro area",
+        "484220-a3": "Carry aggregate by dump trailer on local deliveries"
+      },
+      "contrasts": [
+        {
+          "activity_id": "484220-a1",
+          "alternative_code": "484110",
+          "distinguishing_fact": "Haul bulk liquid in tank trailers within one metro area"
+        },
+        {
+          "activity_id": "484220-a2",
+          "alternative_code": "484230",
+          "distinguishing_fact": "Move oversized machinery by lowboy around the same metro area"
+        },
+        {
+          "activity_id": "484220-a3",
+          "alternative_code": "484110",
+          "distinguishing_fact": "Carry aggregate by dump trailer on local deliveries"
+        }
+      ]
+    },
+    "484230": {
+      "rationale": "Tests specialized equipment across metropolitan areas.",
+      "activities": {
+        "484230-a1": "Transport bulk liquid by tank trailer between metro areas",
+        "484230-a2": "Move oversized machines by lowboy between distant cities",
+        "484230-a3": "Haul refrigerated perishables on intercity routes"
+      },
+      "contrasts": [
+        {
+          "activity_id": "484230-a1",
+          "alternative_code": "484220",
+          "distinguishing_fact": "Transport bulk liquid by tank trailer between metro areas"
+        },
+        {
+          "activity_id": "484230-a2",
+          "alternative_code": "484121",
+          "distinguishing_fact": "Move oversized machines by lowboy between distant cities"
+        },
+        {
+          "activity_id": "484230-a3",
+          "alternative_code": "484122",
+          "distinguishing_fact": "Haul refrigerated perishables on intercity routes"
+        }
+      ]
+    },
+    "541320": {
+      "rationale": "Separates planning land use from installation and engineering.",
+      "activities": {
+        "541320-a1": "Design a park landscape and site layout as a planning service",
+        "541320-a2": "Plan grounds and land use for a new school campus",
+        "541320-a3": "Design residential subdivision landscape layouts as a professional service"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541320-a1",
+          "alternative_code": "561730",
+          "distinguishing_fact": "Design a park landscape and site layout as a planning service"
+        },
+        {
+          "activity_id": "541320-a2",
+          "alternative_code": "541330",
+          "distinguishing_fact": "Plan grounds and land use for a new school campus"
+        },
+        {
+          "activity_id": "541320-a3",
+          "alternative_code": "561730",
+          "distinguishing_fact": "Design residential subdivision landscape layouts as a professional service"
+        }
+      ]
+    },
+    "541330": {
+      "rationale": "Tests engineering analysis and design across structures and machines.",
+      "activities": {
+        "541330-a1": "Calculate structural loads and design bridge supports",
+        "541330-a2": "Design industrial machinery using mechanical engineering calculations",
+        "541330-a3": "Evaluate structural feasibility for a proposed building"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541330-a1",
+          "alternative_code": "237310",
+          "distinguishing_fact": "Calculate structural loads and design bridge supports"
+        },
+        {
+          "activity_id": "541330-a2",
+          "alternative_code": "541512",
+          "distinguishing_fact": "Design industrial machinery using mechanical engineering calculations"
+        },
+        {
+          "activity_id": "541330-a3",
+          "alternative_code": "541320",
+          "distinguishing_fact": "Evaluate structural feasibility for a proposed building"
+        }
+      ]
+    },
+    "541360": {
+      "rationale": "Distinguishes physical measurements from surface and parcel surveys.",
+      "activities": {
+        "541360-a1": "Measure subsurface strata with seismic surveys for engineering projects",
+        "541360-a2": "Interpret magnetic survey data for mineral exploration",
+        "541360-a3": "Map underground resources from gravity measurements"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541360-a1",
+          "alternative_code": "541370",
+          "distinguishing_fact": "Measure subsurface strata with seismic surveys for engineering projects"
+        },
+        {
+          "activity_id": "541360-a2",
+          "alternative_code": "541370",
+          "distinguishing_fact": "Interpret magnetic survey data for mineral exploration"
+        },
+        {
+          "activity_id": "541360-a3",
+          "alternative_code": "541370",
+          "distinguishing_fact": "Map underground resources from gravity measurements"
+        }
+      ]
+    },
+    "541370": {
+      "rationale": "Tests surface geometry and legal boundaries including underground easements.",
+      "activities": {
+        "541370-a1": "Survey parcel boundaries for a land division",
+        "541370-a2": "Map the legal extent of underground utility easements",
+        "541370-a3": "Survey and map sea floor topography"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541370-a1",
+          "alternative_code": "541360",
+          "distinguishing_fact": "Survey parcel boundaries for a land division"
+        },
+        {
+          "activity_id": "541370-a2",
+          "alternative_code": "541360",
+          "distinguishing_fact": "Map the legal extent of underground utility easements"
+        },
+        {
+          "activity_id": "541370-a3",
+          "alternative_code": "541320",
+          "distinguishing_fact": "Survey and map sea floor topography"
+        }
+      ]
+    },
+    "561730": {
+      "rationale": "Tests direct care and installation including design bundled with installation.",
+      "activities": {
+        "561730-a1": "Install shrubs and lawns for property owners",
+        "561730-a2": "Maintain landscape plantings on commercial grounds",
+        "561730-a3": "Design and install garden plantings as a single landscaping service"
+      },
+      "contrasts": [
+        {
+          "activity_id": "561730-a1",
+          "alternative_code": "541320",
+          "distinguishing_fact": "Install shrubs and lawns for property owners"
+        },
+        {
+          "activity_id": "561730-a2",
+          "alternative_code": "541320",
+          "distinguishing_fact": "Maintain landscape plantings on commercial grounds"
+        },
+        {
+          "activity_id": "561730-a3",
+          "alternative_code": "541320",
+          "distinguishing_fact": "Design and install garden plantings as a single landscaping service"
+        }
+      ]
+    },
+    "541511": {
+      "rationale": "Distinguishes bespoke software work from integration and operation.",
+      "activities": {
+        "541511-a1": "Write ordering software for one client's workflow",
+        "541511-a2": "Modify an application for one customer's requirements",
+        "541511-a3": "Test and support custom software developed for a specific customer"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541511-a1",
+          "alternative_code": "541512",
+          "distinguishing_fact": "Write ordering software for one client's workflow"
+        },
+        {
+          "activity_id": "541511-a2",
+          "alternative_code": "541519",
+          "distinguishing_fact": "Modify an application for one customer's requirements"
+        },
+        {
+          "activity_id": "541511-a3",
+          "alternative_code": "541513",
+          "distinguishing_fact": "Test and support custom software developed for a specific customer"
+        }
+      ]
+    },
+    "541512": {
+      "rationale": "Tests integrated system design across computing components.",
+      "activities": {
+        "541512-a1": "Design an integrated warehouse system connecting scanners software and networks",
+        "541512-a2": "Plan a connected hardware software and communications system for a client site",
+        "541512-a3": "Design and install an integrated computing and communications system"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541512-a1",
+          "alternative_code": "541511",
+          "distinguishing_fact": "Design an integrated warehouse system connecting scanners software and networks"
+        },
+        {
+          "activity_id": "541512-a2",
+          "alternative_code": "541513",
+          "distinguishing_fact": "Plan a connected hardware software and communications system for a client site"
+        },
+        {
+          "activity_id": "541512-a3",
+          "alternative_code": "541519",
+          "distinguishing_fact": "Design and install an integrated computing and communications system"
+        }
+      ]
+    },
+    "541513": {
+      "rationale": "Tests operation of computing facilities at the client site.",
+      "activities": {
+        "541513-a1": "Run a client's data processing center on its premises",
+        "541513-a2": "Manage daily operation of a customer's computer systems on site",
+        "541513-a3": "Operate a client's server facility on site under contract"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541513-a1",
+          "alternative_code": "541512",
+          "distinguishing_fact": "Run a client's data processing center on its premises"
+        },
+        {
+          "activity_id": "541513-a2",
+          "alternative_code": "541511",
+          "distinguishing_fact": "Manage daily operation of a customer's computer systems on site"
+        },
+        {
+          "activity_id": "541513-a3",
+          "alternative_code": "541519",
+          "distinguishing_fact": "Operate a client's server facility on site under contract"
+        }
+      ]
+    },
+    "237310": {
+      "rationale": "Tests civil construction as distinct from supplying materials or designs.",
+      "activities": {
+        "237310-a1": "Reconstruct a public highway",
+        "237310-a2": "Build a road bridge",
+        "237310-a3": "Repair an airport runway"
+      },
+      "contrasts": [
+        {
+          "activity_id": "237310-a1",
+          "alternative_code": "327320",
+          "distinguishing_fact": "Reconstruct a public highway"
+        },
+        {
+          "activity_id": "237310-a2",
+          "alternative_code": "541330",
+          "distinguishing_fact": "Build a road bridge"
+        },
+        {
+          "activity_id": "237310-a3",
+          "alternative_code": "423320",
+          "distinguishing_fact": "Repair an airport runway"
+        }
+      ]
+    },
+    "238210": {
+      "rationale": "Tests installed electrical work and ongoing servicing.",
+      "activities": {
+        "238210-a1": "Install wiring in a new commercial building",
+        "238210-a2": "Service electrical equipment in an existing building",
+        "238210-a3": "Rewire a building during renovation"
+      },
+      "contrasts": [
+        {
+          "activity_id": "238210-a1",
+          "alternative_code": "541330",
+          "distinguishing_fact": "Install wiring in a new commercial building"
+        },
+        {
+          "activity_id": "238210-a2",
+          "alternative_code": "238310",
+          "distinguishing_fact": "Service electrical equipment in an existing building"
+        },
+        {
+          "activity_id": "238210-a3",
+          "alternative_code": "541330",
+          "distinguishing_fact": "Rewire a building during renovation"
+        }
+      ]
+    },
+    "238310": {
+      "rationale": "Tests drywall plaster and insulation trades.",
+      "activities": {
+        "238310-a1": "Install drywall in office interiors",
+        "238310-a2": "Apply ornamental plaster over lath",
+        "238310-a3": "Install building insulation during renovations"
+      },
+      "contrasts": [
+        {
+          "activity_id": "238310-a1",
+          "alternative_code": "238320",
+          "distinguishing_fact": "Install drywall in office interiors"
+        },
+        {
+          "activity_id": "238310-a2",
+          "alternative_code": "238320",
+          "distinguishing_fact": "Apply ornamental plaster over lath"
+        },
+        {
+          "activity_id": "238310-a3",
+          "alternative_code": "238210",
+          "distinguishing_fact": "Install building insulation during renovations"
+        }
+      ]
+    },
+    "327320": {
+      "rationale": "Separates production of wet concrete from distribution or placement.",
+      "activities": {
+        "327320-a1": "Batch concrete to order and deliver it while unhardened",
+        "327320-a2": "Mix wet concrete for delivery to foundation contractors",
+        "327320-a3": "Manufacture fresh concrete for delivery to road crews"
+      },
+      "contrasts": [
+        {
+          "activity_id": "327320-a1",
+          "alternative_code": "423320",
+          "distinguishing_fact": "Batch concrete to order and deliver it while unhardened"
+        },
+        {
+          "activity_id": "327320-a2",
+          "alternative_code": "238110",
+          "distinguishing_fact": "Mix wet concrete for delivery to foundation contractors"
+        },
+        {
+          "activity_id": "327320-a3",
+          "alternative_code": "237310",
+          "distinguishing_fact": "Manufacture fresh concrete for delivery to road crews"
+        }
+      ]
+    },
+    "423320": {
+      "rationale": "Tests merchant wholesale of masonry and mineral materials.",
+      "activities": {
+        "423320-a1": "Buy and resell brick in bulk to contractors",
+        "423320-a2": "Distribute construction sand and gravel as a merchant wholesaler",
+        "423320-a3": "Buy cement and resell it to building supply dealers"
+      },
+      "contrasts": [
+        {
+          "activity_id": "423320-a1",
+          "alternative_code": "327320",
+          "distinguishing_fact": "Buy and resell brick in bulk to contractors"
+        },
+        {
+          "activity_id": "423320-a2",
+          "alternative_code": "237310",
+          "distinguishing_fact": "Distribute construction sand and gravel as a merchant wholesaler"
+        },
+        {
+          "activity_id": "423320-a3",
+          "alternative_code": "423310",
+          "distinguishing_fact": "Buy cement and resell it to building supply dealers"
+        }
+      ]
+    },
+    "112130": {
+      "rationale": "Tests a definition-only goods industry with a single joint production activity.",
+      "activities": {
+        "112130-a1": "Raise cattle for both milk and meat production"
+      },
+      "contrasts": [
+        {
+          "activity_id": "112130-a1",
+          "alternative_code": "112120",
+          "distinguishing_fact": "Raise cattle for both milk and meat production"
+        },
+        {
+          "activity_id": "112130-a1",
+          "alternative_code": "112111",
+          "distinguishing_fact": "Raise cattle for both milk and meat production"
+        },
+        {
+          "activity_id": "112130-a1",
+          "alternative_code": "112112",
+          "distinguishing_fact": "Raise cattle for both milk and meat production"
+        }
+      ],
+      "scope_exception": "Census definition row 65 specifies the joint activity of raising cattle for both milking and meat. Splitting these outputs would change the detailed classification."
+    },
+    "541120": {
+      "rationale": "Tests a definition-only non-lawyer legal services industry.",
+      "activities": {
+        "541120-a1": "Execute real estate documents as an independent non-lawyer notary",
+        "541120-a2": "Receive index and store legal instruments in a non-lawyer notarial office",
+        "541120-a3": "Approve and execute contracts in a non-lawyer notarial practice"
+      },
+      "contrasts": [
+        {
+          "activity_id": "541120-a1",
+          "alternative_code": "541110",
+          "distinguishing_fact": "Execute real estate documents as an independent non-lawyer notary"
+        },
+        {
+          "activity_id": "541120-a2",
+          "alternative_code": "561410",
+          "distinguishing_fact": "Receive index and store legal instruments in a non-lawyer notarial office"
+        },
+        {
+          "activity_id": "541120-a3",
+          "alternative_code": "561410",
+          "distinguishing_fact": "Approve and execute contracts in a non-lawyer notarial practice"
+        }
+      ]
+    }
+  }
+}
