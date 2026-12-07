@@ -389,9 +389,14 @@ class Wave6Cohort(scale_wave5._ScopedCohort):
     fresh_origin = "wave6_requalification"
 
     def _verify(self, key, expected=None, *, seen=None):
-        if key == f"requests/{COHORT}" and (seen is None or key not in seen):
-            review = _authorization(self.evidence_dir)
-            _check_preflight_files(self.root.parent.parent, review)
+        verify_request = key == f"requests/{COHORT}" and (
+            seen is None or key not in seen
+        )
+        if verify_request:
+            if {p.name for p in _owned_path(self.root, "requests").iterdir()} != {
+                COHORT
+            }:
+                raise ValueError("Wave 6 cohort tranche inventory changed")
             directory = _owned_path(self.root, key)
             if {p.name for p in directory.iterdir()} != {
                 "receipt.json",
@@ -400,7 +405,15 @@ class Wave6Cohort(scale_wave5._ScopedCohort):
                 f"{HOMES}.jsonl",
             }:
                 raise ValueError("Wave 6 cohort request payload inventory changed")
-        return super()._verify(key, expected, seen=seen)
+        result = super()._verify(key, expected, seen=seen)
+        if verify_request:
+            _check_preflight_files(self.artifacts, _authorization(self.evidence_dir))
+        return result
+
+    def verify_ready(self):
+        self.verify_progress()
+        # Check the external proof after all other staged checks, just before rename.
+        self._verify(f"requests/{COHORT}")
 
     def _verified_cohort(self):
         return verified_cohort(self.root)
@@ -484,6 +497,7 @@ def _cohort(parent_root, run, evidence_dir, *, prepare):
         ledger.prior_corpus = corpus
         ledger.witnesses = review["witnesses"]
         ledger.preflight = review
+        ledger.artifacts = parent_root.parent
         ledger.evidence_dir = evidence_dir
         ledger.audit_contents = (
             {
@@ -503,14 +517,18 @@ def _cohort(parent_root, run, evidence_dir, *, prepare):
             },
         )
         frame = _requests(ledger, historical)
-        scale_wave5._freeze_cohort_nodes(
-            ledger, receipt, frame, approved_slots()[0], prepare=prepare
-        )
         ledger._source_lock_owner = get_ident()
         token = _CURRENT.set(ledger)
         try:
-            ledger._verify(f"requests/{COHORT}")
-            ledger.verify_progress()
+            scale_wave5._freeze_cohort_nodes(
+                ledger,
+                receipt,
+                frame,
+                approved_slots()[0],
+                prepare=prepare,
+                verify_before_publish=ledger.verify_ready,
+            )
+            ledger.verify_ready()
             yield ledger
         finally:
             ledger._source_lock_owner = None

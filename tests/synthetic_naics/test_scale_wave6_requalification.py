@@ -114,7 +114,8 @@ def signed_decisions():
     }
 
 
-def test_cohort_export_and_cached_replay_recheck_proof(tmp_path, monkeypatch):
+@pytest.fixture
+def fictional_cohort(tmp_path, monkeypatch):
 
     root = tmp_path / scoped.PARENT_NAME
     root.mkdir()
@@ -181,6 +182,48 @@ def test_cohort_export_and_cached_replay_recheck_proof(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(scoped, "_verified_parent", verified)
+    return root, run, evidence_dir, signed, evidence
+
+
+@pytest.mark.parametrize("change", ["preflight", "raw audit", "staged request"])
+def test_mid_prepare_mutation_leaves_no_published_cohort(
+    fictional_cohort, monkeypatch, change
+):
+    root, run, evidence_dir, signed, evidence = fictional_cohort
+    raw = root.parent / "raw-activity.jsonl"
+    raw.write_bytes(b"original")
+    evidence["evidence"][raw.name] = _hash(raw.read_bytes())
+    signed.write_bytes(_json(evidence))
+    monkeypatch.setattr(scoped, "PREFLIGHT_SHA", _hash(signed.read_bytes()))
+    write_node = scoped.Wave6Cohort._publish_node
+
+    def change_after_render(ledger, key, metadata, files):
+        receipt = write_node(ledger, key, metadata, files)
+        if key == f"requests/{scoped.COHORT}":
+            assert not run.exists()
+            if change == "staged request":
+                (ledger.root / key / "slots.json").write_bytes(b"changed")
+            else:
+                (signed if change == "preflight" else raw).write_bytes(b"changed")
+        return receipt
+
+    monkeypatch.setattr(scoped.Wave6Cohort, "_publish_node", change_after_render)
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        scoped.prepare_cohort(root, run, evidence_dir)
+    assert not run.exists()
+
+
+def test_active_cohort_rechecks_sibling_tranches(fictional_cohort):
+    root, run, evidence_dir, _, _ = fictional_cohort
+    scoped.prepare_cohort(root, run, evidence_dir)
+    with scoped.verified_cohort(run) as current:
+        (run / "requests" / "w006-r2-repair").mkdir()
+        with pytest.raises(ValueError, match="inventory"):
+            current.requests(6, 1, "initial", current.design)
+
+
+def test_cohort_export_and_cached_replay_recheck_proof(fictional_cohort, monkeypatch):
+    root, run, evidence_dir, signed, evidence = fictional_cohort
     signed.write_bytes(b"stale")
     with pytest.raises(ValueError, match="Digest|preflight"):
         scoped.prepare_cohort(root, run, evidence_dir)
@@ -188,9 +231,14 @@ def test_cohort_export_and_cached_replay_recheck_proof(tmp_path, monkeypatch):
     signed.write_bytes(_json(evidence))
 
     with monkeypatch.context() as changed:
-        changed_design = scoped.approved_design(parent.references)
-        changed_design[scoped.HOMES]["activities"]["B"] = "Unsigned different design"
-        changed.setattr(scoped, "approved_design", lambda refs: changed_design)
+        approved = scoped.approved_design
+
+        def unsigned(refs):
+            design = approved(refs)
+            design[scoped.HOMES]["activities"]["B"] = "Unsigned different design"
+            return design
+
+        changed.setattr(scoped, "approved_design", unsigned)
         with pytest.raises(ValueError, match="design"):
             scoped.prepare_cohort(root, run, evidence_dir)
         assert not run.exists()

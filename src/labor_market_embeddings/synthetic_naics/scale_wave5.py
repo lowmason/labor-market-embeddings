@@ -718,7 +718,9 @@ def _check_paths(run):
             raise ValueError("Wave 5 cohort evidence is outside its expected location")
 
 
-def _freeze_cohort_nodes(ledger, receipt, frame, slot_fields, *, prepare):
+def _freeze_cohort_nodes(
+    ledger, receipt, frame, slot_fields, *, prepare, verify_before_publish=None
+):
     run = ledger.root
 
     def nodes(node):
@@ -749,6 +751,23 @@ def _freeze_cohort_nodes(ledger, receipt, frame, slot_fields, *, prepare):
         )
         ledger.request_digest = _hash(_json(request))
 
+    def verify_files():
+        _check_paths(ledger.root)
+        _owned_bytes(ledger.root, "receipt.json", ledger.prepare_sha256)
+        nodes(lambda key, meta, files: _verified_node(ledger, key, meta, files))
+        if ledger._names("requests") != [ledger.cohort] or ledger._names(
+            "design-audits"
+        ) != [ledger.cohort]:
+            raise ValueError(
+                f"Unexpected request or audit outside the fixed {ledger.plan_name} cohort"
+            )
+        if ledger._names("qualifications") or set(
+            ledger._names("requalification-activities")
+        ) - {ledger.cohort}:
+            raise ValueError(
+                f"Unexpected qualification artifact outside the scoped {ledger.plan_name} gate"
+            )
+
     if prepare and not run.exists():
         run.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=run.parent) as temporary:
@@ -756,24 +775,15 @@ def _freeze_cohort_nodes(ledger, receipt, frame, slot_fields, *, prepare):
             stage.mkdir()
             ledger.root = stage
             (stage / "receipt.json").write_bytes(_json(receipt))
-            nodes(ledger._publish_node)
-            _publish(stage, run)
-            ledger.root = run
-    _check_paths(run)
-    _owned_bytes(run, "receipt.json", ledger.prepare_sha256)
-    nodes(lambda key, meta, files: _verified_node(ledger, key, meta, files))
-    if ledger._names("requests") != [ledger.cohort] or ledger._names(
-        "design-audits"
-    ) != [ledger.cohort]:
-        raise ValueError(
-            f"Unexpected request or audit outside the fixed {ledger.plan_name} cohort"
-        )
-    if ledger._names("qualifications") or set(
-        ledger._names("requalification-activities")
-    ) - {ledger.cohort}:
-        raise ValueError(
-            f"Unexpected qualification artifact outside the scoped {ledger.plan_name} gate"
-        )
+            try:
+                nodes(ledger._publish_node)
+                if verify_before_publish is not None:
+                    verify_files()
+                    verify_before_publish()
+                _publish(stage, run)
+            finally:
+                ledger.root = run
+    verify_files()
 
 
 @contextmanager
