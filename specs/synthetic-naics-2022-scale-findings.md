@@ -778,3 +778,41 @@ The continuation ledger is under `artifacts/synthetic-naics/scale-2022-wave8-req
 | Wave 9 initial receipt | `df2725016fca93ec4673fd63d1a71897119734feb5761db29d1e8771870d095c` |
 
 The 756-test project run, separate cold integration test, two whole-change reviews, Ruff and Git whitespace checks passed before the live export. The final review added a regression for stale qualification retries after a sealed export so those retries cannot invalidate an otherwise verified reopen.
+
+## Wave 9 generation and qualification
+
+Wave 9 used all 2,500 signed initial requests in manifest order. A fresh dispatcher process reopened the sealed Plan 14 export and verified its receipt and all 103 payloads. The execution ledger used the 19,833 approved Plan 14 rows as the opening selection and carried all 21,637 historical attempts into global screening.
+
+The initial tranche generated 2,500 descriptions. Mechanical screening passed 2,499, a 99.96% yield against the 80% floor. The independent blind passes covered 2,499 primary descriptions and 400 second-pass descriptions. Five disagreements went to a separate adjudicator. The reconciled results were 2,469 exact, 21 broader or ambiguous, and nine different-code labels. The exact rate was 98.80% overall. All initial format rates passed and stayed fixed through repair.
+
+| Format | Exact | Mechanically eligible | Exact rate |
+| --- | ---: | ---: | ---: |
+| Short phrase | 777 | 799 | 97.25% |
+| Compact description | 896 | 900 | 99.56% |
+| Owner-style | 496 | 500 | 99.20% |
+| Close-code | 300 | 300 | 100.00% |
+
+The first bounded repair generated 242 descriptions across 78 codes. All passed mechanical screening. The second blind pass covered 80 repair descriptions. A separate adjudicator resolved one disagreement, and the repair finished with 239 exact labels and three broader or ambiguous labels. Fresh independently exact close-code evidence resolved `325611`–`325620` and `332618`–`332999`. The terminal qualification passed all 900 opened codes, including three Wave 9 foundry scope exceptions, with 14 resolved recurring pairs and zero pending semantic gates.
+
+The held cumulative checkpoint contains 22,232 descriptions across 900 codes, retains all 19,833 Plan 14 rows, and adds 2,399 Wave 9 descriptions. The opened waves have 268 quota gaps. Waves 10 and 11 account for a further 2,800 unopened slots.
+
+| Census comparison arm | Role | Records | Exact | Near duplicate |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 1 | 0 |
+| Augmented | Test | 3,013 | 0 | 1 |
+
+The Census comparison status is `issue`. Wave 10 remains closed pending Census requalification. Fitting status is `out_of_scope`.
+
+| Checkpoint artifact | SHA-256 |
+| --- | --- |
+| Initial request receipt | `df2725016fca93ec4673fd63d1a71897119734feb5761db29d1e8771870d095c` |
+| Repair request receipt | `4664b414cd78a52e1630acf0c5a1fd8f8b41ec7aeb28094344c2f95611cff5c4` |
+| Terminal qualification receipt | `63563204033a52ec13bb64145f296517e222e2856405e1e7ca99fab21b570be3` |
+| Counts-only Census comparison | `b94ed812e942e8c08bcbc49b72068d77aa5ac76d0eb0486dbd8fe5181b19ba51` |
+| Held checkpoint receipt | `f9591f40f9e018ce5a63ef78bfead8fd33c0cb291b45ccff9a6c1d10e9fe2f07` |
+
+The versioned checkpoint lives under `artifacts/synthetic-naics/scale-2022-wave9-execution/releases/262e13bf157dc5365bd48545cdadad90d6a7882403be6ae08912b64f5787769a/`. The counts-only comparison and replay evidence live under `artifacts/synthetic-naics/scale-2022-wave9-handoffs/round-2/`.
+
+The verified-ledger replay reproduced the held assembly, corpus, report and receipts byte for byte. A fresh isolated comparator process reproduced the counts-only comparison. The replay also verified that all 19,833 opening rows retained their original fields and that the ledger contains only Wave 9 request tranches. The 763 tests in the current project run passed. The legacy cold opening integration test passed in the full run. Independent code review, Ruff and Git whitespace checks found no blocking issues.
