@@ -66,6 +66,15 @@ def test_comparison_cannot_be_rebound(stop):
     from labor_market_embeddings.synthetic_naics.cli import _json
 
     template = release.comparison_template(stop.corpus, "a" * 64)
+    for arm in ("baseline", "augmented"):
+        template[arm].update(
+            status="clear",
+            role_counts=release.ROLE_COUNTS,
+            match_counts={
+                role: {"exact": 0, "near_duplicate": 0} for role in release.ROLE_COUNTS
+            },
+        )
+    scoped.verify_clear_comparison(stop.corpus, "a" * 64, _json(template))
     with pytest.raises(ValueError):
         scoped.verify_clear_comparison(stop.corpus, "b" * 64, _json(template))
 
@@ -119,6 +128,36 @@ def test_scoped_pass_requires_intact_replayed_files(stop, tmp_path, monkeypatch)
     (run / "assembly/corpus.parquet").write_bytes(b"rewritten provenance")
     with pytest.raises(ValueError, match="held"):
         scoped.scoped_pass(stop, run, approval)
+    assert json.loads((run / "hold/status.json").read_bytes()) == {
+        "stage": "independent_replay",
+        "decision": "hold",
+    }
+
+
+def test_independent_replay_records_fixed_hold_and_blocks_reopen(
+    stop, tmp_path, monkeypatch
+):
+    import json
+
+    stop.artifact_root = tmp_path
+    stop.assembly = tmp_path
+    run = tmp_path / scoped.source.RUN_NAME
+    run.mkdir()
+    calls = []
+
+    def failed(*args, **kwargs):
+        calls.append(True)
+        raise ValueError("private fixture diagnostic")
+
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    monkeypatch.setattr(release, "run_wave8_contributor_exclusion", failed)
+    with pytest.raises(ValueError, match="independent"):
+        scoped.independent_replay(stop, run, "live-operator")
+    assert not (run / "hold").exists()
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^Wave 8 requalification held$"):
+            scoped.independent_replay(stop, run, scoped.REPLAY_REVIEWER)
+    assert calls == [True]
     assert json.loads((run / "hold/status.json").read_bytes()) == {
         "stage": "independent_replay",
         "decision": "hold",

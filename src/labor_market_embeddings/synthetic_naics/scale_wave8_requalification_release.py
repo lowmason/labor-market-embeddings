@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -181,7 +182,7 @@ def _gate(run, stage, action, existing_only):
             raise ValueError("Wave 8 requalification held")
         try:
             return action()
-        except Exception:
+        except (Exception, pl.exceptions.PanicException):
             if not existing_only:
                 _publish_node(
                     run,
@@ -217,10 +218,35 @@ def qualify_survivors(
     )
 
 
-def replay_packet(run, reviewer_id):
-    """Bind the independent reviewer's attestation to the complete release evidence."""
+def _require_reviewer(reviewer_id):
     if reviewer_id != REPLAY_REVIEWER:
         raise ValueError("Eligible independent replay reviewer required")
+
+
+def independent_replay(stop: source.Wave8Stop, run: Path, reviewer_id: str) -> dict:
+    """Reproduce both isolated comparisons from the reviewer's cold verified stop."""
+    _require_reviewer(reviewer_id)
+    run = _bound_run(stop, run)
+
+    def replay():
+        upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
+        wire, exclusion = release.run_wave8_contributor_exclusion(
+            stop.assembly / "candidates.jsonl",
+            stop.assembly / "comparison-template.json",
+            upstream / "data",
+            upstream / "conf/data/index_roles.csv",
+            upstream,
+            stop=stop,
+        )
+        _qualify(stop, wire, exclusion, run, existing_only=True, repeat=True)
+        return replay_packet(run, reviewer_id)
+
+    return _gate(run, "independent_replay", replay, existing_only=False)
+
+
+def replay_packet(run, reviewer_id):
+    """Bind the independent reviewer's attestation to the complete release evidence."""
+    _require_reviewer(reviewer_id)
     files = (
         "assembly/receipt.json",
         "assembly/corpus.parquet",
