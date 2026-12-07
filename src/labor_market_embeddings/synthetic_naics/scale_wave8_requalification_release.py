@@ -184,7 +184,7 @@ def _gate(run, stage, action, existing_only):
             raise ValueError("Wave 8 requalification held")
         try:
             return action()
-        except (Exception, pl.exceptions.PanicException):
+        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
             if not existing_only:
                 _publish_node(
                     run,
@@ -354,7 +354,7 @@ def dispatch_wave9(
         try:
             stop = source.verify_wave8_stop(run.parent)
             return _initial_requests(stop, run, reopen)
-        except (Exception, pl.exceptions.PanicException):
+        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
             if not reopen and not published:
                 _publish_node(
                     run,

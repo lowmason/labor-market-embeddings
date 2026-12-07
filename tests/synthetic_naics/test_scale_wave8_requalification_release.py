@@ -87,6 +87,7 @@ def test_reviewer_must_be_eligible(tmp_path):
 @pytest.fixture
 def qualified_stop(stop, tmp_path, monkeypatch):
     import json
+
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
     monkeypatch.setattr(scoped, "_check_source", lambda stop: None)
@@ -126,6 +127,7 @@ def qualified_stop(stop, tmp_path, monkeypatch):
 
 def test_scoped_pass_requires_intact_replayed_files(qualified_stop, monkeypatch):
     import json
+
     from labor_market_embeddings.synthetic_naics.cli import _hash
 
     stop, run, approval = qualified_stop
@@ -182,6 +184,7 @@ def test_wave9_rejects_untrusted_invocation(tmp_path):
 @pytest.fixture
 def wave9_inputs(qualified_stop, monkeypatch):
     from test_scale_ledger import plan
+
     from labor_market_embeddings.synthetic_naics import scale_cli
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
@@ -227,7 +230,7 @@ def wave9_inputs(qualified_stop, monkeypatch):
     raw = _json(audit)
     (operator / "wave9-design-audit.json").write_bytes(raw)
     monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
-    return run, dict(replay_sha256=_hash(approval), audit_sha256=_hash(raw)), codes
+    return run, {"replay_sha256": _hash(approval), "audit_sha256": _hash(raw)}, codes
 
 
 def test_wave9_initial_export_and_verified_reopen(wave9_inputs):
@@ -267,6 +270,7 @@ def test_wave9_initial_export_and_verified_reopen(wave9_inputs):
 )
 def test_wave9_drift_blocks_export_and_reopen(wave9_inputs, cached, target):
     import json
+
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
     run, pins, codes = wave9_inputs
@@ -303,6 +307,7 @@ def test_wave9_drift_blocks_export_and_reopen(wave9_inputs, cached, target):
 
 def test_wave9_cli_verifies_stop(wave9_inputs, monkeypatch):
     from unittest.mock import Mock
+
     from labor_market_embeddings.synthetic_naics import scale_cli
 
     run, pins, _ = wave9_inputs
@@ -335,6 +340,7 @@ def test_wave9_requires_independent_source_audit_even_with_pin(
     wave9_inputs, monkeypatch
 ):
     import json
+
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
     run, pins, _ = wave9_inputs
@@ -356,6 +362,7 @@ def test_wave9_requires_independent_source_audit_even_with_pin(
 )
 def test_wave9_reserved_auditor(wave9_inputs, monkeypatch, cached, auditor):
     import json
+
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
     run, pins, _ = wave9_inputs
