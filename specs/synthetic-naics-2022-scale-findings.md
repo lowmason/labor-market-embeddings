@@ -640,3 +640,45 @@ An independent fresh process reproduced all six proposal files and the counts-on
 The verified dispatcher exported `w007-r1-initial` under `scale-2022-wave6-slot16-requalification/dispatch/requests/`. The export contains 100 batches and 2,500 slots in frozen manifest order, with 25 slots per code. A fresh process reverified the pass and design bindings, reproduced the request receipt, and verified every cached payload byte for byte. This reached the initial Wave 7 request export milestone.
 
 The 410 synthetic NAICS tests and all 590 tests in the full pinned suite passed at `396e890`. The independent whole-change review and Git whitespace check passed before live export. Fitting status is `out_of_scope`.
+
+## Wave 7 generation and qualification
+
+Wave 7 ran the 100 signed Plan 12 batches in manifest order. The initial receipt and all 2,500 request IDs reverified in a fresh process. The execution ledger bound the signed opening and carried forward 16,188 historical attempts, including the superseded Plan 11 attempt. Two Codex generation workers produced all 2,500 responses with zero generation errors. All downstream stages used the response snapshot sealed before 11 later draft edits.
+
+| Tranche | Attempted | Generated | Mechanically eligible | Exact blind labels | Opened quota gaps after qualification |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,500 | 2,495 | 2,447 | 226 |
+| First repair | 163 | 163 | 163 | 160 | 92 |
+| Second repair | 48 | 48 | 47 | 44 | 69 |
+
+Initial mechanical yield was 99.8% against an 80% floor. The eligible-reference screen rejected one exact copy and four near copies. Model-assisted blind review gave 2,447 of 2,495 eligible descriptions exact labels (98.1%), with 27 broader or ambiguous labels and 21 different-code labels. The format rates were 761/795 short phrases (95.7%), 894/900 compact descriptions (99.3%), 496/500 owner-style descriptions (99.2%), and 296/300 close-code descriptions (98.7%). All initial rate gates passed. The independent second pass covered 400 descriptions. Four disagreements were adjudicated in the initial tranche, followed by zero in the first repair and one in the second repair.
+
+The independent activity auditors confirmed 2,337 of 2,447 initial exact descriptions and accepted 11 cited single-activity exceptions. The first repair supplied independently exact close witnesses for all five new recurring pairs. The second repair produced a fresh distinct miss for `562219` against `325315`, which reopened that pair. Eight other recurring pairs remained resolved.
+
+The terminal qualification records `stop` after both allowed repairs. For 24 codes the accepted descriptions still show one substantive work activity. The held diversity codes are `311613`, `424120`, `424130`, `424210`, `424310`, `424340`, `424350`, `424420`, `424430`, `424440`, `424450`, `424460`, `424480`, `424510`, `449110`, `449210`, `456199`, `457210`, `458210`, `459110`, `459120`, `459130`, `459210` and `459420`. The reopened pair adds `562219` to the exhausted semantic codes. [Plan 4](plans/completed/4-synthetic-naics-2022-pairs.md#task-5--run-the-opening-wave-scale-in-waves-and-record-findings)
+
+The held local corpus contains 17,431 descriptions across 700 opened codes. It preserves all 14,937 Plan 12 rows field for field and adds 2,494 Wave 7 descriptions. Of the 69 opened quota gaps, 63 remain from earlier waves and six are in Wave 7. The counts-only Census comparison has status `issue`. The baseline and augmented arms checked the same role inventory. The augmented arm used the 17,431 held descriptions as queries.
+
+| Comparison arm | Held-out role | Role rows | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 1 | 0 |
+| Augmented | Test | 3,013 | 3 | 0 |
+
+The execution ledger is under `artifacts/synthetic-naics/scale-2022-wave7-execution/`. The terminal qualification is `qualifications/w007-r3-repair/`. Counts-only comparison and replay evidence are under `artifacts/synthetic-naics/scale-2022-wave7-handoffs/round-3/`. Model fitting is `out_of_scope`.
+
+A fresh process reconstructed the assembly, held corpus, report and isolated Census comparison byte for byte. It verified zero lost predecessor rows and 2,494 Wave 7 additions. A separate reviewer verified the three request and qualification receipts, the frozen rates and the reopened pair.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Initial request receipt | `feb74858f851fff5c9c05b6ea2fada14940f11c88179be4ecee3a0360ab91b1b` |
+| First repair request receipt | `8f608e9a9a9adde8337cea1e90dd18a1cb575a890a51efdaad8158af3f5dc989` |
+| Second repair request receipt | `caf73d1013e1adeae0a7cf69b08d71bdfb7cd1af16f40afe6954ffe600faabb6` |
+| Terminal qualification receipt | `3ff262c34d794f78b31d1a64714e2d42fe88046024993cdd35bc469f75adf775` |
+| Held corpus | `c29bf8455a95713ce23ba39927bc32e5a6a482da3c6b5d8c9c10682b53e1eb8c` |
+| Held report | `3f1b61ce695a427e840c3904f31e9d055683e47b347c39d7dd89f598276e683a` |
+| Counts-only Census comparison | `c7de818fc2d1cc0682c0159b26616f97f2cc62811a65bb0f7fc1def2d53c8d3c` |
+| Fresh-process replay | `f9ba05619fda7e29f598df3719acfcf07c472cda7860256dcd60b9f026c327af` |
+
+All 602 tests in the full project suite passed on the implementation recorded at `5394105`. The independent source review and Git whitespace check passed.
