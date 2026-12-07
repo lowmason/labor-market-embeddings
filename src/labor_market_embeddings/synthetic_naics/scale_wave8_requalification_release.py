@@ -321,7 +321,7 @@ PLAN = (
     / "specs/plans/14-synthetic-naics-2022-wave-8-requalification.md"
 )
 PLAN_SHA256 = "1e5cdf9f68c62589948929d6411a53cc1fc37fb55e3891f7487f8026b4193b05"
-DESIGN_AUDIT_SHA256 = ""
+DESIGN_AUDIT_SHA256 = "753fe7481ab60a7691a556234814ae7a2119bc0e36f372e3ae091d745fbda6eb"
 DESIGN_AUDITOR = "plan14-wave9-source-auditor"
 
 
