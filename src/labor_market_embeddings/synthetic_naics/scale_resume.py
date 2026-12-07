@@ -965,6 +965,18 @@ class Wave4Dispatch(ScaleLedger):
     """Continue the approved Wave 5 design from the frozen Wave 4 pass."""
 
     allow_local_publication = False
+    wave = 5
+    tranches = WAVE5_TRANCHES
+
+    @property
+    def opening_proof(self):
+        return WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256
+
+    def _verified_dispatch(self):
+        return verified_wave4_dispatch(self.root)
+
+    def _check_dispatch_root(self):
+        _check_wave4_dispatch_root(self.root)
 
     def __init__(self, run, source, design, binding, selection):
         super().__init__(
@@ -997,7 +1009,7 @@ class Wave4Dispatch(ScaleLedger):
         if self._holds_source_locks():
             yield self
         else:
-            with verified_wave4_dispatch(self.root) as ledger:
+            with self._verified_dispatch() as ledger:
                 if ledger.prepare_sha256 != self.prepare_sha256:
                     raise ValueError("Dispatch binding differs from the opened ledger")
                 yield ledger
@@ -1005,9 +1017,11 @@ class Wave4Dispatch(ScaleLedger):
     @contextmanager
     def _publication_lock(self):
         if not self._holds_source_locks():
-            raise ValueError("Publication requires verified Wave 4 source locks")
+            raise ValueError(
+                f"Publication requires verified Wave {self.wave - 1} source locks"
+            )
         with super()._publication_lock():
-            _check_wave4_dispatch_root(self.root)
+            self._check_dispatch_root()
             _check_output_paths(self.root)
             yield
 
@@ -1025,12 +1039,11 @@ class Wave4Dispatch(ScaleLedger):
                 require_prior_qualification=True,
             )
 
-    @staticmethod
-    def _check_tranche(wave, round_no, tranche):
+    def _check_tranche(self, wave, round_no, tranche):
         name = _dispatch(wave, round_no, tranche)
-        if name not in WAVE5_TRANCHES:
+        if name not in self.tranches:
             raise ValueError(
-                "The Wave 4 pass releases only the bounded Wave 5 tranches"
+                f"The Wave {self.wave - 1} pass releases only the bounded Wave {self.wave} tranches"
             )
 
     def _design(self, wave, supplied):
@@ -1049,20 +1062,18 @@ class Wave4Dispatch(ScaleLedger):
         *,
         require_prior_qualification,
     ):
-        prefix = WAVE5_TRANCHES[: round_no - 1]
+        prefix = self.tranches[: round_no - 1]
         if tuple(prior_requests) != prefix or (latest and latest[1]) != (
             prefix[-1] if prefix else None
         ):
             raise ValueError(
-                "Wave 5 tranches require the preceding qualified dispatch in order"
+                f"Wave {self.wave} tranches require the preceding qualified dispatch in order"
             )
         if round_no == 1:
             return (
                 self._initial_slots(cohort),
                 {},
-                ReviewState(
-                    evidence=((WAVE4_PROOF, WAVE4_CHECKPOINT_SHA256),), released_wave=5
-                ),
+                ReviewState(evidence=(self.opening_proof,), released_wave=self.wave),
             )
         slots, parents, state = super()._plan_request(
             wave,
@@ -1074,11 +1085,14 @@ class Wave4Dispatch(ScaleLedger):
             require_prior_qualification=True,
         )
         evidence = dict(state.evidence)
-        if evidence.get(WAVE4_PROOF) != WAVE4_CHECKPOINT_SHA256 or set(evidence) != {
-            WAVE4_PROOF,
+        proof_path, proof_digest = self.opening_proof
+        if evidence.get(proof_path) != proof_digest or set(evidence) != {
+            proof_path,
             *(f"qualifications/{name}/receipt.json" for name in prefix),
         }:
-            raise ValueError("Wave 5 repair lacks the bound qualification history")
+            raise ValueError(
+                f"Wave {self.wave} repair lacks the bound qualification history"
+            )
         previous = Path("qualifications") / prefix[-1]
         receipt = json.loads(
             _owned_bytes(
@@ -1094,7 +1108,7 @@ class Wave4Dispatch(ScaleLedger):
         )
         if summary["decision"] != "needs_repair":
             raise ValueError(
-                "Wave 5 repair requires the preceding needs_repair qualification"
+                f"Wave {self.wave} repair requires the preceding needs_repair qualification"
             )
         return slots, parents, state
 
@@ -1111,18 +1125,18 @@ class Wave4Dispatch(ScaleLedger):
         }, files
 
     def _canonical_request(self, name, seen):
-        round_no = WAVE5_TRANCHES.index(name) + 1
-        prefix = WAVE5_TRANCHES[: round_no - 1]
+        round_no = self.tranches.index(name) + 1
+        prefix = self.tranches[: round_no - 1]
         latest = None
         for offset, prior in enumerate(prefix, 1):
             receipt, digest = self._verify(f"screens/{prior}", seen=seen)
             if receipt["previous_screen"] != (latest and latest[1]) or (
                 receipt["sequence"] != self.opening.sequence + offset
             ):
-                raise ValueError("Broken Wave 5 screen sequence")
+                raise ValueError(f"Broken Wave {self.wave} screen sequence")
             latest = receipt["sequence"], prior, receipt, digest
         slots, parents, state = self._plan_request(
-            5,
+            self.wave,
             round_no,
             self.design,
             latest,
@@ -1132,7 +1146,7 @@ class Wave4Dispatch(ScaleLedger):
         )
         metadata, files = self._request_contents(
             name,
-            5,
+            self.wave,
             round_no,
             "initial" if round_no == 1 else "repair",
             self.design,
@@ -1147,7 +1161,9 @@ class Wave4Dispatch(ScaleLedger):
         ((request_key, request_digest),) = receipt["parents"].items()
         request = seen[request_key][0]
         if name not in request["batches"]:
-            raise ValueError("Wave 5 response batch differs from verified request")
+            raise ValueError(
+                f"Wave {self.wave} response batch differs from verified request"
+            )
         code = request["batches"][name]
         filename = f"{code}.jsonl"
         frozen = _ndjson(
@@ -1173,15 +1189,15 @@ class Wave4Dispatch(ScaleLedger):
         )
 
     def _verify_screen_contents(self, name, receipt, seen):
-        round_no = WAVE5_TRANCHES.index(name) + 1
+        round_no = self.tranches.index(name) + 1
         latest = None
         if round_no > 1:
-            previous = WAVE5_TRANCHES[round_no - 2]
+            previous = self.tranches[round_no - 2]
             record, digest = self._verify(f"screens/{previous}", seen=seen)
             latest = record["sequence"], previous, record, digest
         metadata, history = self._screen_contents(
             name,
-            5,
+            self.wave,
             round_no,
             receipt["tranche"],
             latest,
@@ -1206,13 +1222,17 @@ class Wave4Dispatch(ScaleLedger):
                 return current._verify(key, expected, seen=seen)
             stage, name = key.split("/", 1)
             dispatch = name.split(".", 1)[0] if stage == "responses" else name
-            if dispatch not in WAVE5_TRANCHES:
-                raise ValueError("Only bounded Wave 5 tranches are available")
+            if dispatch not in self.tranches:
+                raise ValueError(
+                    f"Only bounded Wave {self.wave} tranches are available"
+                )
             directory = _owned_path(self.root, key)
             if directory.exists() and any(
                 path.is_symlink() for path in directory.iterdir()
             ):
-                raise ValueError("Wave 5 evidence is outside its expected location")
+                raise ValueError(
+                    f"Wave {self.wave} evidence is outside its expected location"
+                )
             seen = {} if seen is None else seen
             if stage != "requests":
                 receipt, digest = super()._verify(key, expected, seen=seen)
@@ -1235,9 +1255,9 @@ class Wave4Dispatch(ScaleLedger):
                 self._request_digests[name] = self._canonical_request(name, seen)
             canonical = self._request_digests[name]
             if expected is not None and expected != canonical:
-                raise ValueError("Unexpected wave 5 request receipt")
+                raise ValueError(f"Unexpected wave {self.wave} request receipt")
             receipt, digest = super()._verify(key, canonical, seen=seen)
-            for prior in WAVE5_TRANCHES[: WAVE5_TRANCHES.index(name)]:
+            for prior in self.tranches[: self.tranches.index(name)]:
                 _verify_locked_review(
                     self,
                     prior,
@@ -1251,10 +1271,10 @@ class Wave4Dispatch(ScaleLedger):
         if (
             not self._holds_source_locks()
             or stage not in {"requests", "responses", "screens", *REVIEW_STAGES}
-            or dispatch not in WAVE5_TRANCHES
+            or dispatch not in self.tranches
         ):
             raise ValueError(
-                "Only verified Wave 5 tranche artifacts may be published here"
+                f"Only verified Wave {self.wave} tranche artifacts may be published here"
             )
         return super()._publish_node(key, metadata, files)
 

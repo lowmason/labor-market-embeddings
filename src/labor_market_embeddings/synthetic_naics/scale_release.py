@@ -473,6 +473,9 @@ def _current_selection(ledger):
         ledger.manifest,
         recurring_pairs=pairs,
     )
+    preserve = getattr(ledger.opening, "preserve_selection", None)
+    if preserve:
+        corpus = preserve(corpus)
     if pairs:
         needed = {
             rid

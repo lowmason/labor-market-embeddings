@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -155,7 +155,10 @@ def load_prepared(
 
 def _ledger_stage(run):
     from .scale_resume import is_wave4_dispatch_dir, is_wave5_dispatch_dir
+    from .scale_wave6 import is_execution_dir
 
+    if is_execution_dir(run):
+        return "wave6-execution"
     if is_wave5_dispatch_dir(run):
         return "wave5-dispatch"
     if is_wave4_dispatch_dir(run):
@@ -166,6 +169,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave6-execution":
+        from .scale_wave6 import open_execution
+
+        return open_execution(run)
     if stage == "wave5-dispatch":
         from .scale_resume import open_wave5_dispatch
 
@@ -203,7 +210,12 @@ def open_ledger(run: Path) -> ScaleLedger:
 @contextmanager
 def _batch_ledger(run):
     stage = _ledger_stage(run)
-    if stage == "wave5-dispatch":
+    if stage == "wave6-execution":
+        from .scale_wave6 import verified_execution
+
+        with verified_execution(run) as ledger:
+            yield ledger
+    elif stage == "wave5-dispatch":
         from .scale_resume import verified_wave5_dispatch
 
         with verified_wave5_dispatch(run) as ledger:
@@ -297,6 +309,24 @@ def _qualify(args):
         )
 
 
+def _publish_report(args):
+    from .scale_wave6 import is_execution_dir
+
+    context = (
+        _batch_ledger(args.run_dir)
+        if is_execution_dir(args.run_dir)
+        else nullcontext(open_ledger(args.run_dir))
+    )
+    with context as ledger:
+        print(
+            publish_local(
+                ledger,
+                report=args.command == "report",
+                comparison_path=getattr(args, "comparison", None),
+            )
+        )
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -355,6 +385,12 @@ def main(argv=None) -> None:
         resume.add_argument(f"--{name}", type=Path, required=True)
     resume.add_argument("--expected-sha256", required=True)
     resume.set_defaults(handler=prepare_resume)
+    from .scale_wave6 import prepare_execution
+
+    wave6 = commands.add_parser("execute-wave6")
+    wave6.add_argument("--run-dir", type=Path, required=True)
+    wave6.set_defaults(handler=lambda args: prepare_execution(args.run_dir))
+
     requests = commands.add_parser("requests")
     requests.add_argument("--design", type=Path, required=True)
     requests.set_defaults(handler=_requests)
@@ -377,18 +413,10 @@ def main(argv=None) -> None:
         command.add_argument("--round", type=int, required=True)
         command.add_argument("--tranche", default="initial")
     assemble = commands.add_parser("assemble")
-    assemble.set_defaults(
-        handler=lambda args: print(publish_local(open_ledger(args.run_dir)))
-    )
+    assemble.set_defaults(handler=_publish_report)
     report = commands.add_parser("report")
     report.add_argument("--comparison", type=Path)
-    report.set_defaults(
-        handler=lambda args: print(
-            publish_local(
-                open_ledger(args.run_dir), report=True, comparison_path=args.comparison
-            )
-        )
-    )
+    report.set_defaults(handler=_publish_report)
     ingest = commands.add_parser("ingest")
     ingest.set_defaults(handler=_ingest)
     ingest.add_argument("--batch-id", required=True)

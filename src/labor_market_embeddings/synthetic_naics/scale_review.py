@@ -1409,6 +1409,9 @@ def qualify(
 
 def _finish(stage, screen, plans, judged, handoff, checks, key, disagreements):
     _validate_checks(stage, checks, handoff, screen)
+    validate_auditors = getattr(stage.ledger, "validate_activity_auditors", None)
+    if validate_auditors:
+        validate_auditors(stage, checks)
     combined = {r["code"]: r for r in stage.prior.activities.iter_rows(named=True)}
     combined.update({r["code"]: r for r in checks})
     audited = _frame(list(combined.values()))
