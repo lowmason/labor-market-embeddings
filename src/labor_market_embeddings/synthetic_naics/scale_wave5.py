@@ -583,17 +583,14 @@ def _render_requests(ledger, historical):
     )
 
 
-class Wave5Cohort(_ContinuationLedger):
-    wave = 5
-    cohort = COHORT
-    targets = TARGETS
-    audit = AUDIT
-    parent_stop = STOP
+class _ScopedCohort(_ContinuationLedger):
+    """Single audited cohort with on-demand custody for every operation."""
+
     allow_local_publication = False
 
     @contextmanager
     def _current_cohort(self):
-        current = _CURRENT.get()
+        current = self.active_context.get()
         if (
             current is not None
             and current._source_lock_owner == get_ident()
@@ -602,9 +599,11 @@ class Wave5Cohort(_ContinuationLedger):
         ):
             yield current
             return
-        with verified_cohort(self.root) as current:
+        with self._verified_cohort() as current:
             if current.prepare_sha256 != self.prepare_sha256:
-                raise ValueError("Wave 5 cohort binding differs from the opened ledger")
+                raise ValueError(
+                    f"Wave {self.wave} cohort binding differs from the opened ledger"
+                )
             yield current
 
     def requests(
@@ -612,22 +611,22 @@ class Wave5Cohort(_ContinuationLedger):
     ):
         with self._current_cohort() as current:
             if (wave, round_no, tranche) != (
-                5,
+                self.wave,
                 1,
                 "initial",
             ) or design != current.design:
                 raise ValueError(
-                    "Only the fixed Plan 9 design and cohort may be exported"
+                    f"Only the fixed {self.plan_name} design and cohort may be exported"
                 )
-            return current._verify(f"requests/{COHORT}")[0]
+            return current._verify(f"requests/{self.cohort}")[0]
 
     def read_batch(self, batch_id):
         with self._current_cohort() as current:
-            return super(Wave5Cohort, current).read_batch(batch_id)
+            return super(_ScopedCohort, current).read_batch(batch_id)
 
     def ingest(self, batch_id, raw, model_version, settings):
         with self._current_cohort() as current:
-            return super(Wave5Cohort, current).ingest(
+            return super(_ScopedCohort, current).ingest(
                 batch_id, raw, model_version, settings
             )
 
@@ -636,18 +635,20 @@ class Wave5Cohort(_ContinuationLedger):
             if current is not self:
                 return current._verify(key, expected, seen=seen)
         if key.startswith("requests/"):
-            if key != f"requests/{COHORT}" or expected not in (
+            if key != f"requests/{self.cohort}" or expected not in (
                 None,
                 self.request_digest,
             ):
-                raise ValueError("Request differs from the fixed Plan 9 cohort")
+                raise ValueError(
+                    f"Request differs from the fixed {self.plan_name} cohort"
+                )
             expected = self.request_digest
-            _verified_node(self, AUDIT, *self.audit_contents)
+            _verified_node(self, self.audit, *self.audit_contents)
         return super()._verify(key, expected, seen=seen)
 
     def _screen_histories(self, historical, fresh, references, *, confirmed_ids):
         combined = pl.concat(
-            [historical, fresh.with_columns(pl.lit("wave5_fresh").alias("origin"))],
+            [historical, fresh.with_columns(pl.lit(self.fresh_origin).alias("origin"))],
             how="diagonal_relaxed",
         )
         allowed = set(self.prior_corpus["example_id"]) | set(fresh["example_id"])
@@ -662,15 +663,22 @@ class Wave5Cohort(_ContinuationLedger):
         ).select(sorted(screened.columns))
 
     def _publish_node(self, key, metadata, files):
-        allowed = {AUDIT, ACTIVITY, f"requests/{COHORT}", f"screens/{COHORT}"}
+        allowed = {
+            self.audit,
+            f"requalification-activities/{self.cohort}",
+            f"requests/{self.cohort}",
+            f"screens/{self.cohort}",
+        }
         allowed.update(
-            f"{stage}/{COHORT}"
+            f"{stage}/{self.cohort}"
             for stage in REVIEW_STAGE_FILES
             if stage != "qualifications"
         )
-        allowed.update(f"responses/{COHORT}.{code}" for code in TARGETS)
+        allowed.update(f"responses/{self.cohort}.{code}" for code in self.targets)
         if key not in allowed:
-            raise ValueError("Plan 9 requires the dedicated scoped activity gate")
+            raise ValueError(
+                f"{self.plan_name} requires the dedicated scoped activity gate"
+            )
         return super()._publish_node(key, metadata, files)
 
     def _review_history_context(self):
@@ -683,6 +691,23 @@ class Wave5Cohort(_ContinuationLedger):
             yield
 
 
+class Wave5Cohort(_ScopedCohort):
+    """Plan 9 fixed cohort."""
+
+    plan_name = "Plan 9"
+    active_context = _CURRENT
+    fresh_origin = "wave5_fresh"
+
+    wave = 5
+    cohort = COHORT
+    targets = TARGETS
+    audit = AUDIT
+    parent_stop = STOP
+
+    def _verified_cohort(self):
+        return verified_cohort(self.root)
+
+
 def _check_paths(run):
     _check_output_paths(run)
     for name in ("design-audits", "requalification-activities"):
@@ -691,6 +716,64 @@ def _check_paths(run):
             path.is_symlink() for path in directory.rglob("*")
         ):
             raise ValueError("Wave 5 cohort evidence is outside its expected location")
+
+
+def _freeze_cohort_nodes(ledger, receipt, frame, slot_fields, *, prepare):
+    run = ledger.root
+
+    def nodes(node):
+        audit = node(ledger.audit, *ledger.audit_contents)
+        request = node(
+            f"requests/{ledger.cohort}",
+            {
+                "wave": ledger.wave,
+                "round": 1,
+                "tranche": "initial",
+                "parents": {},
+                "attempted": frame.height,
+                "batches": {f"{ledger.cohort}.{code}": code for code in ledger.targets},
+                "review_evidence": {
+                    f"{ledger.audit}/receipt.json": _hash(_json(audit))
+                },
+            },
+            {
+                "design.json": _json(ledger.design),
+                "slots.json": _json(
+                    frame.select(*slot_fields, "slot_id", "example_id").to_dicts()
+                ),
+                **{
+                    f"{c}.jsonl": _dump(frame.filter(pl.col("code") == c))
+                    for c in ledger.targets
+                },
+            },
+        )
+        ledger.request_digest = _hash(_json(request))
+
+    if prepare and not run.exists():
+        run.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=run.parent) as temporary:
+            stage = Path(temporary) / "cohort"
+            stage.mkdir()
+            ledger.root = stage
+            (stage / "receipt.json").write_bytes(_json(receipt))
+            nodes(ledger._publish_node)
+            _publish(stage, run)
+            ledger.root = run
+    _check_paths(run)
+    _owned_bytes(run, "receipt.json", ledger.prepare_sha256)
+    nodes(lambda key, meta, files: _verified_node(ledger, key, meta, files))
+    if ledger._names("requests") != [ledger.cohort] or ledger._names(
+        "design-audits"
+    ) != [ledger.cohort]:
+        raise ValueError(
+            f"Unexpected request or audit outside the fixed {ledger.plan_name} cohort"
+        )
+    if ledger._names("qualifications") or set(
+        ledger._names("requalification-activities")
+    ) - {ledger.cohort}:
+        raise ValueError(
+            f"Unexpected qualification artifact outside the scoped {ledger.plan_name} gate"
+        )
 
 
 @contextmanager
@@ -764,59 +847,9 @@ def _cohort(parent_root, run, evidence_dir, *, prepare):
             },
         )
 
-        def nodes(node):
-            audit = node(AUDIT, *ledger.audit_contents)
-            request = node(
-                f"requests/{COHORT}",
-                {
-                    "wave": 5,
-                    "round": 1,
-                    "tranche": "initial",
-                    "parents": {},
-                    "attempted": frame.height,
-                    "batches": {f"{COHORT}.{code}": code for code in TARGETS},
-                    "review_evidence": {f"{AUDIT}/receipt.json": _hash(_json(audit))},
-                },
-                {
-                    "design.json": _json(ledger.design),
-                    "slots.json": _json(
-                        frame.select(
-                            *approved_slots()[0], "slot_id", "example_id"
-                        ).to_dicts()
-                    ),
-                    **{
-                        f"{c}.jsonl": _dump(frame.filter(pl.col("code") == c))
-                        for c in TARGETS
-                    },
-                },
-            )
-            ledger.request_digest = _hash(_json(request))
-
-        if prepare and not run.exists():
-            run.parent.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=run.parent) as temporary:
-                stage = Path(temporary) / "cohort"
-                stage.mkdir()
-                ledger.root = stage
-                (stage / "receipt.json").write_bytes(_json(receipt))
-                nodes(ledger._publish_node)
-                _publish(stage, run)
-                ledger.root = run
-        _check_paths(run)
-        _owned_bytes(run, "receipt.json", ledger.prepare_sha256)
-        nodes(lambda key, meta, files: _verified_node(ledger, key, meta, files))
-        if ledger._names("requests") != [COHORT] or ledger._names("design-audits") != [
-            COHORT
-        ]:
-            raise ValueError(
-                "Unexpected request or audit outside the fixed Plan 9 cohort"
-            )
-        if ledger._names("qualifications") or set(
-            ledger._names("requalification-activities")
-        ) - {COHORT}:
-            raise ValueError(
-                "Unexpected qualification artifact outside the scoped Plan 9 gate"
-            )
+        _freeze_cohort_nodes(
+            ledger, receipt, frame, approved_slots()[0], prepare=prepare
+        )
         ledger._source_lock_owner = get_ident()
         token = _CURRENT.set(ledger)
         try:

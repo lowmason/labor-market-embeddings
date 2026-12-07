@@ -156,7 +156,10 @@ def load_prepared(
 def _ledger_stage(run):
     from .scale_resume import is_wave4_dispatch_dir, is_wave5_dispatch_dir
     from .scale_wave6 import is_execution_dir
+    from .scale_wave6_requalification import RUN_NAME as wave6_child_name
 
+    if run.name == "cohort" and run.parent.name == wave6_child_name:
+        return "wave6-cohort"
     if is_execution_dir(run):
         return "wave6-execution"
     if is_wave5_dispatch_dir(run):
@@ -169,6 +172,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave6-cohort":
+        from .scale_wave6_requalification import open_cohort
+
+        return open_cohort(run)
     if stage == "wave6-execution":
         from .scale_wave6 import open_execution
 
@@ -210,7 +217,12 @@ def open_ledger(run: Path) -> ScaleLedger:
 @contextmanager
 def _batch_ledger(run):
     stage = _ledger_stage(run)
-    if stage == "wave6-execution":
+    if stage == "wave6-cohort":
+        from .scale_wave6_requalification import verified_cohort
+
+        with verified_cohort(run) as ledger:
+            yield ledger
+    elif stage == "wave6-execution":
         from .scale_wave6 import verified_execution
 
         with verified_execution(run) as ledger:
@@ -358,6 +370,17 @@ def main(argv=None) -> None:
         wave5.add_argument(f"--{name}", type=Path, required=True)
     wave5.set_defaults(
         handler=lambda a: prepare_wave5_cohort(
+            a.parent_run_dir, a.run_dir, a.evidence_dir
+        )
+    )
+
+    from .scale_wave6_requalification import prepare_cohort as prepare_wave6_cohort
+
+    wave6_cohort = commands.add_parser("wave6-cohort")
+    for name in ("parent-run-dir", "run-dir", "evidence-dir"):
+        wave6_cohort.add_argument(f"--{name}", type=Path, required=True)
+    wave6_cohort.set_defaults(
+        handler=lambda a: prepare_wave6_cohort(
             a.parent_run_dir, a.run_dir, a.evidence_dir
         )
     )
