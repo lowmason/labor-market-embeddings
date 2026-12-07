@@ -46,6 +46,7 @@ def dispatch_inputs(tmp_path, monkeypatch):
         }
     )
     q = SimpleNamespace(
+        request_digest="a" * 64,
         root=tmp_path / "parent",
         run=operator.parent,
         ledger=SimpleNamespace(
@@ -203,3 +204,64 @@ def test_replay_rejects_nonzero_final_comparison(tmp_path, monkeypatch):
         release.replay_packet(q, "fixture-cold")
     with pytest.raises(ValueError, match="independent|Independent"):
         release.replay_packet(q, "fixture-auditor")
+
+
+def test_dispatch_uses_fresh_config(dispatch_inputs, monkeypatch):
+    from copy import deepcopy
+
+    q, pins, codes = dispatch_inputs
+    fresh = deepcopy(q)
+    q.ledger.config["prompt_revision"] = "stale-local-config"
+    monkeypatch.setattr(release, "_fresh_qualification", lambda _: fresh)
+    release.dispatch_wave8(q, **pins)
+    assert (
+        b"stale-local-config"
+        not in (q.run / "wave8-initial" / f"{codes[0]}.jsonl").read_bytes()
+    )
+
+
+def test_qualified_first_export_failure_records_hold(dispatch_inputs):
+    q, pins, _ = dispatch_inputs
+    q.request_digest = "a" * 64
+    (q.run / "operator/pass.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        release.dispatch_wave8(q, **pins)
+    assert (q.run / "release-hold/hold.json").exists()
+
+
+def test_cli_opens_one_fresh_snapshot(dispatch_inputs, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from labor_market_embeddings.synthetic_naics import scale_cli
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave7_requalification_qualification as qualification,
+    )
+
+    q, pins, _ = dispatch_inputs
+    path = tmp_path / "external" / "source.json"
+    constructor = Mock(return_value=q)
+    monkeypatch.setattr(qualification, "Qualification", constructor)
+    monkeypatch.setattr(
+        release,
+        "_fresh_qualification",
+        lambda p: qualification.Qualification(p.root, p.run, p.design_path),
+    )
+    args = SimpleNamespace(
+        parent_run_dir=q.root, run_dir=q.run, source_design=path, **pins, reopen=False
+    )
+    scale_cli._wave8_initial(args)
+    constructor.assert_called_once_with(q.root, q.run, path)
+
+
+@pytest.mark.parametrize("reopen,bad_pin", [(True, False), (False, True)])
+def test_invalid_invocation_or_read_only_failure_does_not_record_hold(
+    dispatch_inputs, reopen, bad_pin
+):
+    q, pins, _ = dispatch_inputs
+    if bad_pin:
+        pins["audit_sha256"] = "0" * 64
+    (q.run / "operator/pass.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        release.dispatch_wave8(q, **pins, reopen=reopen)
+    assert not (q.run / "release-hold").exists()

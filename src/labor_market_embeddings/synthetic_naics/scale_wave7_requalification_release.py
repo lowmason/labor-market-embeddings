@@ -1,8 +1,12 @@
 """Counts-only handoff, survivor qualification, and initial Wave 8 release."""
 
+import fcntl
 import io
 import json
+import os
 from collections import defaultdict
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
@@ -13,7 +17,7 @@ from .cli import _hash, _json
 from .scale_wave7_requalification_qualification import _publish_node
 
 # Installed only after the independent live reviews are complete.
-REPLAY_SHA256 = None
+REPLAY_SHA256 = "4fd567876013e3d6a803e41ac50430d5bc5453ab55befc79bd8f55019f257256"
 DESIGN_AUDIT_SHA256 = None
 
 
@@ -297,7 +301,25 @@ def _operator(q, name):
     return source._owned_path(q.run, f"operator/{name}").read_bytes()
 
 
+@contextmanager
+def _release_lock(run):
+    fd = os.open(run, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def record_hold(q, stage):
+    """Serialize a pre-export stop with initial publication."""
+    with _release_lock(q.run):
+        if source._owned_path(q.run, "wave8-initial").exists():
+            raise ValueError("Initial Wave 8 export already exists")
+        return _record_hold(q, stage)
+
+
+def _record_hold(q, stage):
     """Record a counts-only stop after a failed operator gate."""
     if stage not in {
         "provisional",
@@ -400,26 +422,33 @@ def replay_packet(q, reviewer_id):
     }
 
 
+@dataclass(frozen=True)
+class QualificationPaths:
+    root: Path
+    run: Path
+    design_path: Path
+
+
 def _fresh_qualification(q):
-    """Reopen original parent, frozen references, preflight and immutable inputs."""
+    """Reopen the selected parent, run and source design exactly once."""
     from .scale_wave7_requalification_qualification import Qualification
 
-    design = (
-        Path(__file__).resolve().parents[3]
-        / ".sdd/13-synthetic-naics-2022-wave-7-requalification/source-design-reviewed.json"
-    )
-    return Qualification(q.root, q.run, design)
+    return Qualification(q.root, q.run, q.design_path)
 
 
 def verified_pass(q, *, cold_sha256):
-    """Rebuild the independent replay packet and check its externally trusted digest."""
+    """Verify the pinned approval against a newly reconstructed qualification."""
+    return _pass_from_qualification(_fresh_qualification(q), cold_sha256)
+
+
+def _pass_from_qualification(q, cold_sha256):
     from .scale_wave5_release import _approved_bytes
 
     if not release._digest(REPLAY_SHA256) or cold_sha256 != REPLAY_SHA256:
         raise ValueError("Missing or different independently pinned replay")
     _require_no_hold(q)
     raw = _approved_bytes(q.run, "operator/cold-review.json", cold_sha256)
-    packet = replay_packet(_fresh_qualification(q), json.loads(raw)["reviewer_id"])
+    packet = replay_packet(q, json.loads(raw)["reviewer_id"])
     if raw != _json(packet):
         raise ValueError("Independent replay does not match rebuilt assembly")
     return {
@@ -433,16 +462,29 @@ def verified_pass(q, *, cold_sha256):
 
 def dispatch_wave8(q, *, cold_sha256, audit_sha256, reopen=False):
     """Export or verify the one initial tranche using externally pinned approvals."""
+    if not release._digest(REPLAY_SHA256) or cold_sha256 != REPLAY_SHA256:
+        raise ValueError("Missing or different independently pinned replay")
+    if not release._digest(DESIGN_AUDIT_SHA256) or audit_sha256 != DESIGN_AUDIT_SHA256:
+        raise ValueError("Missing or different independently pinned design audit")
+    fresh = _fresh_qualification(q)
+    with _release_lock(fresh.run):
+        _require_no_hold(fresh)
+        published = source._owned_path(fresh.run, "wave8-initial").exists()
+        try:
+            return _dispatch_verified(fresh, cold_sha256, audit_sha256, reopen)
+        except (ValueError, KeyError, TypeError, OSError, pl.exceptions.PolarsError):
+            if not reopen and not published:
+                _record_hold(fresh, "dispatch")
+            raise
+
+
+def _dispatch_verified(q, cold_sha256, audit_sha256, reopen):
     from .scale_design import validate_design
     from .scale_ledger import ReviewState, ScaleLedger, _dispatch
     from .scale_review import _identity
     from .scale_wave5_release import _approved_bytes
 
-    if not release._digest(REPLAY_SHA256) or cold_sha256 != REPLAY_SHA256:
-        raise ValueError("Missing or different independently pinned replay")
-    if not release._digest(DESIGN_AUDIT_SHA256) or audit_sha256 != DESIGN_AUDIT_SHA256:
-        raise ValueError("Missing or different independently pinned design audit")
-    passed = verified_pass(q, cold_sha256=cold_sha256)
+    passed = _pass_from_qualification(q, cold_sha256)
     pass_sha = _hash(_json(passed))
     _approved_bytes(q.run, "operator/pass.json", pass_sha)
     raw = _operator(q, "wave8-design.json")
@@ -521,11 +563,9 @@ def dispatch_wave8(q, *, cold_sha256, audit_sha256, reopen=False):
         ):
             raise ValueError("Invalid Wave 8 slot formats")
     files["dispatch.json"] = _json({**metadata, **binding, "manifest_order": codes})
-    with ledger._publication_lock():
-        _require_no_hold(q)
-        receipt = _publish_node(
-            q.run, "wave8-initial", files, binding, existing_only=reopen
-        )
+    receipt = _publish_node(
+        q.run, "wave8-initial", files, binding, existing_only=reopen
+    )
     return {
         "request_receipt_sha256": receipt,
         "initial_batches": 100,

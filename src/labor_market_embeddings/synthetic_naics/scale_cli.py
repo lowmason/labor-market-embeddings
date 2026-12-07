@@ -360,10 +360,9 @@ def _publish_report(args):
 
 
 def _wave8_initial(args):
-    from .scale_wave7_requalification_qualification import Qualification
-    from .scale_wave7_requalification_release import dispatch_wave8
+    from .scale_wave7_requalification_release import QualificationPaths, dispatch_wave8
 
-    q = Qualification(args.parent_run_dir, args.run_dir, args.source_design)
+    q = QualificationPaths(args.parent_run_dir, args.run_dir, args.source_design)
     result = dispatch_wave8(
         q,
         cold_sha256=args.cold_sha256,

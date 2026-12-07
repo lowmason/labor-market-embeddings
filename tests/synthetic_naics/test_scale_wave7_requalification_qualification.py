@@ -275,3 +275,18 @@ def test_explicit_failure_spends_only_request():
     assert q._response_rows([request], [response], "g") == [response]
     with pytest.raises(ValueError):
         q._response_rows([request], [response, response], "g")
+
+
+def test_reopen_uses_supplied_design(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave7_requalification_release as release,
+    )
+
+    selected = tmp_path / "external" / "approved.json"
+    args = SimpleNamespace(
+        root=tmp_path / "parent", run=tmp_path / "run", design_path=selected
+    )
+    monkeypatch.setattr(q, "Qualification", lambda root, run, path: path)
+    assert release._fresh_qualification(args) == selected

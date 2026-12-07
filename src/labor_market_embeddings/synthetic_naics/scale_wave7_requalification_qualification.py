@@ -97,14 +97,15 @@ class Qualification:
 
     def __init__(self, parent, run, design_path):
         self.root, self.run = Path(parent), Path(run)
-        verify_preflight(design_path)
+        self.design_path = Path(design_path).absolute()
+        verify_preflight(self.design_path)
         raw, self.source = source.freeze_request_context(
-            parent, run, design_path, source.DESIGN_SHA256, existing_only=True
+            parent, run, self.design_path, source.DESIGN_SHA256, existing_only=True
         )
         self.requests = review._load_lines(raw)
         self.design = json.loads(
             _owned_bytes(
-                Path(design_path).parent, Path(design_path).name, source.DESIGN_SHA256
+                self.design_path.parent, self.design_path.name, source.DESIGN_SHA256
             )
         )
         self.contributors = {
