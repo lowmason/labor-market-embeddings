@@ -932,15 +932,15 @@ def _reconciled(ledger):
     latest = ledger.latest_screen()
     if not latest:
         raise ValueError(
-            "Plan 9 activity qualification requires the verified fresh screen"
+            "Scoped activity qualification requires the verified fresh screen"
         )
     _, evidence = read_pending_review(ledger, *latest, ReviewHistory())
-    if f"review-labels/{COHORT}/receipt.json" not in evidence:
+    if f"review-labels/{ledger.cohort}/receipt.json" not in evidence:
         raise ValueError(
-            "Plan 9 activity qualification requires locked reconciled labels"
+            "Scoped activity qualification requires locked reconciled labels"
         )
-    directory = ledger.root / "review-labels" / COHORT
-    digest = evidence[f"review-labels/{COHORT}/receipt.json"]
+    directory = ledger.root / "review-labels" / ledger.cohort
+    digest = evidence[f"review-labels/{ledger.cohort}/receipt.json"]
     labels = json.loads(_owned_bytes(directory, "receipt.json", digest))
     raw = _owned_bytes(directory, "judged.jsonl", labels["files"]["judged.jsonl"])
     judged = (
@@ -962,7 +962,7 @@ def _fresh_evidence(ledger):
     return full, fresh, judged, evidence
 
 
-def _activity_packet(ledger, fresh, judged, evidence):
+def _activity_packet(ledger, fresh, judged, evidence, *, plan_sha=None):
     _, exact = _joined(fresh, judged.filter(pl.col("outcome") == "exact"))
     fields = (
         "example_id",
@@ -982,7 +982,7 @@ def _activity_packet(ledger, fresh, judged, evidence):
         "needs_second_review",
     )
     return {
-        "plan_sha256": PLAN_SHA,
+        "plan_sha256": PLAN_SHA if plan_sha is None else plan_sha,
         "design": ledger.design,
         "request_sha256": ledger.request_digest,
         "review_evidence": evidence,
@@ -999,35 +999,38 @@ def activity_packet(ledger):
         return _activity_packet(current, fresh, judged, evidence)
 
 
-def _activity_actors(ledger):
-    previous = {DESIGNER, PREFLIGHT_REVIEWER}
-    for code in TARGETS:
-        receipt, _ = ledger._verify(f"responses/{COHORT}.{code}")
+def _activity_actors(ledger, *, source_actors=None):
+    previous = (
+        {DESIGNER, PREFLIGHT_REVIEWER} if source_actors is None else set(source_actors)
+    )
+    for code in ledger.targets:
+        receipt, _ = ledger._verify(f"responses/{ledger.cohort}.{code}")
         previous.update(_generator_ids(receipt["generation_config"]))
     for stage, filename, field in (
         ("locked-primary", "judgments.jsonl", "reviewer_id"),
         ("locked-secondary", "judgments.jsonl", "reviewer_id"),
         ("review-labels", "resolutions.jsonl", "resolver_id"),
     ):
-        directory = ledger.root / stage / COHORT
+        directory = ledger.root / stage / ledger.cohort
         receipt = json.loads(_owned_path(directory, "receipt.json").read_bytes())
         raw = _owned_bytes(directory, filename, receipt["files"][filename])
         previous.update(_identity(json.loads(line)[field]) for line in raw.splitlines())
     return previous
 
 
-def _activity_contents(ledger, submission, packet):
+def _activity_contents(ledger, submission, packet, *, actors=None, boundary_slot=23):
     digest = _hash(_json(packet))
     expected = {r["example_id"]: r for r in packet["rows"]}
     if (
         not isinstance(submission, dict)
         or set(submission) != {"packet_sha256", "auditor_id", "decisions"}
         or submission["packet_sha256"] != digest
-        or _identity(submission["auditor_id"]) in _activity_actors(ledger)
+        or _identity(submission["auditor_id"])
+        in (_activity_actors(ledger) if actors is None else actors)
         or not isinstance(submission["decisions"], list)
     ):
         raise ValueError(
-            "Plan 9 needs an independent activity audit bound to the current packet"
+            "scoped cohort needs an independent activity audit bound to the current packet"
         )
     decisions = {}
     binding_fields = {"review_id", "description_sha256", "activity_id"}
@@ -1040,7 +1043,7 @@ def _activity_contents(ledger, submission, packet):
     }
     for answer in submission["decisions"]:
         if not isinstance(answer, dict):
-            raise TypeError("Invalid Plan 9 fresh activity decision")
+            raise TypeError("Invalid scoped cohort fresh activity decision")
         source = expected.get(answer.get("example_id"))
         if (
             source is None
@@ -1059,25 +1062,25 @@ def _activity_contents(ledger, submission, packet):
                 answer["boundary_confirmed"]
                 and not (
                     answer["confirmed"]
-                    and source["slot"] == 23
+                    and source["slot"] == boundary_slot
                     and source["independent_exact"]
                     and source["needs_second_review"]
                 )
             )
         ):
             raise ValueError(
-                "Invalid Plan 9 fresh activity or boundary witness decision"
+                "Invalid scoped cohort fresh activity or boundary witness decision"
             )
         decisions[answer["example_id"]] = answer
     if decisions.keys() != expected.keys():
         raise ValueError(
-            "Every exact Plan 9 fresh row requires its own activity decision"
+            "Every exact scoped cohort fresh row requires its own activity decision"
         )
     canonical = {**submission, "decisions": [decisions[e] for e in sorted(decisions)]}
     return (
         {
             "packet_sha256": digest,
-            "plan_sha256": PLAN_SHA,
+            "plan_sha256": packet["plan_sha256"],
             "review_evidence": packet["review_evidence"],
         },
         {"decisions.json": _json(canonical)},
@@ -1105,10 +1108,10 @@ def _read_activity(ledger, packet):
     return decisions, _hash(_json(verified))
 
 
-def _scoped_corpus(prior, full, reviewed, decisions, activity_digest):
+def _scoped_corpus(prior, full, reviewed, decisions, activity_digest, *, slots=None):
     """Take admissible fresh rows only in their own authorized slots."""
     before = {_row_key(row): row for row in prior.to_dicts()}
-    allowed = {_row_key(row) for row in approved_slots()}
+    allowed = {_row_key(row) for row in (approved_slots() if slots is None else slots)}
     admitted = {}
     for eid, answer in decisions.items():
         row = reviewed[eid]
@@ -1130,7 +1133,7 @@ def _scoped_corpus(prior, full, reviewed, decisions, activity_digest):
             or position in admitted
             or not _valid_metadata(selected)
         ):
-            raise ValueError("Unauthorized Plan 9 selected row or provenance")
+            raise ValueError("Unauthorized scoped selected row or provenance")
         admitted[position] = selected
     after = before | admitted
     corpus = pl.DataFrame([after[k] for k in sorted(after)], schema=CORPUS_SCHEMA)
