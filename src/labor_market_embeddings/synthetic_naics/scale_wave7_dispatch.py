@@ -22,7 +22,7 @@ from .scale_wave6_slot16_operator import require_no_hold
 
 # Independently approved digests are installed only after their evidence exists.
 REPLAY_SHA256 = "1e9a55143a15e68f96cbd1b18135585a88cd8f110a6818a265a6c93fa256de7e"
-DESIGN_AUDIT_SHA256 = None
+DESIGN_AUDIT_SHA256 = "79354c5c544b210b2154d1e293b5bd8e3ffd134ae13318b8c75f6894c85f2e48"
 INITIAL = (7, 1, "initial")
 NAME = _dispatch(*INITIAL)
 KEY = f"requests/{NAME}"
