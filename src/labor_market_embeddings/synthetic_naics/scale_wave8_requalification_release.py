@@ -18,7 +18,7 @@ from .scale_wave7_requalification_release import _release_lock, survivor_subset
 
 COUNTS_SHA256 = "e60e51c255dd7fa371e9a12ef1b8ed78e7bebda4d7d3f67a3338276483bb4e45"
 SURVIVOR_SHA256 = "734735d569a8140dc96b0355a87f0179813324fd59cea68e4d3554e412e5e566"
-REPLAY_SHA256 = None
+REPLAY_SHA256 = "dc97bcacb73b822a68814f9c7224c81c3e3bef0804ef5e806ffbcfa11657dcc2"
 REPLAY_REVIEWER = "plan14-independent-replay-reviewer"
 
 
