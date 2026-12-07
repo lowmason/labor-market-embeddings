@@ -792,7 +792,9 @@ def review_state(ledger, latest):
     code_waves = dict(ledger.manifest.select("code", "wave").iter_rows())
     stopped_waves = set()
     start = ledger.opening.sequence if ledger.opening else 0
-    for qualification in history.qualifications[start:]:
+    for qualification in history.qualifications:
+        if qualification["sequence"] <= start:
+            continue
         stopped_waves.update(int(w) for w in qualification["failed_rate_waves"])
         for category in (
             "exhausted_semantic_codes",

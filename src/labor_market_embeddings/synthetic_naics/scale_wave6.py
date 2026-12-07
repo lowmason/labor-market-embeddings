@@ -558,7 +558,10 @@ class Wave6Execution(Wave4Dispatch):
 
         for relative, digest in evidence:
             path = Path(relative)
-            if path.parts[0] != "qualifications" or path.parent.name not in TRANCHES:
+            if (
+                path.parts[0] != "qualifications"
+                or path.parent.name not in self.tranches
+            ):
                 continue
             name = path.parent.name
 
@@ -608,13 +611,12 @@ class Wave6Execution(Wave4Dispatch):
     def _identities(raw, field):
         return {_identity(json.loads(line)[field]) for line in raw.splitlines()}
 
-    @staticmethod
-    def _require_independent(role, identities, roles):
+    def _require_independent(self, role, identities, roles):
         if any(
             identities & existing for other, existing in roles.items() if other != role
         ):
             raise ValueError(
-                f"Wave 6 {role} identities must be independent of other execution roles"
+                f"Wave {self.wave} {role} identities must be independent of other execution roles"
             )
 
     def validate_review_role(self, stage, role, identities):

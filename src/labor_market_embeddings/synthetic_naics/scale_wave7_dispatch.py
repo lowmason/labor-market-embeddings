@@ -29,8 +29,8 @@ KEY = f"requests/{NAME}"
 RELEASE = Path("operator/release")
 
 
-def _plan11_reviewers(old):
-    """Recover identities from the signed hold and its frozen activity review lineage."""
+def _plan11_activity(old):
+    """Read the activity receipt bound by the signed Plan 11 hold."""
     operator = _owned_path(old.root.parent, "operator")
     hold = json.loads(_owned_bytes(operator, "hold-replay.json", cohort.HOLD_SHA))
     report = json.loads(
@@ -39,9 +39,14 @@ def _plan11_reviewers(old):
         )
     )
     activity = _owned_path(old.root, cohort.prior.ACTIVITY)
-    receipt = json.loads(
+    return activity, json.loads(
         _owned_bytes(activity, "receipt.json", report["activity_sha256"])
     )
+
+
+def _plan11_reviewers(old):
+    """Recover identities from the signed hold and its frozen activity review lineage."""
+    activity, receipt = _plan11_activity(old)
     submission = json.loads(
         _owned_bytes(activity, "decisions.json", receipt["files"]["decisions.json"])
     )
@@ -61,11 +66,11 @@ def _plan11_reviewers(old):
     return actors
 
 
-def verified_pass(current):
+def _verified_pass_and_selection(current):
     """Recompute the qualification and verify its separately pinned cold replay."""
     require_no_hold(current.root)
     run = current.root.parent
-    corpus, report, _, auditor = qualification._reviewed_selection(current)
+    corpus, report, history, auditor = qualification._reviewed_selection(current)
     rebuilt = qualification._proposal_payloads(current, corpus, report)
     proposal = _owned_path(run, RELEASE / "proposal")
     if {p.name for p in proposal.iterdir()} != set(rebuilt):
@@ -89,13 +94,19 @@ def verified_pass(current):
         REPLAY_SHA256,
         actors | {auditor} | _plan11_reviewers(current.plan11),
     )
-    return {
+    passed = {
         **result,
         **cohort._bindings(),
         "stage": "wave6-slot16-requalification",
         "preflight_sha256": cohort.PREFLIGHT_SHA,
         "cohort_request_sha256": current.request_digest,
     }
+    return passed, (corpus, report, history, auditor)
+
+
+def verified_pass(current):
+    """Return the independently verified Plan 12 pass."""
+    return _verified_pass_and_selection(current)[0]
 
 
 def _approved_design(current, pass_digest):
@@ -167,7 +178,7 @@ def _source(run):
 
 
 def _contents(run, current):
-    passed = verified_pass(current)
+    passed, selection = _verified_pass_and_selection(current)
     digest = _hash(_json(passed))
     _owned_bytes(run.parent, RELEASE / "pass.json", digest)
     design, binding = _approved_design(current, digest)
@@ -202,7 +213,14 @@ def _contents(run, current):
         or set(metadata["batches"].values()) != set(design)
     ):
         raise ValueError("Expected 100 initial Wave 7 batches of 25 slots")
-    return ledger, receipt, {**metadata, "manifest_order": list(design)}, files, passed
+    return (
+        ledger,
+        receipt,
+        {**metadata, "manifest_order": list(design)},
+        files,
+        passed,
+        selection,
+    )
 
 
 def _check_evidence(run, binding, passed):
@@ -250,7 +268,7 @@ class Wave7Dispatch:
             raise ValueError("Plan 12 permits only initial Wave 7 requests")
         run = self.root
         with _source(run) as current:
-            ledger, binding, metadata, files, passed = _contents(run, current)
+            ledger, binding, metadata, files, passed, _ = _contents(run, current)
             if publish and _json(supplied) != files["design.json"]:
                 raise ValueError("Initial requests require the audited design")
             if publish and not run.exists():

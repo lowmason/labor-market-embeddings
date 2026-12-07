@@ -922,3 +922,32 @@ def test_competing_boundary_witnesses_schedule_the_uncovered_pair():
     assert len(confusion) == 1 and confusion[0]["slot"] in (24, 25)
     repair = confusion[0]["contrast"]
     assert repair["source_locators"] == [CODES[0], repair["alternative_code"]]
+
+
+def test_review_state_reports_stop_after_sparse_opening_sequence(monkeypatch):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import scale_review
+
+    history = scale_review.ReviewHistory(
+        qualifications=[
+            {"sequence": 4, "failed_rate_waves": ["4"]},
+            {"sequence": 8, "failed_rate_waves": [], "decision": "pass"},
+            {
+                "sequence": 9,
+                "failed_rate_waves": ["7"],
+                "decision": "stop",
+                "repairs": [],
+            },
+        ],
+        sequences={"w007-r1-initial": 9},
+    )
+    ledger = SimpleNamespace(
+        opening=SimpleNamespace(sequence=8),
+        manifest=pl.DataFrame({"code": ["111111"], "wave": [7]}),
+    )
+    monkeypatch.setattr(scale_review, "_gather", lambda *_: history)
+
+    state = scale_review.review_state(ledger, ("w007-r1-initial",))
+
+    assert state.first_stopped_wave == 7

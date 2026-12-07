@@ -158,7 +158,10 @@ def _ledger_stage(run):
     from .scale_wave6 import is_execution_dir
     from .scale_wave6_requalification import RUN_NAME as wave6_child_name
     from .scale_wave7_dispatch import is_dispatch
+    from .scale_wave7_execution import is_execution_dir as is_wave7_execution_dir
 
+    if is_wave7_execution_dir(run):
+        return "wave7-execution"
     if is_dispatch(run):
         return "wave7-dispatch"
     if run.name == "cohort" and run.parent.name == wave6_child_name:
@@ -175,6 +178,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave7-execution":
+        from .scale_wave7_execution import open_execution
+
+        return open_execution(run)
     if stage == "wave7-dispatch":
         from .scale_wave7_dispatch import Wave7Dispatch
 
@@ -224,7 +231,12 @@ def open_ledger(run: Path) -> ScaleLedger:
 @contextmanager
 def _batch_ledger(run):
     stage = _ledger_stage(run)
-    if stage == "wave6-cohort":
+    if stage == "wave7-execution":
+        from .scale_wave7_execution import verified_execution
+
+        with verified_execution(run) as ledger:
+            yield ledger
+    elif stage == "wave6-cohort":
         from .scale_wave6_requalification import verified_cohort
 
         with verified_cohort(run) as ledger:
@@ -329,11 +341,12 @@ def _qualify(args):
 
 
 def _publish_report(args):
-    from .scale_wave6 import is_execution_dir
+    from .scale_wave6 import is_execution_dir as is_wave6_execution_dir
+    from .scale_wave7_execution import is_execution_dir as is_wave7_execution_dir
 
     context = (
         _batch_ledger(args.run_dir)
-        if is_execution_dir(args.run_dir)
+        if is_wave6_execution_dir(args.run_dir) or is_wave7_execution_dir(args.run_dir)
         else nullcontext(open_ledger(args.run_dir))
     )
     with context as ledger:
@@ -420,6 +433,12 @@ def main(argv=None) -> None:
     wave6 = commands.add_parser("execute-wave6")
     wave6.add_argument("--run-dir", type=Path, required=True)
     wave6.set_defaults(handler=lambda args: prepare_execution(args.run_dir))
+
+    from .scale_wave7_execution import prepare_execution as prepare_wave7_execution
+
+    wave7 = commands.add_parser("execute-wave7")
+    wave7.add_argument("--run-dir", type=Path, required=True)
+    wave7.set_defaults(handler=lambda args: prepare_wave7_execution(args.run_dir))
 
     requests = commands.add_parser("requests")
     requests.add_argument("--design", type=Path, required=True)
