@@ -265,6 +265,12 @@ class Slot16Cohort(scale_wave5._ScopedCohort):
                 f"{role} must be independent of design and witness adoption"
             )
 
+    def screen(self, *args, **kwargs):
+        from .scale_wave6_slot16_operator import hold_on_history_conflict
+
+        with hold_on_history_conflict(self.root):
+            return super().screen(*args, **kwargs)
+
     def _screen_histories(self, historical, fresh, references, *, confirmed_ids):
         additions = self.plan11_screen.filter(
             pl.col("origin") == self.plan11.fresh_origin
@@ -436,11 +442,16 @@ def prepare_cohort(parent_root: Path, run: Path, evidence_dir: Path):
 
 @contextmanager
 def verified_cohort(run: Path):
+    from .scale_wave6_slot16_operator import hold_on_history_conflict
+
     binding = json.loads(_owned_path(run, "receipt.json").read_bytes())
-    with _cohort(
-        run.parent.parent / prior.PARENT_NAME,
-        run,
-        Path(binding["evidence_dir"]),
-        prepare=False,
-    ) as ledger:
+    with (
+        hold_on_history_conflict(run),
+        _cohort(
+            run.parent.parent / prior.PARENT_NAME,
+            run,
+            Path(binding["evidence_dir"]),
+            prepare=False,
+        ) as ledger,
+    ):
         yield ledger

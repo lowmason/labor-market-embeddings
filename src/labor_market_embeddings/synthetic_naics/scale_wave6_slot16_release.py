@@ -12,6 +12,7 @@ from .cli import _hash, _json
 from .scale_requalification import _owned_path, _verified_node
 from .scale_resume import _owned_bytes
 from .scale_review import _identity
+from .scale_wave6_slot16_operator import hold_on_history_conflict, require_no_hold
 
 EXPECTED_INVENTORY = {
     "selected_rows": 14_937,
@@ -171,6 +172,7 @@ def _selection(ledger, full, fresh, child, decisions, digest):
 
 
 def _reviewed_selection(current):
+    require_no_hold(current.root)
     full, fresh, child, evidence = _evidence(current)
     decisions, digest, auditor = _read_activity(
         current, _packet(current, fresh, child, evidence)
@@ -179,7 +181,7 @@ def _reviewed_selection(current):
 
 
 def build_selection(ledger):
-    with ledger._current_cohort() as current:
+    with hold_on_history_conflict(ledger.root), ledger._current_cohort() as current:
         return _reviewed_selection(current)[:3]
 
 
@@ -197,6 +199,6 @@ def _proposal_payloads(ledger, corpus, report):
 
 
 def build_proposal(ledger):
-    with ledger._current_cohort() as current:
+    with hold_on_history_conflict(ledger.root), ledger._current_cohort() as current:
         corpus, report, _, _ = _reviewed_selection(current)
         return _proposal_payloads(current, corpus, report)
