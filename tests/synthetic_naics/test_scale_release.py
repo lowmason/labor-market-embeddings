@@ -1510,7 +1510,7 @@ def test_wave9_isolated_reconciliation(
                     module,
                     "leaking_texts",
                     lambda *a, **k: (
-                        [True]
+                        [True, True, True, False, False, False]
                         if fault == "short_flags"
                         else [True, False, False, False, False, False, False]
                     ),
