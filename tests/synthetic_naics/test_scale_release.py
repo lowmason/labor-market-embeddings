@@ -1218,3 +1218,134 @@ def test_wave8_parent_rejects_noncanonical_response(
         )
     assert str(error.value) == release._WAVE8_HOLD
     assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize("fault", ["empty", "directory", "link", "conflict", "foreign"])
+def test_conflicting_wave8_publication_preserves_previous_stage(
+    tmp_path, monkeypatch, capsys, fault
+):
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave8_requalification as wave,
+    )
+
+    def failed_stop(_):
+        raise ValueError("private failure")
+
+    monkeypatch.setattr(wave, "verify_wave8_stop", failed_stop)
+    destination = tmp_path / wave.RUN_NAME / "exclusion"
+    destination.mkdir(parents=True)
+    counts = destination / "counts.json"
+    if fault == "directory":
+        counts.mkdir()
+    elif fault == "link":
+        target = tmp_path / "private-name"
+        target.write_bytes(_json({"status": "hold"}))
+        counts.symlink_to(target)
+    elif fault == "conflict":
+        counts.write_bytes(b"prior receipt")
+    elif fault == "foreign":
+        (destination / "private-name").mkdir()
+    original = list(destination.iterdir())
+    assert release._publish_wave8_stage(tmp_path) == 1
+    assert list(destination.iterdir()) == original
+    if fault == "conflict":
+        assert counts.read_bytes() == b"prior receipt"
+    assert capsys.readouterr() == ("", "")
+
+
+def test_wave8_public_receipt_can_be_mutated_without_changing_gate(
+    fictional_exclusion, monkeypatch
+):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    _, _, candidates, template, data, roles = fictional_exclusion
+    frame, handoff = release._read_handoff(candidates, template)
+    stop = SimpleNamespace(
+        assembly_sha256=handoff["assembly_sha256"],
+        candidate_sha256=_hash(candidates.read_bytes()),
+        template_sha256=_hash(template.read_bytes()),
+        protection={},
+        corpus=frame.with_columns(pl.lit("000001").alias("code")),
+    )
+    binding = {
+        "assembly_sha256": stop.assembly_sha256,
+        "template_sha256": stop.template_sha256,
+        "candidate_sha256": stop.candidate_sha256,
+        "protection_sha256": _hash(_json({})),
+    }
+    monkeypatch.setattr(release, "_wave8_binding", lambda: binding)
+    monkeypatch.setattr(release, "_WAVE8_SIZE", frame.height)
+    monkeypatch.setattr(release, "_WAVE8_MATRIX", deepcopy(release._WAVE8_MATRIX))
+
+    def replay(command, **kwargs):
+        directory = Path(command[command.index("--wave8-child") + 1])
+        wire = release.candidate_bytes(frame.slice(1))
+        receipt = release._wave8_receipt(binding, handoff["baseline_sha256"], wire, 1)
+        (directory / "counts.json").write_bytes(_json(receipt))
+        (directory / "survivors.jsonl").write_bytes(wire)
+
+    monkeypatch.setattr(release.subprocess, "run", replay)
+    args = candidates, template, data, roles, data
+    _, receipt = release.run_wave8_contributor_exclusion(*args, stop=stop)
+    receipt["selection"]["match_counts"]["test"]["exact"] = 777
+    receipt["baseline_match_counts"]["test"]["exact"] = 888
+    assert receipt["selection"]["contributors_match_counts"]["test"]["exact"] == 3
+    assert receipt["selection"]["survivors_match_counts"]["test"]["exact"] == 0
+    _, second = release.run_wave8_contributor_exclusion(*args, stop=stop)
+    assert second["selection"]["match_counts"]["test"]["exact"] == 3
+
+
+def test_publish_verified_wave8_stop_without_repeating_cold_replay(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave8_requalification as wave,
+    )
+
+    stop = SimpleNamespace(artifact_root=tmp_path, assembly=tmp_path)
+    monkeypatch.setattr(
+        wave, "verify_wave8_stop", lambda root: pytest.fail("unexpected repeat")
+    )
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    receipt = {"fixture": 1}
+    monkeypatch.setattr(
+        release,
+        "run_wave8_contributor_exclusion",
+        lambda *a, **k: (b"selection", receipt),
+    )
+    assert release.publish_wave8_exclusion(stop) == 0
+    assert release.publish_wave8_exclusion(stop) == 0
+    folder = tmp_path / wave.RUN_NAME / "exclusion"
+    assert (folder / "survivors.jsonl").read_bytes() == b"selection"
+    counts = folder / "counts.json"
+    alternative = tmp_path / "private-name"
+    counts.rename(alternative)
+    counts.symlink_to(alternative)
+    assert release.publish_wave8_exclusion(stop) == 1
+    assert counts.is_symlink()
+
+
+def test_wave8_cli_conflict_reports_only_stage_error(tmp_path):
+    import subprocess
+    import sys
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave8_requalification as wave,
+    )
+
+    stage = tmp_path / wave.RUN_NAME / "exclusion"
+    stage.mkdir(parents=True)
+    (stage / "private-fixture-name").mkdir()
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", release.__name__, "--wave8-stage", str(tmp_path)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == release._WAVE8_HOLD + "\n"
+    assert (stage / "private-fixture-name").is_dir()

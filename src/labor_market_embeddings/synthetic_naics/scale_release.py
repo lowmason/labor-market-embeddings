@@ -2,16 +2,19 @@
 
 import argparse
 import ast
+import fcntl
 import importlib
 import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from copy import deepcopy
 from ctypes import CDLL
 from dataclasses import dataclass
 from pathlib import Path
@@ -1048,9 +1051,9 @@ def _wave8_receipt(binding, baseline_digest, wire, excluded):
             "excluded_synthetic_rows": excluded,
             "survivor_count": count,
             "survivor_sha256": _hash(wire),
-            "match_counts": _WAVE8_MATRIX,
-            "contributors_match_counts": _WAVE8_MATRIX,
-            "survivors_match_counts": zero,
+            "match_counts": deepcopy(_WAVE8_MATRIX),
+            "contributors_match_counts": deepcopy(_WAVE8_MATRIX),
+            "survivors_match_counts": deepcopy(zero),
         },
     }
 
@@ -1194,44 +1197,90 @@ def run_wave8_contributor_exclusion(
     raise ValueError(_WAVE8_HOLD)
 
 
-def _publish_wave8_stage(root):
-    from .scale_wave8_requalification import RUN_NAME, verify_wave8_stop
+def _same_wave8_artifacts(destination, payloads):
+    folder = os.open(destination, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if set(os.listdir(folder)) != set(payloads):
+            return False
+        if not all(
+            stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+            for name in payloads
+        ):
+            return False
+        for name, expected in payloads.items():
+            fd = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder
+            )
+            with os.fdopen(fd, "rb") as source:
+                if (
+                    not stat.S_ISREG(os.fstat(fd).st_mode)
+                    or source.read(len(expected) + 1) != expected
+                ):
+                    return False
+        return True
+    finally:
+        os.close(folder)
 
-    run = root.absolute() / RUN_NAME
-    if run != run.resolve():
-        raise ValueError(_WAVE8_HOLD)
-    run.mkdir(exist_ok=True)
-    destination = run / "exclusion"
-    with TemporaryDirectory(dir=run) as temporary:
-        stage = Path(temporary) / "exclusion"
-        stage.mkdir()
-        try:
-            with _suppress_comparison_output():
-                stop = verify_wave8_stop(root)
-                upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
-                wire, receipt = run_wave8_contributor_exclusion(
-                    stop.assembly / "candidates.jsonl",
-                    stop.assembly / "comparison-template.json",
-                    upstream / "data",
-                    upstream / "conf/data/index_roles.csv",
-                    upstream,
-                    stop=stop,
-                )
-        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
-            receipt = {"status": "hold"}
-            status = 1
-        else:
-            (stage / "survivors.jsonl").write_bytes(wire)
-            status = 0
-        (stage / "counts.json").write_bytes(_json(receipt))
-        try:
-            stage.rename(destination)
-        except OSError:
-            if not destination.is_dir() or {
-                p.name: p.read_bytes() for p in destination.iterdir()
-            } != {p.name: p.read_bytes() for p in stage.iterdir()}:
-                raise ValueError(_WAVE8_HOLD) from None
-        return status
+
+def _store_wave8_stage(root, payloads):
+    from .scale_wave8_requalification import RUN_NAME
+
+    try:
+        run = root.absolute() / RUN_NAME
+        if run != run.resolve():
+            return False
+        run.mkdir(exist_ok=True)
+        destination = run / "exclusion"
+        with TemporaryDirectory(dir=run) as temporary:
+            stage = Path(temporary) / "exclusion"
+            stage.mkdir()
+            for name, raw in payloads.items():
+                (stage / name).write_bytes(raw)
+            fd = os.open(run, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                if os.path.lexists(destination):
+                    return _same_wave8_artifacts(destination, payloads)
+                stage.rename(destination)
+            finally:
+                os.close(fd)
+        return True
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage status
+        return False
+
+
+def publish_wave8_exclusion(stop: "Wave8Stop") -> int:
+    """Publish a counts-only hold or the approved products from a verified stop."""
+    try:
+        with _suppress_comparison_output():
+            upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
+            wire, receipt = run_wave8_contributor_exclusion(
+                stop.assembly / "candidates.jsonl",
+                stop.assembly / "comparison-template.json",
+                upstream / "data",
+                upstream / "conf/data/index_roles.csv",
+                upstream,
+                stop=stop,
+            )
+            payloads = {"counts.json": _json(receipt), "survivors.jsonl": wire}
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
+        _store_wave8_stage(
+            stop.artifact_root, {"counts.json": _json({"status": "hold"})}
+        )
+        return 1
+    return 0 if _store_wave8_stage(stop.artifact_root, payloads) else 1
+
+
+def _publish_wave8_stage(root):
+    from .scale_wave8_requalification import verify_wave8_stop
+
+    try:
+        with _suppress_comparison_output():
+            stop = verify_wave8_stop(root)
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
+        _store_wave8_stage(root, {"counts.json": _json({"status": "hold"})})
+        return 1
+    return publish_wave8_exclusion(stop)
 
 
 def _publish_counts(destination: Path, evidence: dict) -> None:
@@ -1279,6 +1328,14 @@ def _audit_cli():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--wave8-child"]:
         sys.exit(_wave8_child(sys.argv[2:]))
-    if sys.argv[1:2] == ["--wave8-stage"] and len(sys.argv) == 3:
-        sys.exit(_publish_wave8_stage(Path(sys.argv[2])))
+    if sys.argv[1:2] == ["--wave8-stage"]:
+        try:
+            status = (
+                _publish_wave8_stage(Path(sys.argv[2])) if len(sys.argv) == 3 else 1
+            )
+        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - sanitized CLI boundary
+            status = 1
+        if status:
+            print(_WAVE8_HOLD, file=sys.stderr)
+        sys.exit(status)
     _audit_cli()
