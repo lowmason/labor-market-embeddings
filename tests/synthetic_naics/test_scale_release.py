@@ -1365,6 +1365,9 @@ def test_wave8_cli_conflict_reports_only_stage_error(tmp_path):
         "binding",
         "codes",
         "protection",
+        "baseline",
+        "contributors",
+        "changed_evidence",
         "short_flags",
         "residual",
         "wrong_matrix",
@@ -1377,6 +1380,8 @@ def test_wave9_isolated_reconciliation(
     import os
     from pathlib import Path
 
+    if "NAICS_EMBEDDER_REPO" not in os.environ:
+        pytest.skip("set NAICS_EMBEDDER_REPO to run the pinned comparison fixture")
     upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
     # Reversed single-letter words share padded trigrams, but are not an exact phrase.
     roles = pl.DataFrame(
@@ -1405,6 +1410,7 @@ def test_wave9_isolated_reconciliation(
     rows = [
         ("a", "i h g f e d c b a j"),
         ("b", "a cabinet labelled i h"),
+        ("bb", "i h on the workshop floor"),
         ("c", "h g f e d c b a i. Woodworking shop with many tools."),
         ("d", "g f e d c b a i hickory"),
         ("e", "j i g h f e d c b a k"),
@@ -1458,6 +1464,33 @@ def test_wave9_isolated_reconciliation(
             codes["c"] = "000003"
         else:
             protection["predecessor_ids"] = []
+    if fault in ("binding", "protection", "codes"):
+        monkeypatch.setattr(
+            release,
+            "_wave9_selection",
+            lambda *a, **k: pytest.fail("Invalid child request reached the selector"),
+        )
+    if fault in ("baseline", "contributors"):
+        original_counts = release._ComparisonInputs.match_counts
+
+        def changed_counts(inputs, partition):
+            counts = original_counts(inputs, partition)
+            if fault == "baseline" and partition.height == 0:
+                counts["test"]["exact"] = 1
+            if fault == "contributors" and partition.height == 3:
+                counts["test"]["near_duplicate"] = 0
+            return counts
+
+        monkeypatch.setattr(release._ComparisonInputs, "match_counts", changed_counts)
+    if fault == "changed_evidence":
+        original_exclusion = release._exclude_contributors
+
+        def altered_evidence(*args):
+            wire, evidence = original_exclusion(*args)
+            evidence["contributors_match_counts"]["validation"]["exact"] = 0
+            return wire, evidence
+
+        monkeypatch.setattr(release, "_exclude_contributors", altered_evidence)
     if fault == "wrong_matrix":
         monkeypatch.setattr(
             release,
@@ -1479,7 +1512,7 @@ def test_wave9_isolated_reconciliation(
                     lambda *a, **k: (
                         [True]
                         if fault == "short_flags"
-                        else [True, False, False, False, False, False]
+                        else [True, False, False, False, False, False, False]
                     ),
                 )
             return module
@@ -1497,8 +1530,8 @@ def test_wave9_isolated_reconciliation(
         assert result == 0
         receipt = json.loads((tmp_path / "counts.json").read_bytes())
         wire = (tmp_path / "survivors.jsonl").read_bytes()
-        assert wire == release.candidate_bytes(frame.slice(2))
-        assert receipt["selection"]["excluded_synthetic_rows"] == 2
+        assert wire == release.candidate_bytes(frame.slice(3))
+        assert receipt["selection"]["excluded_synthetic_rows"] == 3
         assert (
             receipt["selection"]["match_counts"]
             == receipt["selection"]["contributors_match_counts"]
