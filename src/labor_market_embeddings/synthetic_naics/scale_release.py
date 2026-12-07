@@ -769,17 +769,24 @@ def _suppress_comparison_output():
 @_suppress_comparison_output()
 def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream_repo):
     """Isolated process entry point. Return only verified input digests and per-role counts."""
-    frame, template = _read_handoff(candidates_path, template_path)
-    with _comparison_inputs(data_dir, roles_csv, upstream_repo) as inputs:
-        for key, candidates in (("baseline", frame.clear()), ("augmented", frame)):
-            counts = inputs.match_counts(candidates)
-            status = (
-                "issue" if any(any(n.values()) for n in counts.values()) else "clear"
-            )
-            template[key].update(
-                role_counts=dict(ROLE_COUNTS), match_counts=counts, status=status
-            )
-    return _comparison(frame, template["assembly_sha256"], template)[1]
+    try:
+        frame, template = _read_handoff(candidates_path, template_path)
+        with _comparison_inputs(data_dir, roles_csv, upstream_repo) as inputs:
+            for key, candidates in (("baseline", frame.clear()), ("augmented", frame)):
+                counts = inputs.match_counts(candidates)
+                status = (
+                    "issue"
+                    if any(any(n.values()) for n in counts.values())
+                    else "clear"
+                )
+                template[key].update(
+                    role_counts=dict(ROLE_COUNTS), match_counts=counts, status=status
+                )
+        return _comparison(frame, template["assembly_sha256"], template)[1]
+    except pl.exceptions.PanicException:
+        # Polars panics can carry protected text and inherit directly from BaseException.
+        pass
+    raise ValueError("Census comparison failed in Polars. No outputs released")
 
 
 def _exclude_contributors(
@@ -880,7 +887,7 @@ def run_contributor_exclusion(
                 roles_csv,
                 upstream_repo,
             )
-    except Exception:  # noqa: BLE001, S110
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001, S110
         # Discard third-party diagnostics, including the original exception and its traceback.
         pass
     raise ValueError("Census contributor exclusion failed; no outputs released")

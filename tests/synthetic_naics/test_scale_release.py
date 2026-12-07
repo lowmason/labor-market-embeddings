@@ -778,3 +778,59 @@ def test_saved_python_buffers_are_drained_before_restoring_pipes(entry_point):
     )
     assert result.stdout == b"restored stdout"
     assert result.stderr == b"restored stderr"
+
+
+@pytest.mark.parametrize("entry_point", ["comparison", "comparison_cli", "exclusion"])
+def test_polars_panic_stays_in_isolation(tmp_path, entry_point):
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    program = dedent("""
+        import os
+        import sys
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+
+        import polars as pl
+        from labor_market_embeddings.synthetic_naics import scale_release as release
+
+        def panic(frame):
+            os.write(1, b"fictional-private-stdout")
+            os.write(2, b"fictional-private-stderr")
+            raise pl.exceptions.PanicException("fictional-private-panic")
+
+        empty = pl.DataFrame(schema={"example_id": pl.String, "description": pl.String})
+        release._read_handoff = lambda *args: (empty, {})
+        release._comparison_inputs = lambda *args: nullcontext(
+            SimpleNamespace(match_counts=panic)
+        )
+        entry, output = sys.argv[1:]
+        if entry == "comparison_cli":
+            sys.argv = [
+                "compare", "--candidates", "fictional-candidates", "--template",
+                "fictional-template", "--data-dir", "fictional-data", "--roles-csv",
+                "fictional-roles", "--upstream-repo", "fictional-upstream",
+                "--output", output,
+            ]
+            release._audit_cli()
+        elif entry == "comparison":
+            release.run_comparison(*([None] * 5))
+        else:
+            release.run_contributor_exclusion(*([None] * 7))
+    """)
+    output = tmp_path / "counts.json"
+    result = subprocess.run(
+        [sys.executable, "-c", program, entry_point, str(output)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "fictional-private" not in result.stdout + result.stderr
+    assert result.returncode == 1
+    assert not output.exists()
+    assert result.stdout == ""
+    if entry_point == "comparison_cli":
+        assert result.stderr == "Comparison failed (ValueError). No counts exported.\n"
+    else:
+        assert "ValueError: Census" in result.stderr

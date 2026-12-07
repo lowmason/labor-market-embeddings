@@ -153,9 +153,21 @@ def load_prepared(
     )
 
 
+def _ledger_stage(run):
+    from .scale_resume import is_wave4_dispatch_dir
+
+    if is_wave4_dispatch_dir(run):
+        return "wave4-dispatch"
+    return json.loads((run / "receipt.json").read_bytes()).get("stage")
+
+
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
-    stage = json.loads((run / "receipt.json").read_bytes()).get("stage")
+    stage = _ledger_stage(run)
+    if stage == "wave4-dispatch":
+        from .scale_resume import open_wave4_dispatch
+
+        return open_wave4_dispatch(run)
     if stage == "wave4-cohort":
         from .scale_wave4 import open_cohort
 
@@ -180,8 +192,13 @@ def open_ledger(run: Path) -> ScaleLedger:
 
 @contextmanager
 def _batch_ledger(run):
-    stage = json.loads((run / "receipt.json").read_bytes()).get("stage")
-    if stage == "wave4-cohort":
+    stage = _ledger_stage(run)
+    if stage == "wave4-dispatch":
+        from .scale_resume import verified_wave4_dispatch
+
+        with verified_wave4_dispatch(run) as ledger:
+            yield ledger
+    elif stage == "wave4-cohort":
         from .scale_wave4 import verified_cohort
 
         with verified_cohort(run) as ledger:
@@ -283,6 +300,12 @@ def main(argv=None) -> None:
     wave4.set_defaults(
         handler=lambda a: prepare_wave4_cohort(a.parent_run_dir, a.run_dir)
     )
+
+    from .scale_resume import prepare_wave4_dispatch
+
+    resume4 = commands.add_parser("resume-wave4")
+    resume4.add_argument("--run-dir", type=Path, required=True)
+    resume4.set_defaults(handler=lambda args: prepare_wave4_dispatch(args.run_dir))
 
     wave3 = commands.add_parser("resume-wave3")
     for name in ("parent-run-dir", "continuation-run-dir", "qualification", "run-dir"):

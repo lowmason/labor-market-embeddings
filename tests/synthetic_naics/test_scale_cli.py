@@ -482,3 +482,339 @@ def test_standard_requests_refuses_unbound_wave3_qualification(tmp_path):
             ]
         )
     assert not (root / "requests").exists()
+
+
+def test_wave4_pass_releases_only_current_wave5_initial(run, monkeypatch, capsys):  # noqa: F811
+    """Build a fictional checkpoint and consume it at the ordinary dispatch boundary."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from contextvars import copy_context
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from test_scale_ledger import plan
+    from test_scale_release import example, wave_summary
+
+    from labor_market_embeddings.synthetic_naics import scale_ledger
+    from labor_market_embeddings.synthetic_naics import scale_release as release
+    from labor_market_embeddings.synthetic_naics import scale_resume as resume
+    from labor_market_embeddings.synthetic_naics import scale_wave4 as w4
+
+    artifact = run.root / "scale-2022-wave4-requalification"
+    child = artifact / "cohort"
+    output = artifact / "dispatch"
+    attempt = "requests/w005-r1-initial"
+
+    def save(name, data):
+        path = artifact / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        raw = data if isinstance(data, bytes) else _json(data)
+        path.write_bytes(raw)
+        return _hash(raw)
+
+    old = "440000"
+    manifest = pl.DataFrame(
+        {"code": [old, *reversed(CODES)], "wave": [4, 5, 5], "sector_code": ["11"] * 3}
+    )
+    run.manifest = manifest
+    design = run._design(5, {CODES[0]: plan(*CODES), CODES[1]: plan(*reversed(CODES))})
+    design_digest = save("operator/wave5-design.json", design)
+    audit_digest = save(
+        "operator/wave5-design-audit.json",
+        {"decision": "approved", "audited_design": {"sha256": design_digest}},
+    )
+    monkeypatch.setattr(resume, "WAVE5_DESIGN_SHA256", design_digest, raising=False)
+    monkeypatch.setattr(resume, "WAVE5_AUDIT_SHA256", audit_digest, raising=False)
+    corpus = pl.DataFrame([example(old, 1), example(old, 2)])
+    history = SimpleNamespace(qualifications=[wave_summary([old])])
+    score = {"precomparison_pass": True, "activity_pass": True, "confusion_pass": True}
+    selection_gate = score.copy()
+    wire = release.candidate_bytes(corpus)
+    stream = BytesIO()
+    corpus.write_parquet(stream)
+    raw_corpus = stream.getvalue()
+    qual = save(
+        "cohort/qualifications/" + w4.COHORT + "/receipt.json", {"stage": "fiction"}
+    )
+    proposal = {
+        "candidate_sha256": _hash(wire),
+        "corpus_sha256": _hash(raw_corpus),
+        "cohort_qualification_sha256": qual,
+        "prepare_sha256": run.prepare_sha256,
+        "parent_checkpoint_sha256": "fixture-held",
+        "schema_version": 1,
+    }
+    proposed = save("operator/census/proposed-receipt.json", proposal)
+    historical = save("operator/census/held-replay.json", {"fixture": "held"})
+    exclusion = {"proposed": {"survivor_count": 2}}
+    exclusion_bytes = _json(exclusion)
+    for stage in ("isolated-first", "isolated-replay"):
+        save(f"operator/census/{stage}/exclusion.json", exclusion_bytes)
+        save(f"operator/census/{stage}/surviving-candidates.jsonl", wire)
+    save("operator/proposed-candidates.jsonl", wire)
+    save("operator/census/proposed-corpus.parquet", raw_corpus)
+    custody = artifact / "operator/preflight/parent-binding.json"
+    custody_digest = save(custody, {"fiction": True})
+    source = SimpleNamespace(
+        root=child,
+        parent=run,
+        verify_progress=lambda: None,
+        policy={
+            "parent": {
+                "stop_sha256": "fixture-stop",
+                "checkpoint_sha256": "fixture-held",
+                "checkpoint_files": {"comparison.json": historical},
+            }
+        },
+        manifest=manifest,
+        references=run.references,
+        prepare_sha256=run.prepare_sha256,
+    )
+
+    @contextmanager
+    def verified_cohort(directory):
+        assert directory == child
+        if _hash(custody.read_bytes()) != custody_digest:
+            raise ValueError("Changed fixture custody")
+        yield source
+
+    def selection(ledger, survivors=None):
+        assert ledger is source and survivors in (None, wire)
+        return corpus, selection_gate, history
+
+    monkeypatch.setattr(w4, "verified_cohort", verified_cohort)
+    monkeypatch.setattr(w4, "build_selection", selection)
+    identity = {
+        "schema_version": 1,
+        "prepare_sha256": run.prepare_sha256,
+        "parent_stop_sha256": "fixture-stop",
+        "parent_checkpoint_sha256": "fixture-held",
+        "cohort_qualification_sha256": qual,
+        "historical_comparison_sha256": historical,
+        "proposal_assembly_sha256": proposed,
+        "proposal_candidate_sha256": _hash(wire),
+        "candidate_sha256": _hash(wire),
+        "corpus_sha256": _hash(raw_corpus),
+        "exclusion_sha256": _hash(exclusion_bytes),
+    }
+    assembly = _hash(_json(identity))
+    comparison = checked(release.comparison_template(corpus, assembly))
+    report = release.coverage_report(
+        corpus, manifest, history.qualifications, comparison, assembly_sha256=assembly
+    )
+    report.update(
+        requalification=score,
+        census_exclusion=exclusion,
+        opened_codes=1,
+        opened_quota_gaps=23,
+        decision="pass",
+    )
+    receipt = {
+        **identity,
+        "assembly_sha256": assembly,
+        "decision": "pass",
+        "comparison_sha256": _hash(_json(comparison)),
+        "report_sha256": _hash(_json(report)),
+    }
+    checkpoint = _hash(_json(receipt))
+    directory = artifact / "qualifications" / checkpoint
+    files = {
+        "receipt.json": receipt,
+        "corpus.parquet": raw_corpus,
+        "report.json": report,
+        "exclusion.json": exclusion,
+        "comparison.json": comparison,
+        "surviving-candidates.jsonl": wire,
+    }
+    digests = {name: save(directory / name, data) for name, data in files.items()}
+    replay = save(
+        "operator/final-replay.json",
+        {
+            "schema_version": 1,
+            "checkpoint_sha256": checkpoint,
+            "decision": "pass",
+            "files": digests,
+        },
+    )
+    monkeypatch.setattr(resume, "WAVE4_CHECKPOINT_SHA256", checkpoint, raising=False)
+    monkeypatch.setattr(resume, "WAVE4_REPLAY_SHA256", replay, raising=False)
+    args = ["--run-dir", str(output)]
+    prepare = ["resume-wave4", *args]
+    request = [
+        "requests",
+        *args,
+        "--wave",
+        "5",
+        "--round",
+        "1",
+        "--design",
+        str(artifact / "operator/wave5-design.json"),
+    ]
+    scale_cli.main(prepare)
+    scale_cli.main(prepare)
+    ledger = scale_cli.open_ledger(output)
+    batch = "w005-r1-initial." + CODES[0]
+    for wave, round_no, tranche in [
+        (4, 1, "initial"),
+        (6, 1, "initial"),
+        (5, 2, "repair"),
+        (5, 1, "repair"),
+    ]:
+        with pytest.raises(ValueError):
+            ledger.requests(
+                wave, round_no, tranche, design, require_prior_qualification=False
+            )
+    evidence = [
+        custody,
+        child / "qualifications" / w4.COHORT / "receipt.json",
+        artifact / "operator/final-replay.json",
+        artifact / "operator/wave5-design-audit.json",
+        artifact / "operator/wave5-design.json",
+        artifact / "operator/census/held-replay.json",
+        artifact / "operator/census/proposed-receipt.json",
+        artifact / "operator/census/isolated-replay/exclusion.json",
+        *(directory / name for name in files),
+        output / "opening/w004-requalified/receipt.json",
+    ]
+    publication_lock = scale_ledger.ScaleLedger._publication_lock
+
+    @contextmanager
+    def publication_lock_with_alias(ledger):
+        with publication_lock(ledger):
+            alias = output / "responses"
+            alias.symlink_to(child, target_is_directory=True)
+            try:
+                yield
+            finally:
+                alias.unlink()
+
+    @contextmanager
+    def publication_lock_with_root_alias(ledger):
+        with publication_lock(ledger):
+            moved = output.with_name("dispatch-original")
+            output.rename(moved)
+            output.symlink_to(moved, target_is_directory=True)
+            try:
+                yield
+            finally:
+                output.unlink()
+                moved.rename(output)
+
+    for cached in (False, True):
+        for path in evidence:
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            try:
+                with pytest.raises(ValueError):
+                    scale_cli.main(request)
+                if cached:
+                    with pytest.raises(ValueError):
+                        ledger.read_batch(batch)
+            finally:
+                path.write_bytes(original)
+        for gate in score:
+            selection_gate[gate] = False
+            try:
+                with pytest.raises(ValueError):
+                    scale_cli.main(request)
+            finally:
+                selection_gate[gate] = True
+        if not cached:
+            assert not (output / attempt).exists()
+            for lock_with_alias, error in (
+                (publication_lock_with_alias, "outside its expected location"),
+                (publication_lock_with_root_alias, "own dispatch directory"),
+            ):
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        scale_ledger.ScaleLedger, "_publication_lock", lock_with_alias
+                    )
+                    with pytest.raises(ValueError, match=error):
+                        scale_cli.main(request)
+                assert not (output / attempt).exists()
+        scale_cli.main(request)
+        assert list(json.loads(capsys.readouterr().out).values()) == list(
+            reversed(CODES)
+        )
+        record = json.loads((output / attempt / "receipt.json").read_bytes())
+        assert record["attempted"] == 50
+        assert record["review_evidence"] == {
+            "opening/w004-requalified/receipt.json": checkpoint
+        }
+
+    with (
+        resume.verified_wave4_dispatch(output) as opened,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        inherited = copy_context()
+        original = custody.read_bytes()
+        custody.write_bytes(b"stale")
+        try:
+            with pytest.raises(ValueError):
+                pool.submit(inherited.run, opened.read_batch, batch).result(timeout=5)
+        finally:
+            custody.write_bytes(original)
+    from threading import get_ident
+
+    decode = scale_ledger._ndjson
+
+    def decode_under_source_locks(raw):
+        active = resume._WAVE4_DISPATCH.get()
+        assert active is not None and active._source_lock_owner == get_ident()
+        return decode(raw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scale_ledger, "_ndjson", decode_under_source_locks)
+        assert ledger.read_batch(batch)[0].height == 25
+
+    with pytest.raises(ValueError):
+        ledger.read_batch(batch.replace("w005", "w006"))
+    with pytest.raises(ValueError):
+        ledger.ingest(batch, b"", "fiction", {})
+    assert not (output / "responses").exists()
+
+    def unexpected_publication_lock(_):
+        pytest.fail("Unsupported writes must fail before acquiring the writer lock")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            scale_ledger.ScaleLedger, "_publication_lock", unexpected_publication_lock
+        )
+        with pytest.raises(ValueError, match="request export only"):
+            ledger.screen(5, 1, "initial")
+        with pytest.raises(ValueError, match="request export only"):
+            release.publish_local(ledger)
+    assert not (output / "screens").exists()
+    assert not (output / "assemblies").exists()
+
+    from shutil import copyfile
+
+    binding = output / "receipt.json"
+    original = binding.read_bytes()
+    try:
+        for name in (
+            "config.json",
+            "references.parquet",
+            "manifest.parquet",
+            "receipt.json",
+        ):
+            copyfile(run.root / name, output / name)
+        with pytest.raises(ValueError):
+            scale_cli.open_ledger(output)
+        with pytest.raises(ValueError):
+            scale_cli.main(request)
+    finally:
+        binding.write_bytes(original)
+    current = directory / "report.json"
+    current.rename(current.with_suffix(".missing"))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        inherited.run(opened.read_batch, batch)
+    current.with_suffix(".missing").rename(current)
+    stored = output / attempt / (CODES[0] + ".jsonl")
+    stored.write_bytes(stored.read_bytes() + b" ")
+    record["files"][stored.name] = _hash(stored.read_bytes())
+    (output / attempt / "receipt.json").write_bytes(_json(record))
+    with pytest.raises(ValueError):
+        scale_cli.main(request)
+    with pytest.raises(ValueError):
+        ledger.read_batch(batch)
