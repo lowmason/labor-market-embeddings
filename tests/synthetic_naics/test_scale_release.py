@@ -834,3 +834,119 @@ def test_polars_panic_stays_in_isolation(tmp_path, entry_point):
         assert result.stderr == "Comparison failed (ValueError). No counts exported.\n"
     else:
         assert "ValueError: Census" in result.stderr
+
+
+@pytest.mark.parametrize("failure", [None, "positive", "incomplete", "foreign"])
+def test_plan9_requires_complete_zero_census_evidence(failure):
+    from labor_market_embeddings.synthetic_naics import scale_wave5_release
+
+    corpus = pl.DataFrame([example("110001", 1)])
+    assembly = _hash(b"fictional assembly")
+    evidence = checked(release.comparison_template(corpus, assembly))
+    if failure == "positive":
+        evidence["augmented"]["status"] = "issue"
+        evidence["augmented"]["match_counts"]["test"]["near_duplicate"] = 1
+    elif failure == "incomplete":
+        evidence["baseline"]["role_counts"]["validation"] -= 1
+    elif failure == "foreign":
+        evidence["assembly_sha256"] = _hash(b"another fictional assembly")
+    raw = _json(evidence)
+    if failure:
+        with pytest.raises(ValueError):
+            scale_wave5_release.verify_clear_comparison(corpus, assembly, raw)
+    else:
+        scale_wave5_release.verify_clear_comparison(corpus, assembly, raw)
+
+
+def plan9_write_evidence(root, source, corpus, report, history, design, monkeypatch):
+    import io
+
+    from labor_market_embeddings.synthetic_naics import scale_wave5, scale_wave5_release
+
+    def write(path, payload):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload if isinstance(payload, bytes) else _json(payload))
+        return _hash(path.read_bytes())
+
+    operator = root / "operator/plan9"
+    proposal = operator / "proposal"
+    stream = io.BytesIO()
+    corpus.write_parquet(stream)
+    artifacts = {
+        "corpus.parquet": stream.getvalue(),
+        "candidates.jsonl": release.candidate_bytes(corpus),
+        "report.json": report,
+        "parent-rates.json": history.qualifications[-1]["wave_rates"],
+    }
+    hashes = {name: write(proposal / name, value) for name, value in artifacts.items()}
+    identity = {
+        "schema_version": 1,
+        "cohort_prepare_sha256": source.prepare_sha256,
+        "cohort_request_sha256": source.request_digest,
+        "parent_stop_sha256": scale_wave5.STOP_SHA,
+        "parent_checkpoint_sha256": scale_wave5.CHECKPOINT_SHA,
+        "activity_sha256": report["activity_sha256"],
+        "corpus_sha256": hashes["corpus.parquet"],
+        "candidate_sha256": hashes["candidates.jsonl"],
+        "qualification_report_sha256": hashes["report.json"],
+        "parent_rates_sha256": hashes["parent-rates.json"],
+    }
+    assembly = write(proposal / "identity.json", identity)
+    hashes["identity.json"] = assembly
+    comparison = checked(release.comparison_template(corpus, assembly))
+    hashes["comparison.json"] = write(proposal / "comparison.json", comparison)
+    parent_counts = checked(
+        release.comparison_template(source.prior_corpus, _hash(b"fictional parent"))
+    )
+    parent_digest = write(operator / "parent-comparison.json", parent_counts)
+    write(
+        root.parent
+        / scale_wave5.PARENT_NAME
+        / "operator/wave-5/cumulative"
+        / scale_wave5.CHECKPOINT_SHA
+        / "comparison.json",
+        parent_counts,
+    )
+    cold = write(
+        operator / "cold-review.json",
+        {
+            "schema_version": 1,
+            "reviewer": "cold_replay9",
+            "approved": True,
+            "assembly_sha256": assembly,
+            "proposal_files": hashes,
+            "parent_comparison_sha256": parent_digest,
+            "checks": {
+                "byte_identical_replay": True,
+                "preserved_history": True,
+                "all_activity_witnesses": True,
+                "zero_recurring_pairs": True,
+                "quota_accounting": True,
+                "complete_zero_census": True,
+            },
+        },
+    )
+    design_digest = write(operator / "wave6-design.json", design)
+    audit = write(
+        operator / "wave6-design-audit.json",
+        {
+            "schema_version": 1,
+            "decision": "approved",
+            "reviewer_id": "independent-fictional-reviewer",
+            "designers": ["first-fictional-designer", "second-fictional-designer"],
+            "design_sha256": design_digest,
+            "references_sha256": scale_wave5.REFERENCES_SHA,
+            "manifest_sha256": scale_wave5.MANIFEST_SHA,
+            "approved_codes": sorted(design),
+        },
+    )
+    for name, value in {
+        "ASSEMBLY_SHA256": assembly,
+        "COMPARISON_SHA256": hashes["comparison.json"],
+        "PARENT_COMPARISON_SHA256": parent_digest,
+        "COLD_REVIEW_SHA256": cold,
+        "WAVE6_DESIGN_SHA256": design_digest,
+        "WAVE6_AUDIT_SHA256": audit,
+    }.items():
+        monkeypatch.setattr(scale_wave5_release, name, value)
+    return operator

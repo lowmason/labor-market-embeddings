@@ -154,8 +154,10 @@ def load_prepared(
 
 
 def _ledger_stage(run):
-    from .scale_resume import is_wave4_dispatch_dir
+    from .scale_resume import is_wave4_dispatch_dir, is_wave5_dispatch_dir
 
+    if is_wave5_dispatch_dir(run):
+        return "wave5-dispatch"
     if is_wave4_dispatch_dir(run):
         return "wave4-dispatch"
     return json.loads((run / "receipt.json").read_bytes()).get("stage")
@@ -164,6 +166,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave5-dispatch":
+        from .scale_resume import open_wave5_dispatch
+
+        return open_wave5_dispatch(run)
     if stage == "wave4-dispatch":
         from .scale_resume import open_wave4_dispatch
 
@@ -197,7 +203,12 @@ def open_ledger(run: Path) -> ScaleLedger:
 @contextmanager
 def _batch_ledger(run):
     stage = _ledger_stage(run)
-    if stage == "wave4-dispatch":
+    if stage == "wave5-dispatch":
+        from .scale_resume import verified_wave5_dispatch
+
+        with verified_wave5_dispatch(run) as ledger:
+            yield ledger
+    elif stage == "wave4-dispatch":
         from .scale_resume import verified_wave4_dispatch
 
         with verified_wave4_dispatch(run) as ledger:

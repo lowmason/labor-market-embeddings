@@ -3970,10 +3970,14 @@ def test_wave5_plan9_cli_and_integrated_scoped_selection(
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    from labor_market_embeddings.synthetic_naics import scale_wave5
+    from test_scale_ledger import plan
+    from test_scale_release import plan9_write_evidence
+
+    from labor_market_embeddings.synthetic_naics import scale_resume, scale_wave5
 
     parent_root = tmp_path / scale_wave5.PARENT_NAME
     run = tmp_path / scale_wave5.RUN_NAME / "cohort"
+    next_codes = [f"110{i:03}" for i in range(100)] if scenario == "pass" else []
     definitions = {
         "441222": 1074,
         "441227": 1075,
@@ -4005,13 +4009,14 @@ def test_wave5_plan9_cli_and_integrated_scoped_selection(
             )
         }
     )
+    definitions.update({code: 30000 + i for i, code in enumerate(next_codes)})
     refs = pl.DataFrame(
         [
             {
                 "code": code,
                 "kind": "definition",
                 "text": f"Definition {code}",
-                "locator": scale_wave5._definition(row),
+                "locator": code if code in next_codes else scale_wave5._definition(row),
             }
             for code, row in definitions.items()
         ]
@@ -4032,6 +4037,7 @@ def test_wave5_plan9_cli_and_integrated_scoped_selection(
     parent = SimpleNamespace(
         references=refs,
         config={
+            **json.loads(scale_cli.SCALE_CONFIG.read_bytes()),
             "style_guidance": "Use fictional supporting work.",
             "format_quotas": rq.QUOTAS,
             "review_seed": 20221205,
@@ -4041,7 +4047,13 @@ def test_wave5_plan9_cli_and_integrated_scoped_selection(
                 {
                     "code": c,
                     "sector_code": c[:2],
-                    "wave": 5 if c in scale_wave5.HELD_CODES else 6,
+                    "wave": (
+                        6
+                        if c in next_codes
+                        else 5
+                        if c in scale_wave5.HELD_CODES
+                        else 7
+                    ),
                 }
                 for c in sorted(definitions)
             ]
@@ -4283,6 +4295,65 @@ def test_wave5_plan9_cli_and_integrated_scoped_selection(
         assert history.original_eligible == audited_history.original_eligible
 
     activity_file = run / scale_wave5.ACTIVITY / "decisions.json"
+    if scenario == "pass":
+        wave6_design = {
+            code: plan(code, next_codes[(i + 1) % len(next_codes)])
+            for i, code in enumerate(next_codes)
+        }
+        operator = plan9_write_evidence(
+            run.parent, current, corpus, report, history, wave6_design, monkeypatch
+        )
+        dispatch_root = run.parent / "dispatch"
+        scale_resume.prepare_wave5_dispatch(dispatch_root)
+        opened = scale_cli.open_ledger(dispatch_root)
+        export = [
+            "requests",
+            "--run-dir",
+            str(dispatch_root),
+            "--wave",
+            "6",
+            "--round",
+            "1",
+            "--design",
+            str(operator / "wave6-design.json"),
+        ]
+        witness = next(r for r in witnesses if r["code"] == "533110")
+        incumbent_audit = next(shard["533110"] for shard in shards if "533110" in shard)
+        audit_ids = incumbent_audit["review_ids"].copy()
+        fresh_activity = activity_file.read_bytes()
+        parent_rates = audited_history.qualifications[-1]["wave_rates"]
+        initial_request = dispatch_root / scale_resume.WAVE6_REQUEST
+
+        def refuse_changed_custody(operation):
+            approval_path.write_bytes(stale_approval)
+            with pytest.raises(ValueError, match="stale Plan 9 authorization"):
+                operation()
+            approval_path.write_bytes(approval)
+            incumbent_audit["review_ids"].remove(witness["review_id"])
+            with pytest.raises(ValueError, match="witness"):
+                operation()
+            incumbent_audit["review_ids"] = audit_ids.copy()
+            decisions = json.loads(fresh_activity)
+            boundary = report["activity_coverage"]["533110"]["boundary"]
+            decisions["decisions"] = [
+                row for row in decisions["decisions"] if row["example_id"] != boundary
+            ]
+            activity_file.write_bytes(_json(decisions))
+            with pytest.raises(ValueError, match="Digest mismatch"):
+                operation()
+            activity_file.write_bytes(fresh_activity)
+            parent_rates["1"]["exact"] += 1
+            with pytest.raises(ValueError, match="independently replayed assembly"):
+                operation()
+            parent_rates["1"]["exact"] -= 1
+
+        refuse_changed_custody(lambda: scale_cli.main(export))
+        assert not initial_request.exists()
+        scale_cli.main(export)
+        assert opened.read_requests(6, 1)[2]["attempted"] == 2500
+        refuse_changed_custody(lambda: scale_cli.main(export))
+        refuse_changed_custody(lambda: opened.read_requests(6, 1))
+
     activity_file.write_bytes(activity_file.read_bytes() + b" ")
     with pytest.raises(ValueError, match="Digest mismatch"):
         scale_cli.main(request)

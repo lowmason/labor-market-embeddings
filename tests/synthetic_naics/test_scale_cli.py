@@ -1108,3 +1108,211 @@ def test_wave4_pass_continues_from_frozen_wave5_initial(
         scale_cli.main(request)
     with pytest.raises(ValueError):
         ledger.read_batch(batch)
+
+
+def test_plan9_dispatch_directory_cannot_fall_back_to_generic_ledger(tmp_path, run):  # noqa: F811
+    from labor_market_embeddings.synthetic_naics import scale_wave5
+
+    dispatch_root = tmp_path / scale_wave5.RUN_NAME / "dispatch"
+    dispatch_root.mkdir(parents=True)
+    for path in run.root.glob("*.*"):
+        (dispatch_root / path.name).write_bytes(path.read_bytes())
+
+    with pytest.raises(FileNotFoundError, match="cohort"):
+        scale_cli.open_ledger(dispatch_root)
+    with (
+        pytest.raises(FileNotFoundError, match="cohort"),
+        scale_cli._batch_ledger(dispatch_root),
+    ):
+        pytest.fail("The canonical dispatch root fell back to an ordinary ledger")
+
+
+def test_plan9_verified_initial_request_is_canonical_on_every_entry(
+    tmp_path, monkeypatch, capsys
+):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from test_scale_ledger import plan
+    from test_scale_release import example, plan9_write_evidence
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_resume,
+        scale_wave5,
+        scale_wave5_release,
+    )
+
+    artifact = tmp_path / scale_wave5.RUN_NAME
+    cohort = artifact / "cohort"
+    cohort.mkdir(parents=True)
+    dispatch_root = artifact / "dispatch"
+    codes = [f"110{i:03}" for i in reversed(range(100))]
+    refs = pl.DataFrame(
+        {
+            "code": codes,
+            "text": [f"Fictional eligible definition for {code}" for code in codes],
+            "kind": ["definition"] * len(codes),
+            "locator": codes,
+        }
+    )
+    manifest = pl.DataFrame({"code": codes, "sector_code": "11", "wave": 6})
+    design = {
+        code: plan(code, codes[(i + 1) % len(codes)]) for i, code in enumerate(codes)
+    }
+    history = SimpleNamespace(
+        qualifications=[{"wave_rates": {"5": {"passes": True}}}],
+        evidence=[("fixture", _hash(b"historic judgment"))],
+    )
+    rows = pl.DataFrame([example("110001", 1)])
+    report = {
+        "activity_sha256": _hash(b"fictional independent activities"),
+        "precomparison_pass": True,
+        "activity_coverage": {
+            code: {"passes": True, "boundary": f"{code}-close"}
+            for code in scale_wave5.HELD_CODES
+        },
+        "recurring_pairs": [],
+        "historical_wave_rates": history.qualifications[-1]["wave_rates"],
+    }
+    source = SimpleNamespace(
+        references=refs,
+        manifest=manifest,
+        parent=SimpleNamespace(config=json.loads(scale_cli.SCALE_CONFIG.read_bytes())),
+        prepare_sha256=_hash(b"fictional preparation"),
+        request_digest=_hash(b"fictional cohort request"),
+        prior_corpus=rows,
+        parent_history=history,
+    )
+
+    @contextmanager
+    def fictional_cohort(path):
+        assert path == cohort
+        yield source
+
+    monkeypatch.setattr(scale_wave5, "verified_cohort", fictional_cohort)
+    monkeypatch.setattr(
+        scale_wave5, "build_selection", lambda ledger: (rows, report, history)
+    )
+    operator = plan9_write_evidence(
+        artifact, source, rows, report, history, design, monkeypatch
+    )
+    scale_resume.prepare_wave5_dispatch(dispatch_root)
+    opened = scale_cli.open_ledger(dispatch_root)
+    args = [
+        "requests",
+        "--run-dir",
+        str(dispatch_root),
+        "--wave",
+        "6",
+        "--round",
+        "1",
+        "--tranche",
+        "initial",
+        "--design",
+        str(operator / "wave6-design.json"),
+    ]
+
+    damaged = (
+        operator / "proposal/report.json",
+        operator / "proposal/candidates.jsonl",
+        operator / "proposal/comparison.json",
+        operator / "parent-comparison.json",
+        operator / "cold-review.json",
+        operator / "wave6-design.json",
+        operator / "wave6-design-audit.json",
+        dispatch_root / scale_resume.WAVE5_PROOF,
+    )
+
+    def reject_artifacts(attempt):
+        for path in damaged:
+            original = path.read_bytes()
+            try:
+                path.unlink()
+                with pytest.raises(FileNotFoundError):
+                    attempt()
+                path.write_bytes(original + b" ")
+                with pytest.raises(ValueError, match="Digest mismatch"):
+                    attempt()
+            finally:
+                path.write_bytes(original)
+
+    def reject_comparisons(attempt):
+        proposal = operator / "proposal/comparison.json"
+        original = proposal.read_bytes()
+        parent = (operator / "parent-comparison.json").read_bytes()
+        try:
+            proposal.write_bytes(parent)
+            with pytest.raises(ValueError, match="Digest mismatch"):
+                attempt()
+            incomplete = json.loads(original)
+            incomplete["augmented"]["role_counts"]["test"] -= 1
+            positive = json.loads(original)
+            positive["baseline"]["status"] = "issue"
+            positive["baseline"]["match_counts"]["validation"]["exact"] = 1
+            for counts in (incomplete, positive):
+                raw = _json(counts)
+                proposal.write_bytes(raw)
+                with monkeypatch.context() as pins:
+                    pins.setattr(scale_wave5_release, "COMPARISON_SHA256", _hash(raw))
+                    with pytest.raises(
+                        ValueError, match="role coverage|complete, and zero"
+                    ):
+                        attempt()
+        finally:
+            proposal.write_bytes(original)
+
+    reject_artifacts(lambda: scale_cli.main(args))
+    reject_comparisons(lambda: scale_cli.main(args))
+    assert not (dispatch_root / scale_resume.WAVE6_REQUEST).exists()
+    for wrong in ((5, 1, "initial"), (6, 2, "repair"), (7, 1, "initial")):
+        with pytest.raises(ValueError, match="only initial"):
+            opened.requests(*wrong, design)
+        with pytest.raises(ValueError, match="only initial"):
+            opened.read_requests(*wrong)
+
+    (
+        dispatch_root / "requests"
+    ).mkdir()  # Recovery after a writer stops before publishing.
+    scale_cli.main(args)
+    batches = json.loads(capsys.readouterr().out)
+    assert list(batches.values()) == codes
+    frozen, slots, receipt, digest = opened.read_requests(6, 1)
+    assert frozen == design
+    assert receipt["manifest_order"] == codes
+    assert receipt["batches"] == batches and len(batches) == 100
+    assert receipt["attempted"] == len(slots) == 2500
+    assert [(slot["code"], slot["slot"]) for slot in slots] == [
+        (code, slot) for code in codes for slot in range(1, 26)
+    ]
+    batch = next(iter(batches))
+    frame, _, batch_digest = opened.read_batch(batch)
+    assert frame.height == 25 and batch_digest == digest
+    scale_cli.main(args)
+    assert json.loads(capsys.readouterr().out) == batches
+
+    reject_artifacts(lambda: scale_cli.main(args))
+    reject_comparisons(lambda: scale_cli.main(args))
+    reject_artifacts(lambda: opened.read_requests(6, 1))
+    reject_artifacts(lambda: opened.read_batch(batch))
+
+    request = dispatch_root / scale_resume.WAVE6_REQUEST
+    payload = request / f"{codes[0]}.jsonl"
+    original_receipt = (request / "receipt.json").read_bytes()
+    payload.write_bytes(payload.read_bytes() + b" ")
+    altered_receipt = json.loads(original_receipt)
+    altered_receipt["files"][payload.name] = _hash(payload.read_bytes())
+    (request / "receipt.json").write_bytes(_json(altered_receipt))
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        opened.read_batch(batch)
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        scale_cli.main(args)
+    (request / "other.jsonl").write_text("fixture extra")
+    with pytest.raises(ValueError, match="inventory"):
+        opened.read_requests(6, 1)
+
+    with pytest.raises(ValueError, match="only initial"):
+        opened.screen(6, 1, "initial")
+    with pytest.raises(ValueError, match="only initial"):
+        opened._publish_node("review-primary/w006-r1-initial", {}, {})
+    with pytest.raises(ValueError, match="only initial"):
+        opened.ingest(batch, b"", "fixture", {})

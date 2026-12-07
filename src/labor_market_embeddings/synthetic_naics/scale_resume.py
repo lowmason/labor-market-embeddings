@@ -1314,3 +1314,191 @@ def verified_wave4_dispatch(run):
 def open_wave4_dispatch(run):
     with verified_wave4_dispatch(run) as ledger:
         return ledger
+
+
+WAVE5_PROOF = "opening/w005-requalified/receipt.json"
+WAVE6_INITIAL = (6, 1, "initial")
+WAVE6_REQUEST = f"requests/{_dispatch(*WAVE6_INITIAL)}"
+_WAVE5_DISPATCH = ContextVar("wave5_dispatch", default=None)
+
+
+def is_wave5_dispatch_dir(run):
+    from .scale_wave5 import RUN_NAME
+
+    suffix = (RUN_NAME, "dispatch")
+    return run.parts[-2:] == suffix or run.resolve().parts[-2:] == suffix
+
+
+def _check_wave5_dispatch_root(run):
+    if run.absolute() != run.resolve() or not is_wave5_dispatch_dir(run):
+        raise ValueError("Expected the Plan 9 continuation's own dispatch directory")
+    _check_output_paths(run)
+    stages = ("responses", "screens", *REVIEW_STAGES, "assemblies", "releases")
+    if any((run / stage).exists() for stage in stages):
+        raise ValueError("The Plan 9 dispatcher permits only initial Wave 6 requests")
+    requests = run / "requests"
+    if requests.exists() and (
+        not requests.is_dir() or set(requests.iterdir()) - {run / WAVE6_REQUEST}
+    ):
+        raise ValueError("Unexpected request outside the initial Wave 6 tranche")
+
+
+@contextmanager
+def _wave5_sources(run):
+    from .scale_wave5 import verified_cohort
+    from .scale_wave5_release import verified_release
+
+    _check_wave5_dispatch_root(run)
+    child = _owned_path(run.parent, "cohort")
+    fd = os.open(child, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        with verified_cohort(child) as source:
+            receipt, design = verified_release(run.parent, source)
+            proof = _json(receipt)
+            binding = {
+                "schema_version": 1,
+                "stage": "wave5-dispatch",
+                "run_dir": str(run.resolve()),
+                "files": {WAVE5_PROOF: _hash(proof)},
+            }
+            yield source, design, binding, proof
+    finally:
+        os.close(fd)
+
+
+def prepare_wave5_dispatch(run):
+    """Publish the deterministic Plan 9 pass after verifying the frozen evidence."""
+    with _wave5_sources(run) as (_, _, binding, proof):
+        if run.exists():
+            _owned_bytes(run, "receipt.json", _hash(_json(binding)))
+            _owned_bytes(run, WAVE5_PROOF, _hash(proof))
+            return
+        with TemporaryDirectory(dir=run.parent) as temporary:
+            stage = Path(temporary) / "dispatch"
+            path = stage / WAVE5_PROOF
+            path.parent.mkdir(parents=True)
+            path.write_bytes(proof)
+            (stage / "receipt.json").write_bytes(_json(binding))
+            _publish(stage, run)
+
+
+class Wave5Dispatch(ScaleLedger):
+    """Open only the initial Wave 6 requests authorized by the Plan 9 pass."""
+
+    allow_local_publication = False
+
+    def __init__(self, run, source, design, binding):
+        super().__init__(
+            run,
+            (
+                source.parent.config,
+                source.references,
+                source.manifest,
+                _hash(_json(binding)),
+            ),
+        )
+        self.design = design
+        self.proof_digest = binding["files"][WAVE5_PROOF]
+
+    @contextmanager
+    def _current_dispatch(self):
+        if _WAVE5_DISPATCH.get() == (self, get_ident()):
+            yield self
+        else:
+            with verified_wave5_dispatch(self.root) as current:
+                if current.prepare_sha256 != self.prepare_sha256:
+                    raise ValueError("Plan 9 pass differs from the opened ledger")
+                yield current
+
+    def _initial_request(self):
+        state = ReviewState(
+            evidence=((WAVE5_PROOF, self.proof_digest),), released_wave=6
+        )
+        metadata, files = self._request_contents(
+            Path(WAVE6_REQUEST).name,
+            *WAVE6_INITIAL,
+            self.design,
+            self._initial_slots(self.design),
+            {},
+            state,
+        )
+        return {**metadata, "manifest_order": list(self.design)}, files
+
+    def _verify(self, key, expected=None, *, seen=None):
+        from .scale_requalification import _verified_node
+
+        if key != WAVE6_REQUEST:
+            raise ValueError(
+                "The Plan 9 dispatcher permits only initial Wave 6 requests"
+            )
+        with self._current_dispatch() as current:
+            metadata, files = current._initial_request()
+            directory = _owned_path(current.root, key)
+            if {p.name for p in directory.iterdir()} != {"receipt.json", *files}:
+                raise ValueError(
+                    "Initial Wave 6 request has a changed payload inventory"
+                )
+            receipt = _verified_node(current, key, metadata, files)
+            digest = _hash(_json(receipt))
+            if expected is not None and digest != expected:
+                raise ValueError(
+                    "Initial Wave 6 request differs from its expected digest"
+                )
+            return receipt, digest
+
+    def requests(
+        self, wave, round_no, tranche, design, *, require_prior_qualification=True
+    ):
+        if _dispatch(wave, round_no, tranche) != Path(WAVE6_REQUEST).name:
+            raise ValueError(
+                "The Plan 9 dispatcher permits only initial Wave 6 requests"
+            )
+        with self._current_dispatch() as current:
+            if _json(design) != _json(current.design):
+                raise ValueError("Initial Wave 6 requires the audited design")
+            with ScaleLedger._publication_lock(current):
+                _check_wave5_dispatch_root(current.root)
+                if (current.root / WAVE6_REQUEST).exists():
+                    return current._verify(WAVE6_REQUEST)[0]
+                metadata, files = current._initial_request()
+                return ScaleLedger._publish_node(
+                    current, WAVE6_REQUEST, metadata, files
+                )
+
+    def read_batch(self, batch_id):
+        with self._current_dispatch() as current:
+            return ScaleLedger.read_batch(current, batch_id)
+
+    def read_requests(self, wave, round_no, tranche="initial", *, expected_sha256=None):
+        with self._current_dispatch() as current:
+            return ScaleLedger.read_requests(
+                current, wave, round_no, tranche, expected_sha256=expected_sha256
+            )
+
+    def ingest(self, batch_id, raw, model_version, settings):
+        raise ValueError("The Plan 9 dispatcher permits only initial Wave 6 requests")
+
+    def _publish_node(self, key, metadata, files):
+        raise ValueError("The Plan 9 dispatcher permits only initial Wave 6 requests")
+
+    def _publication_lock(self):
+        raise ValueError("The Plan 9 dispatcher permits only initial Wave 6 requests")
+
+
+@contextmanager
+def verified_wave5_dispatch(run):
+    with _wave5_sources(run) as (source, design, binding, proof):
+        _owned_bytes(run, "receipt.json", _hash(_json(binding)))
+        _owned_bytes(run, WAVE5_PROOF, _hash(proof))
+        ledger = Wave5Dispatch(run, source, design, binding)
+        token = _WAVE5_DISPATCH.set((ledger, get_ident()))
+        try:
+            yield ledger
+        finally:
+            _WAVE5_DISPATCH.reset(token)
+
+
+def open_wave5_dispatch(run):
+    with verified_wave5_dispatch(run) as ledger:
+        return ledger
