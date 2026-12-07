@@ -18,4 +18,4 @@
 
   The approved Plan 8 preflight affirmed 24 of 28 activity decisions. It held `111199`, `533110`, `622210`, and `713950` on source evidence. The 36-request cohort and Wave 6 stayed closed. Resolve the four source decisions, secure approval of the resulting scope and pass independent preflight before cohort export. [Plan 8 preflight findings](synthetic-naics-2022-scale-findings.md#plan-8-requalification-preflight)
 
-  → planned 2026-12-06: [Plan 9](plans/9-synthetic-naics-2022-wave-5-requalification-revised.md) proposes a reallocation of the same 36 requests and requires approval of the revised slot and witness policy before export.
+  Plan 9 resolved the Wave 5 hold. The verified partial corpus has 12,442 admissions and 58 quota gaps across the first five waves. The fresh comparison and independent replay returned zero exact and near matches in both roles and both arms. The initial Wave 6 export contains 100 batches and 2,500 slots in manifest order. This item now tracks Wave 6 generation and qualification and the remaining waves under Plan 4. [Plan 9 findings](synthetic-naics-2022-scale-findings.md#plan-9-wave-5-requalification-and-initial-wave-6-export)

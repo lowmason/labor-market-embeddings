@@ -481,3 +481,33 @@ The owner approved Plan 8 execution. The independent preflight reviewed all 28 p
 Plan 8 stopped at the design gate. Zero of 36 requalification requests were exported. No requalification comparison ran. The frozen Wave 5 counts above are the last Census evidence and remain counts-only. Wave 6 remains closed. Model fitting is recorded as `out_of_scope`.
 
 The independent preflight report is retained in the local Plan 8 execution ledger with SHA-256 `439167507f53b7451b8f0fdbc2470303d3ae441bbff671369bc759c2afb9c724`. It binds the approved plan, the frozen eligible references, the terminal qualification and the final Wave 5 activity decision files. The next design needs to resolve the four held decisions and pass independent review before any cohort export. [Plan 8](plans/8-synthetic-naics-2022-wave-5-requalification.md)
+
+## Plan 9 Wave 5 requalification and initial Wave 6 export
+
+The owner approved the revised 36-request cohort and witness policy. The independent source review approved all 28 activity decisions and verified 50 incumbent witnesses across 25 routes. Each witness was checked against its originating exact judgment, the applicable raw activity audit shard, and the merged terminal activity audit. The reviewed design used one field-cultivation activity for `111199`. It tested trading oil royalty interests for others at `533110`, outpatient treatment run by an inpatient specialty hospital at `622210`, and food service at a bowling center at `713950`.
+
+All 36 requests generated a description, passed mechanical screening, and received an exact reconciled label. The primary blind review covered 36 rows. The secondary review covered all five close rows and six seeded non-close rows. The two passes agreed on all 11 overlapping labels. Exact rates passed in every format, with 6 short, 13 compact, 12 owner-style, and five close descriptions.
+
+The independent activity audit approved 26 rows, including all five required close witnesses. The resulting corpus made 17 occupied-slot replacements and filled nine office-retail gaps. The scoped assembly preserved all 50 required incumbents and every selected row outside the authorized slots. The historical qualification and first-round rates were preserved. All 28 activity decisions passed and there were zero open recurring pairs. The proposed corpus contains 12,442 descriptions across the first five waves and leaves 58 quota gaps.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The isolated Census comparison returned complete zero counts. A fresh comparison of the frozen parent reproduced its original bytes. An independent cold process rebuilt the scoped proposal, checked historical row custody and activity witnesses, and reproduced both counts-only comparisons byte for byte. Model fitting is recorded as `out_of_scope`.
+
+The verified dispatcher published the Wave 5 pass and opened `w006-r1-initial` with 100 batches and 2,500 request slots in manifest order. A fresh process verified the pass and read the same receipt through both the standard read and cached export paths. The initial export is the Plan 9 endpoint. The pinned repository suite passed 484 tests at `25db319`.
+
+| Evidence in `scale-2022-wave5-requalification` | SHA-256 |
+| --- | --- |
+| `cohort/requests/w005-r1-initial/receipt.json` | `b45ad39cd5b8a70e6010c08c42e9fffa333574c0a6fd941ddd898fb6b6c5be4e` |
+| `operator/plan9/proposal/identity.json` | `5b12a95cf67d3eb6bb6faddd807ee22b6ca1db09b2c5a620ec1c2baa77e17263` |
+| `operator/plan9/proposal/comparison.json` | `d4a35939e229944ce29ff36701278008d248743692c177d5ae962e89bf6d92a0` |
+| `operator/plan9/cold-review.json` | `d55300eb6ec7231f2505f441dce517d3ba422de4ae678787d4347302592381cd` |
+| `dispatch/opening/w005-requalified/receipt.json` | `e847ba2f4767ca3b58171034c234f3fc967ae0badb797bcb3bcf24e45b6d5daf` |
+| `dispatch/requests/w006-r1-initial/receipt.json` | `a8ac95f849ce8f849e6a3d886c1b887138d33b9557caa6b855f7addddc35dfe3` |
+
+The approved plan and local witness ledger are retained at their digest-bound paths for dispatcher replay. [Plan 9](plans/9-synthetic-naics-2022-wave-5-requalification-revised.md)
