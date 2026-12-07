@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tarfile
 from collections import Counter, defaultdict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from ctypes import CDLL
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -633,7 +635,7 @@ def _pinned_method(upstream_repo):
 
 def _match_counts(verify, descriptions, roles, extra_texts):
     try:
-        return verify(descriptions, roles, extra_texts=extra_texts)
+        counts = verify(descriptions, roles, extra_texts=extra_texts)
     except ValueError as error:
         # The pinned method raises with only the nonzero roles and both integer counts.
         prefix = "held-out queries match training text: "
@@ -650,22 +652,30 @@ def _match_counts(verify, descriptions, roles, extra_texts):
             or not leaked
             or not leaked.keys() <= ROLE_COUNTS.keys()
             or not all(
-                isinstance(v, dict)
-                and set(v) == {"exact", "near_duplicate"}
-                and all(type(n) is int and n >= 0 for n in v.values())
-                and any(v.values())
-                for v in leaked.values()
+                isinstance(row, dict) and any(row.values()) for row in leaked.values()
             )
         ):
             raise ValueError("Invalid upstream match counts") from None
-        return {
+        counts = {
             role: leaked.get(role, {"exact": 0, "near_duplicate": 0})
             for role in ROLE_COUNTS
         }
+    if not isinstance(counts, dict) or counts.keys() != ROLE_COUNTS.keys():
+        raise ValueError("Invalid upstream role coverage")
+    for role, row in counts.items():
+        if (
+            not isinstance(row, dict)
+            or row.keys() != {"exact", "near_duplicate"}
+            or any(
+                type(n) is not int or not 0 <= n <= ROLE_COUNTS[role]
+                for n in row.values()
+            )
+        ):
+            raise ValueError("Invalid upstream match counts")
+    return counts
 
 
-def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream_repo):
-    """Isolated process entry point. Return only verified input digests and per-role counts."""
+def _read_handoff(candidates_path, template_path):
     template = json.loads(template_path.read_bytes())
     wire = candidates_path.read_bytes()
     frame = (
@@ -673,12 +683,39 @@ def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream
         if wire
         else pl.DataFrame(schema={"example_id": pl.String, "description": pl.String})
     )
-    if candidate_bytes(frame) != wire or template != comparison_template(
-        frame, template.get("assembly_sha256")
+    if candidate_bytes(frame) != wire or _json(template) != _json(
+        comparison_template(frame, template.get("assembly_sha256"))
     ):
         raise ValueError(
             "Candidate or template differs from canonical comparison handoff"
         )
+    if (
+        frame["example_id"].null_count()
+        or frame["description"].null_count()
+        or frame["example_id"].n_unique() != frame.height
+    ):
+        raise ValueError("Invalid canonical comparison candidates")
+    return frame, template
+
+
+@dataclass(frozen=True)
+class _ComparisonInputs:
+    method: object
+    descriptions: pl.DataFrame
+    roles: pl.DataFrame
+    redirections: list[str]
+
+    def match_counts(self, frame):
+        return _match_counts(
+            self.method.verify_role_leakage,
+            self.descriptions,
+            self.roles,
+            self.redirections + frame["description"].to_list(),
+        )
+
+
+@contextmanager
+def _comparison_inputs(data_dir, roles_csv, upstream_repo):
     # Parse exactly the bytes that were hashed, including the protected role projection.
     raw = {
         k: _verified(roles_csv.parent, roles_csv.name, v)
@@ -699,13 +736,43 @@ def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream
             .drop_nulls()
             .to_list()
         )
-        for key, texts in (
-            ("baseline", extra),
-            ("augmented", extra + frame["description"].to_list()),
-        ):
-            counts = _match_counts(
-                method.verify_role_leakage, descriptions, roles, texts
-            )
+        yield _ComparisonInputs(method, descriptions, roles, extra)
+
+
+@contextmanager
+def _suppress_comparison_output():
+    """Silence Python, native and subprocess diagnostics in the isolated worker."""
+    streams = [
+        stream
+        for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
+        if stream is not None
+    ]
+    for stream in streams:
+        stream.flush()
+    flush_native = CDLL(None).fflush
+    flush_native(None)
+    with open(os.devnull, "w") as sink, ExitStack() as outputs:
+        for descriptor in (1, 2):
+            saved = os.dup(descriptor)
+            outputs.callback(os.close, saved)
+            os.dup2(sink.fileno(), descriptor)
+            outputs.callback(os.dup2, saved, descriptor)
+        outputs.enter_context(redirect_stdout(sink))
+        outputs.enter_context(redirect_stderr(sink))
+        # Cached Python streams and C stdio can both buffer writes past the protected call.
+        outputs.callback(flush_native, None)
+        for stream in streams:
+            outputs.callback(stream.flush)
+        yield
+
+
+@_suppress_comparison_output()
+def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream_repo):
+    """Isolated process entry point. Return only verified input digests and per-role counts."""
+    frame, template = _read_handoff(candidates_path, template_path)
+    with _comparison_inputs(data_dir, roles_csv, upstream_repo) as inputs:
+        for key, candidates in (("baseline", frame.clear()), ("augmented", frame)):
+            counts = inputs.match_counts(candidates)
             status = (
                 "issue" if any(any(n.values()) for n in counts.values()) else "clear"
             )
@@ -713,6 +780,110 @@ def run_comparison(candidates_path, template_path, data_dir, roles_csv, upstream
                 role_counts=dict(ROLE_COUNTS), match_counts=counts, status=status
             )
     return _comparison(frame, template["assembly_sha256"], template)[1]
+
+
+def _exclude_contributors(
+    frame, template, inputs, leakage, queries, zero, expected=None
+):
+    counts = inputs.match_counts(frame)
+    if expected is not None and counts != expected:
+        raise ValueError("Held comparison changed")
+    # Each synthetic row is one extra text in verify_role_leakage, including punctuation.
+    segments = [[leakage.normalize_text(text)] for text in frame["description"]]
+    flags = pl.Series(
+        leakage.leaking_texts(
+            segments, queries, min_jaccard=leakage.NEAR_DUPLICATE_MIN_JACCARD
+        ),
+        dtype=pl.Boolean,
+    )
+    if len(flags) != frame.height or flags.null_count():
+        raise ValueError("Incomplete contributor attribution")
+    contributors, survivors = frame.filter(flags), frame.filter(~flags)
+    contributing_counts = inputs.match_counts(contributors)
+    survivor_counts = inputs.match_counts(survivors)
+    if contributing_counts != counts or survivor_counts != zero:
+        raise ValueError("Contributor attribution failed to reconcile")
+    wire = candidate_bytes(survivors)
+    return wire, {
+        "assembly_sha256": template["assembly_sha256"],
+        "candidate_sha256": template["augmented"]["candidate_sha256"],
+        "candidate_count": frame.height,
+        "excluded_synthetic_rows": contributors.height,
+        "survivor_count": survivors.height,
+        "survivor_sha256": _hash(wire),
+        "match_counts": counts,
+        "contributors_match_counts": contributing_counts,
+        "survivors_match_counts": survivor_counts,
+    }
+
+
+def _isolated_exclusion(
+    held_candidates,
+    held_template,
+    proposed_candidates,
+    proposed_template,
+    data_dir,
+    roles_csv,
+    upstream_repo,
+):
+    held, held_handoff = _read_handoff(held_candidates, held_template)
+    proposal, proposed_handoff = _read_handoff(proposed_candidates, proposed_template)
+    shared = held.join(proposal, on="example_id", suffix="_proposed")
+    if not shared["description"].equals(shared["description_proposed"]):
+        raise ValueError("A historical candidate has changed")
+    zero = {role: {"exact": 0, "near_duplicate": 0} for role in ROLE_COUNTS}
+    expected_held = {**zero, "validation": {"exact": 0, "near_duplicate": 1}}
+    with _comparison_inputs(data_dir, roles_csv, upstream_repo) as inputs:
+        baseline = inputs.match_counts(held.clear())
+        if baseline != zero:
+            raise ValueError("Incumbent comparison changed")
+        leakage = importlib.import_module(f"{inputs.method.__package__}.leakage")
+        queries = inputs.roles.filter(pl.col("role").is_in(list(ROLE_COUNTS)))[
+            "text"
+        ].to_list()
+        _, held_evidence = _exclude_contributors(
+            held, held_handoff, inputs, leakage, queries, zero, expected_held
+        )
+        wire, proposed_evidence = _exclude_contributors(
+            proposal, proposed_handoff, inputs, leakage, queries, zero
+        )
+    return wire, {
+        "schema_version": 1,
+        "method": METHOD,
+        "input_sha256": dict(INPUT_SHA256),
+        "baseline_sha256": held_handoff["baseline_sha256"],
+        "role_counts": dict(ROLE_COUNTS),
+        "baseline_match_counts": baseline,
+        "held": held_evidence,
+        "proposed": proposed_evidence,
+    }
+
+
+def run_contributor_exclusion(
+    held_candidates,
+    held_template,
+    proposed_candidates,
+    proposed_template,
+    data_dir,
+    roles_csv,
+    upstream_repo,
+):
+    """Verify the held wave 4 issue and return ordinary proposed survivors and aggregate evidence."""
+    try:
+        with _suppress_comparison_output():
+            return _isolated_exclusion(
+                held_candidates,
+                held_template,
+                proposed_candidates,
+                proposed_template,
+                data_dir,
+                roles_csv,
+                upstream_repo,
+            )
+    except Exception:  # noqa: BLE001, S110
+        # Discard third-party diagnostics, including the original exception and its traceback.
+        pass
+    raise ValueError("Census contributor exclusion failed; no outputs released")
 
 
 def _publish_counts(destination: Path, evidence: dict) -> None:

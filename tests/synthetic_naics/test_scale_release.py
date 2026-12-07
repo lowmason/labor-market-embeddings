@@ -431,3 +431,350 @@ def test_comparison_output_atomic_on_interruption_and_conflicting_replay(
     with pytest.raises(ValueError, match="Conflicting"):
         release._publish_counts(path, {"changed": True})
     assert path.read_bytes() == _json(counts)
+
+
+@pytest.fixture
+def fictional_exclusion(tmp_path, monkeypatch):
+    roles = pl.DataFrame(
+        {
+            "entry_id": [1, 2, 3],
+            "code": ["000001"] * 3,
+            "role": ["validation", "test", "training"],
+            "text": ["amber cobalt garnet", "quartz spindle", "silver lilac"],
+        }
+    )
+    csv = tmp_path / "index_roles.csv"
+    roles.select("entry_id", "code", "role").write_csv(csv)
+    roles.write_parquet(tmp_path / "naics_index_roles.parquet")
+    pl.DataFrame(
+        {col: ["incumbent"] for col in ("title", "description", "examples", "excluded")}
+    ).write_parquet(tmp_path / "naics_descriptions.parquet")
+    pl.DataFrame({"activity": ["violet lantern"]}).write_parquet(
+        tmp_path / "naics_redirections.parquet"
+    )
+    pins = {
+        name: _hash((tmp_path / name).read_bytes()) for name in release.INPUT_SHA256
+    }
+    monkeypatch.setattr(release, "INPUT_SHA256", pins)
+    monkeypatch.setattr(release, "ROLE_SHA256", pins["index_roles.csv"])
+    monkeypatch.setattr(release, "ROLE_COUNTS", {"validation": 1, "test": 1})
+    held = [
+        ("a", "Cobalt garnet amber."),
+        ("b", "Garnet amber cobalt"),
+        (
+            "c",
+            "Cobalt garnet amber. A long separate sentence about an unrelated workshop.",
+        ),
+        ("d", "We spin quartz spindles."),
+        ("e", "Silver lilac"),
+    ]
+    proposal = held + [
+        ("f", "QUARTZ spindle!"),
+        ("g", "An exhibit featuring a quartz spindle for moving fabric."),
+    ]
+
+    def handoff(name, rows):
+        frame = pl.DataFrame(rows, schema=["example_id", "description"], orient="row")
+        candidates, template = tmp_path / (name + ".jsonl"), tmp_path / (name + ".json")
+        candidates.write_bytes(release.candidate_bytes(frame))
+        template.write_bytes(_json(release.comparison_template(frame, "a" * 64)))
+        return candidates, template
+
+    return (*handoff("held", held), *handoff("proposed", proposal), tmp_path, csv)
+
+
+@pytest.fixture
+def fictional_method(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    # A pre-scored oracle for the fictional texts. The integration test below uses the Git pin.
+    flags = {
+        "cobalt garnet amber": ("validation", 0, 1),
+        "garnet amber cobalt": ("validation", 0, 1),
+        "quartz spindle": ("test", 1, 1),
+        "an exhibit featuring a quartz spindle for moving fabric": ("test", 1, 0),
+    }
+
+    def verify(descriptions, roles, *, extra_texts):
+        assert extra_texts[0] == "violet lantern"
+        found = {
+            role: {"exact": 0, "near_duplicate": 0} for role in release.ROLE_COUNTS
+        }
+        for text in extra_texts:
+            flag = flags.get(release.normalize(text))
+            if flag:
+                role, exact, near = flag
+                found[role]["exact"] |= exact
+                found[role]["near_duplicate"] |= near
+        return found
+
+    def leaking(segments, queries, *, min_jaccard):
+        assert min_jaccard == Fraction(9, 10)
+        assert set(queries) == {"amber cobalt garnet", "quartz spindle"}
+        assert all(len(parts) == 1 for parts in segments)
+        return [parts[0] in flags for parts in segments]
+
+    leak = SimpleNamespace(
+        normalize_text=release.normalize,
+        leaking_texts=leaking,
+        NEAR_DUPLICATE_MIN_JACCARD=Fraction(9, 10),
+    )
+    method = SimpleNamespace(
+        __package__="fictional_pin",
+        verify_role_leakage=verify,
+        role_table_fingerprint=lambda roles: _hash(
+            roles.select("entry_id", "code", "role")
+            .sort("entry_id")
+            .write_csv()
+            .encode()
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "fictional_pin.leakage", leak)
+    monkeypatch.setattr(release, "_pinned_method", lambda _: nullcontext(method))
+    return leak
+
+
+def assert_fictional_exclusion(paths, upstream):
+    wire, receipt = release.run_contributor_exclusion(*paths, upstream)
+    assert pl.read_ndjson(wire)["example_id"].to_list() == ["c", "d", "e"]
+    assert set(receipt) == {
+        "schema_version",
+        "method",
+        "input_sha256",
+        "baseline_sha256",
+        "role_counts",
+        "baseline_match_counts",
+        "held",
+        "proposed",
+    }
+    zero = {role: {"exact": 0, "near_duplicate": 0} for role in release.ROLE_COUNTS}
+    assert receipt["baseline_match_counts"] == zero
+    for label, n, removed, test_matches in [("held", 5, 2, 0), ("proposed", 7, 4, 1)]:
+        arm = receipt[label]
+        candidate_path = paths[0 if label == "held" else 2]
+        matches = {
+            "validation": {"exact": 0, "near_duplicate": 1},
+            "test": {"exact": test_matches, "near_duplicate": test_matches},
+        }
+        assert arm == {
+            "assembly_sha256": "a" * 64,
+            "candidate_sha256": _hash(candidate_path.read_bytes()),
+            "candidate_count": n,
+            "excluded_synthetic_rows": removed,
+            "survivor_count": 3,
+            "survivor_sha256": _hash(wire),
+            "match_counts": matches,
+            "contributors_match_counts": matches,
+            "survivors_match_counts": zero,
+        }
+    return wire, receipt
+
+
+def test_excludes_all_historical_and_current_contributors(
+    fictional_exclusion, fictional_method
+):
+    assert_fictional_exclusion(fictional_exclusion, None)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["residual", "inconsistent", "short_mask", "null_mask", "protected_diagnostic"],
+)
+def test_exclusion_holds_without_protected_diagnostics(
+    fictional_exclusion, fictional_method, monkeypatch, capsys, failure
+):
+    import traceback
+
+    def broken(segments, queries, **kwargs):
+        if failure == "protected_diagnostic":
+            print("PRIVATE fixture phrase")
+            raise RuntimeError("PRIVATE fixture phrase")
+        if failure == "inconsistent":
+            return [False] * len(segments)
+        if failure == "short_mask":
+            return [True]
+        if failure == "null_mask":
+            return ([True, True, None, False, False, True, True])[: len(segments)]
+        # One of two contributing synthetic rows still survives the pass.
+        return [i == 0 for i in range(len(segments))]
+
+    monkeypatch.setattr(fictional_method, "leaking_texts", broken)
+    with pytest.raises(ValueError, match="exclusion") as caught:
+        release.run_contributor_exclusion(*fictional_exclusion, None)
+    assert caught.value.__context__ is None
+    diagnostic = "".join(traceback.format_exception(caught.value))
+    out, err = capsys.readouterr()
+    assert "PRIVATE fixture phrase" not in diagnostic + out + err
+    assert "amber cobalt garnet" not in str(caught.value) + out + err
+
+
+def test_exclusion_agrees_with_pinned_verifier_on_fictional_text(fictional_exclusion):
+    import os
+    import sys
+    from pathlib import Path
+    from unittest.mock import patch
+
+    upstream = os.environ.get("NAICS_EMBEDDER_REPO")
+    if upstream is None:
+        pytest.skip("set NAICS_EMBEDDER_REPO with the isolated verifier dependencies")
+    # Run the real comparator and contributor matcher strictly inside the pinned boundary.
+    with patch.dict(sys.modules):
+        assert_fictional_exclusion(fictional_exclusion, Path(upstream))
+
+
+def test_exclusion_holds_on_changed_historical_candidate(
+    fictional_exclusion, fictional_method
+):
+    proposal, template = fictional_exclusion[2:4]
+    frame = pl.read_ndjson(proposal).with_columns(
+        pl.when(pl.col("example_id") == "a")
+        .then(pl.lit("Different fictional description"))
+        .otherwise(pl.col("description"))
+        .alias("description")
+    )
+    proposal.write_bytes(release.candidate_bytes(frame))
+    template.write_bytes(_json(release.comparison_template(frame, "a" * 64)))
+    with pytest.raises(ValueError, match="exclusion"):
+        release.run_contributor_exclusion(*fictional_exclusion, None)
+
+
+@pytest.mark.parametrize(
+    "fault", ["baseline", "held_counts", "overcount", "bool_count", "text_field"]
+)
+def test_exclusion_rejects_changed_baseline_held_or_invalid_counts(
+    fictional_exclusion, fictional_method, monkeypatch, fault
+):
+    with release._pinned_method(None) as method:
+        verify = method.verify_role_leakage
+
+    def invalid(descriptions, roles, *, extra_texts):
+        counts = verify(descriptions, roles, extra_texts=extra_texts)
+        if fault == "baseline" and len(extra_texts) == 1:
+            counts["test"]["exact"] = 1
+        if fault == "held_counts":
+            counts["validation"]["near_duplicate"] = 0
+        if counts["test"]["exact"]:
+            if fault == "overcount":
+                counts["test"]["exact"] = 2
+            if fault == "bool_count":
+                counts["test"]["exact"] = True
+            if fault == "text_field":
+                counts["test"]["sample"] = "PRIVATE fixture phrase"
+        return counts
+
+    monkeypatch.setattr(method, "verify_role_leakage", invalid)
+    with pytest.raises(ValueError, match="exclusion"):
+        release.run_contributor_exclusion(*fictional_exclusion, None)
+
+
+@pytest.mark.parametrize("entry_point", ["exclusion", "comparison_cli"])
+def test_native_diagnostics_stay_in_isolation_and_descriptors_are_restored(
+    fictional_exclusion, fictional_method, monkeypatch, capfd, entry_point
+):
+    import os
+    import sys
+    from ctypes import CDLL
+
+    libc = CDLL(None)
+
+    def noisy_failure(*args, **kwargs):
+        libc.printf(b"fictional-private-buffered")
+        os.write(1, b"fictional-private-stdout")
+        os.write(2, b"fictional-private-stderr")
+        raise RuntimeError("fictional-private-error")
+
+    with release._pinned_method(None) as method:
+        monkeypatch.setattr(method, "verify_role_leakage", noisy_failure)
+    if entry_point == "exclusion":
+        with pytest.raises(ValueError):
+            release.run_contributor_exclusion(*fictional_exclusion, None)
+    else:
+        candidate, template, _, _, data, csv = fictional_exclusion
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "compare",
+                "--candidates",
+                str(candidate),
+                "--template",
+                str(template),
+                "--data-dir",
+                str(data),
+                "--roles-csv",
+                str(csv),
+                "--upstream-repo",
+                str(data),
+                "--output",
+                str(data / "result.json"),
+            ],
+        )
+        with pytest.raises(SystemExit):
+            release._audit_cli()
+        assert not (data / "result.json").exists()
+    libc.fflush(None)
+    os.write(1, b"restored stdout")
+    os.write(2, b"restored stderr")
+    out, err = capfd.readouterr()
+    assert "fictional-private" not in out + err
+    assert "restored stdout" in out and "restored stderr" in err
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("schema_version", True), ("candidate_count", 5.0)]
+)
+def test_canonical_handoff_rejects_equal_valued_wrong_types(
+    fictional_exclusion, fictional_method, field, value
+):
+    import json
+
+    candidates, template_path, _, _, data, csv = fictional_exclusion
+    template = json.loads(template_path.read_bytes())
+    template["augmented"][field] = value
+    template_path.write_bytes(_json(template))
+    with pytest.raises(ValueError, match="canonical"):
+        release.run_comparison(candidates, template_path, data, csv, None)
+    with pytest.raises(ValueError, match="exclusion"):
+        release.run_contributor_exclusion(*fictional_exclusion, None)
+
+
+@pytest.mark.parametrize("entry_point", ["run_comparison", "run_contributor_exclusion"])
+def test_saved_python_buffers_are_drained_before_restoring_pipes(entry_point):
+    import os
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    program = dedent("""
+        import sys
+        from labor_market_embeddings.synthetic_naics import scale_release as release
+
+        original_stdout = sys.stdout.buffer
+        original_stderr = sys.stderr.buffer
+        def fail(*args):
+            original_stdout.write(b"fictional-private-out")
+            original_stderr.write(b"fictional-private-err")
+            raise ValueError("fictional failure")
+
+        release._read_handoff = fail
+        entry = sys.argv[1]
+        try:
+            getattr(release, entry)(*([None] * (5 if entry == "run_comparison" else 7)))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected a rejected comparison")
+        original_stdout.write(b"restored stdout")
+        original_stderr.write(b"restored stderr")
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", program, entry_point],
+        env={**os.environ, "PYTHONUNBUFFERED": ""},
+        capture_output=True,
+        check=True,
+    )
+    assert result.stdout == b"restored stdout"
+    assert result.stderr == b"restored stderr"
