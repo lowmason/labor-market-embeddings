@@ -708,3 +708,45 @@ An independent fresh process rebuilt the qualification, exclusion, survivor corp
 | Initial Wave 8 request receipt | `8a8279d3ee096c09d4cf6b5e473a39101a7b0fbadf2ecfb5f687e8f6fa4d8dea` |
 
 The continuation ledger is under `artifacts/synthetic-naics/scale-2022-wave7-requalification/`. A fresh dispatcher process reopened the initial export, reconstructed the same receipt, and verified every cached payload byte for byte. This completed Plan 13 at the initial request milestone. The 504 synthetic NAICS tests, all 684 project tests, the independent whole-change review and Git whitespace checks passed on the dispatcher at `4d35e61` before the live export. The approved plan remains at its pinned path for future verification. [Plan 13](plans/13-synthetic-naics-2022-wave-7-requalification.md)
+
+## Wave 8 generation and qualification
+
+Wave 8 used the 100 signed Plan 13 batches in manifest order. The execution ledger verified the original request receipt and all 2,500 response IDs. It carried forward 18,901 historical synthetic attempts, including the two scoped Plan 13 attempts, for global mechanical screening. Two Codex generation workers produced every initial and repair response. The initial and repair responses were sealed before screening.
+
+| Tranche | Attempted | Generated | Mechanically eligible | Reconciled exact labels | Opened quota gaps after qualification |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2,500 | 2,500 | 2,496 | 2,451 | 351 |
+| First repair | 236 | 236 | 236 | 227 | 163 |
+
+Initial mechanical yield was 99.84% against an 80% floor. Model-assisted blind review gave 2,451 of 2,496 eligible descriptions an exact label (98.20%), with 32 broader or ambiguous and 13 different-code labels. The format rates were 763/796 short phrases (95.85%), 895/900 compact descriptions (99.44%), 497/500 owner-style descriptions (99.40%), and 296/300 close-code descriptions (98.67%). All initial rate gates passed and remained fixed through repair. The secondary pass reviewed 400 initial descriptions and 87 first-repair descriptions. A separate reviewer adjudicated five disagreements in the initial tranche and four in repair.
+
+The activity audit confirmed 2,222 initial exact descriptions and accepted 44 cited single-activity exceptions. All 100 Wave 8 codes passed activity diversity. The first repair targeted 233 quota gaps and three recurring confusions. Independently exact, activity-confirmed close descriptions resolved the `311340`–`311919`, `321999`–`339920`, and `325211`–`325991` pairs. The nine predecessor pairs stayed resolved. The terminal Wave 8 qualification is `pass` with zero semantic holds. A second repair was unnecessary.
+
+The held cumulative snapshot has 19,837 descriptions across 800 codes. It carries forward all 17,427 Plan 13 rows field for field and adds 2,410 Wave 8 descriptions, including 741 short phrases, 888 compact descriptions, 486 owner-style descriptions, and 295 close-code descriptions. The 163 opened quota gaps consist of 73 inherited gaps and 90 Wave 8 gaps. A further 5,300 slots remain in Waves 9–11. The overall scale corpus status is `partial`, and fitting status is `out_of_scope`.
+
+The isolated counts-only Census comparison returned `issue` on the full held snapshot. Wave 9 remains closed.
+
+| Comparison arm | Held-out role | Role rows | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 1 | 0 |
+| Augmented | Test | 3,013 | 3 | 1 |
+
+The execution ledger is under `artifacts/synthetic-naics/scale-2022-wave8-execution/`. The terminal qualification is `qualifications/w008-r2-repair/`. The counts-only comparison and replay are under `artifacts/synthetic-naics/scale-2022-wave8-handoffs/round-2/`.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Initial requests | `8a8279d3ee096c09d4cf6b5e473a39101a7b0fbadf2ecfb5f687e8f6fa4d8dea` |
+| First-repair requests | `adf4d222dd32d1f0c4462247b961e9e60683e987456e32ef9a6869b7ebd3e1bf` |
+| Terminal qualification | `79e56814e7b43ade7e273a194778e2730dbff3acd58ce8dbb4a50d186d1f3903` |
+| Held assembly | `0d7bd520724567cdf1f76e87c585411f214cd0f9cefbba5905f0c49817022311` |
+| Held release receipt | `062bd05c18ae9296bed3a812c95ab6cf14efba86efbaa1021255ff0c0d4152b3` |
+| Held corpus | `09cc49c93cf261991094f0b607a14a9f71185f916c0d98e3d0da4ca3bc21ec1f` |
+| Held report | `bb0dea65dd022c27098b673d4e8bc49a14e5d3220fce29f1ca9af7163cb98b18` |
+| Counts-only Census comparison | `831726b45944040f550b8bd310601b929053bb47f8a6be78618d52a2d1558bbe` |
+| Fresh-process replay | `505d31d17884582e3fcc5c4efd7716db470b107505eb0fbe41182eb52aa12c3b` |
+
+A fresh process reproduced the assembly, held report, corpus, and isolated counts-only comparison byte for byte. It verified all 17,427 predecessor rows, the 2,410 Wave 8 additions, and the two authorized request directories. The executed adapter corrected how it carries the two scoped Plan 13 activity records and preserves Plan 4's cross-code duplicate rule. Two corrective contrast submissions were revised to cite the intended activity and the alternative code's definition before qualification. The original submissions remain in the operator evidence.
+
+At `d7ee0e6`, 687 project tests passed alongside a separate passing cold integration test for the signed predecessor. Ruff and Git whitespace checks passed.
