@@ -314,3 +314,43 @@ The snapshot is under `operator/wave-4/cumulative/e1afc4feb3b7f4715f1a5e6cc18f60
 A separate invocation rebuilt the isolated exclusion, comparison, corpus, report and receipt. Replay required the recorded receipt digest and verified every published file byte for byte.
 
 Independent readback verified normalized uniqueness, exact review and activity lineage for all 9,954 rows, and exact preservation of all columns of the prior 7,468 rows. The report at `operator/wave-4/validation_report.md` also reconciles each opened code and format against the frozen quota slots and records the counts-only comparison.
+
+## Wave 4 requalification
+
+Plan 7 renewed the `561450` cohort after the frozen wave 4 stop. The eligible 2022 Index grounds credit rating services at row 17494. The independent design audit distinguished compiling and furnishing credit histories from evaluating creditworthiness and issuing a rating as the principal service. It approved three close-code contrasts and bound the 25 fresh requests to the frozen reference projection.
+
+| Format | Attempted | Mechanically eligible | Exact blind label | Activity confirmed and admitted |
+| --- | ---: | ---: | ---: | ---: |
+| Short phrase | 8 | 8 | 8 | 5 |
+| Compact description | 9 | 9 | 9 | 9 |
+| Owner style | 5 | 5 | 5 | 5 |
+| Close code | 3 | 3 | 3 | 3 |
+| **Total** | **25** | **25** | **25** | **22** |
+
+All 25 requests generated a response. All four independent secondary judgments agreed with the primary pass, including all three close-code rows and one seeded non-close row. The independent activity audit retained 12 credit-history reporting and 10 credit-rating descriptions. All 22 survived Census exclusion, and the previously resolved confusion pair retained its second-reviewed witness. Accuracy here is agreement with the intended code under model-assisted blind classification and independent activity review.
+
+The isolated historical comparison reproduced the held augmented validation near-duplicate count of one. The pinned exact and near match rules excluded one synthetic row from the proposed assembly. Counts refer to held-out queries with hits, with the number of synthetic removals measured separately. Independent replay reproduced the exclusion and survivor bytes. The final standard comparison used the fixed incumbent and its union with all surviving synthetic descriptions.
+
+| Comparison arm | Held-out role | Queries | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The final local corpus is partial with 9,950 descriptions across 400 codes in waves 1–4. It preserves all 7,468 wave 1–3 admissions and leaves 50 quota gaps among the 10,000 opened slots. The format totals are 3,180 short phrases, 3,586 compact descriptions, 1,987 owner-style descriptions and 1,197 close-code descriptions. Model fitting is out of scope.
+
+The continuation root is `artifacts/synthetic-naics/scale-2022-wave4-requalification/`. A fresh process reproduced the complete qualification checkpoint and the independent data QA verified the six artifact digests, exact and activity lineage, normalized uniqueness, quota gaps, and Census role totals. Its report is `operator/validation_report.md` in the continuation root.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Fixed cohort request | `06c1d70f75bfb6c1ec339d8d3127ccef09837a1b8dad7d012fb15bbc223e9bc3` |
+| Cohort qualification | `b96712dcb091f2c9fbfcca7bd5c38df82643e4dbc543a58e998c41296c67fba0` |
+| Final checkpoint receipt | `4b061639e3fc3974d9c4110e955d4e6d8cd262120800681a75ea094071aab722` |
+| Independent replay binding | `242e7ef5d0b24561a9a300b2123eb562f925f5ed9d6ed39be0a5b352bd8838c1` |
+| Counts-only Census exclusion | `cc2d0fb0d82c42baff56dcb9b91e187c95ae1de7282c9fc5bdd195af534cc63f` |
+| Counts-only Census comparison | `16a1c32ed7599ada551d9c443fcd609f754a375b6af23b8ea023d5ab942e0fa0` |
+| Corpus Parquet | `66350878c576c7bbe104c6eee34fd1940493baff0e985b08cf586809d1ce55f8` |
+| Report JSON | `5707fdd43d75b3f1dad6af2f58247bde1fcf34aa867e27908cab52185e78445a` |
+
+The standard dispatcher verified the pass and its replay, then opened wave 5 in manifest order with 100 initial batches and 2,500 request slots. The wave 5 request receipt SHA-256 is `12276e6942e74e546d87a3cae87e29a7fdabf7b04913318eea4789d32f8561c6`. It is stored at `dispatch/requests/w005-r1-initial/receipt.json` in the continuation root. Initial request export is the Plan 7 endpoint. The final repository suite passed 426 tests. [Plan 7](plans/completed/7-synthetic-naics-2022-wave-4-requalification.md)

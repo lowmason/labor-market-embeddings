@@ -47,3 +47,11 @@ Plan: specs/plans/completed/5-synthetic-naics-2022-wave-1-requalification.md · 
 - The independent design and activity audits confirmed both approved activities for each target. All 50 requests yielded exact, activity-confirmed admissions.
 - The isolated process excluded two synthetic rows and verified zero exact and near-duplicate hits in both roles and both arms. The 7,468-row corpus and its qualification replayed byte for byte.
 - The standard dispatcher consumed the verified pass and opened wave 4 with 100 batches and 2,500 initial request slots. Subsequent scale work remains on the existing deferred item. [Scale findings](synthetic-naics-2022-scale-findings.md#wave-3-requalification) · [Deferred work](deferred_items.md#4-synthetic-naics-2022-pairs--2026-12-06)
+
+## 7-synthetic-naics-2022-wave-4-requalification — 2026-12-06
+
+[Plan](plans/completed/7-synthetic-naics-2022-wave-4-requalification.md)
+
+- All 25 fresh `561450` requests were mechanically eligible and exactly labeled. The independent activity audit confirmed 12 reporting and 10 rating descriptions, all of which survived Census exclusion.
+- The isolated process excluded one synthetic row. The 9,950-row partial corpus and its zero-match Census comparison replayed byte for byte.
+- The standard dispatcher opened wave 5 with 100 initial batches and 2,500 request slots. Remaining scale execution stays on the existing backlog item. [Scale findings](synthetic-naics-2022-scale-findings.md#wave-4-requalification) · [Deferred work](deferred_items.md#4-synthetic-naics-2022-pairs--2026-12-06)
