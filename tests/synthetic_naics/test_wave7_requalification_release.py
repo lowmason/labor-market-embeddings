@@ -31,7 +31,7 @@ def dispatch_inputs(tmp_path, monkeypatch):
     from labor_market_embeddings.synthetic_naics import scale_cli
     from labor_market_embeddings.synthetic_naics.cli import _hash, _json
 
-    operator = tmp_path / "child/operator"
+    operator = tmp_path / release.source.RUN_NAME / "operator"
     operator.mkdir(parents=True)
     frozen = tmp_path / "scale-2022"
     frozen.mkdir()
@@ -47,7 +47,8 @@ def dispatch_inputs(tmp_path, monkeypatch):
     )
     q = SimpleNamespace(
         request_digest="a" * 64,
-        root=tmp_path / "parent",
+        root=tmp_path / release.source.execution.RUN_NAME,
+        design_path=tmp_path / "external" / "source.json",
         run=operator.parent,
         ledger=SimpleNamespace(
             manifest=manifest,
@@ -55,6 +56,15 @@ def dispatch_inputs(tmp_path, monkeypatch):
             config=json.loads(scale_cli.SCALE_CONFIG.read_bytes()),
         ),
     )
+    q.root.mkdir()
+    q.design_path.parent.mkdir()
+    q.design_path.write_bytes(b"fictional design")
+    design_pin = _hash(q.design_path.read_bytes())
+    monkeypatch.setattr(release.source, "DESIGN_SHA256", design_pin)
+    (q.run / "requests").mkdir()
+    raw = _json({"design_sha256": design_pin})
+    (q.run / "requests/receipt.json").write_bytes(raw)
+    q.request_digest = _hash(raw)
     design = {c: plan(c, codes[(i + 1) % 100]) for i, c in enumerate(codes)}
     binding = {}
     for name, frame in (("manifest", manifest), ("references", refs)):
@@ -73,6 +83,7 @@ def dispatch_inputs(tmp_path, monkeypatch):
     packet = {
         "decision": "pass",
         "reviewer_id": "cold",
+        "qualification_receipts": {"requests": q.request_digest},
         "assembly_sha256": _hash(b"assembly"),
         "comparison_sha256": _hash(b"fictional-comparison"),
     }
@@ -265,3 +276,61 @@ def test_invalid_invocation_or_read_only_failure_does_not_record_hold(
     with pytest.raises(ValueError):
         release.dispatch_wave8(q, **pins, reopen=reopen)
     assert not (q.run / "release-hold").exists()
+
+
+def test_fresh_qualification_failure_is_durable_for_initial_export(
+    dispatch_inputs, monkeypatch
+):
+    q, pins, _ = dispatch_inputs
+
+    def invalid_source(_):
+        raise ValueError("Historical attempt provenance changed")
+
+    monkeypatch.setattr(release, "_fresh_qualification", invalid_source)
+    with pytest.raises(ValueError, match="provenance"):
+        release.dispatch_wave8(q, **pins)
+    assert (q.run / "release-hold/hold.json").exists()
+    monkeypatch.setattr(release, "_fresh_qualification", lambda _: q)
+    with pytest.raises(ValueError, match="held"):
+        release.dispatch_wave8(q, **pins)
+    assert not (q.run / "wave8-initial").exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "wrong_parent",
+        "wrong_run",
+        "missing_design",
+        "wrong_design",
+        "unrecognized_run",
+        "read_only",
+    ],
+)
+def test_unrecognized_or_read_only_open_failure_preserves_run(
+    dispatch_inputs, monkeypatch, error, tmp_path
+):
+    q, pins, _ = dispatch_inputs
+    expected_run = q.run
+    if error == "wrong_parent":
+        q.root = tmp_path / "different"
+        q.root.mkdir()
+    elif error == "wrong_run":
+        q.run = tmp_path / "different"
+        q.run.mkdir()
+    elif error == "missing_design":
+        q.design_path = tmp_path / "misspelling.json"
+    elif error == "wrong_design":
+        q.design_path = tmp_path / "other.json"
+        q.design_path.write_bytes(b"other")
+    elif error == "unrecognized_run":
+        (q.run / "requests/receipt.json").write_bytes(b"{}")
+
+    def invalid_source(_):
+        raise ValueError("Provenance changed")
+
+    monkeypatch.setattr(release, "_fresh_qualification", invalid_source)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        release.dispatch_wave8(q, **pins, reopen=error == "read_only")
+    assert not (q.run / "release-hold").exists()
+    assert not (expected_run / "release-hold").exists()

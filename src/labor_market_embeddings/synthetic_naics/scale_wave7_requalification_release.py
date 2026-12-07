@@ -316,10 +316,10 @@ def record_hold(q, stage):
     with _release_lock(q.run):
         if source._owned_path(q.run, "wave8-initial").exists():
             raise ValueError("Initial Wave 8 export already exists")
-        return _record_hold(q, stage)
+        return _record_hold(q.run, q.request_digest, stage)
 
 
-def _record_hold(q, stage):
+def _record_hold(run, request_digest, stage):
     """Record a counts-only stop after a failed operator gate."""
     if stage not in {
         "provisional",
@@ -339,10 +339,10 @@ def _record_hold(q, stage):
         "fitting_status": "out_of_scope",
     }
     return _publish_node(
-        q.run,
+        run,
         "release-hold",
         {"hold.json": _json(receipt)},
-        {"requests": q.request_digest},
+        {"requests": request_digest},
     )
 
 
@@ -460,21 +460,46 @@ def _pass_from_qualification(q, cold_sha256):
     }
 
 
+def _authenticate_dispatch_paths(q, cold_sha256):
+    """Recognize the approved local run before a failed parent check may write a hold."""
+    if (
+        q.root.absolute() != q.root.resolve()
+        or q.run.absolute() != q.run.resolve()
+        or q.root.name != source.execution.RUN_NAME
+        or not q.root.is_dir()
+        or q.run.absolute() != q.root.absolute().parent / source.RUN_NAME
+    ):
+        raise ValueError("Unexpected Wave 8 dispatch paths")
+    # A mistyped source-design argument must never stop a legitimate release.
+    source._owned_bytes(q.design_path.parent, q.design_path.name, source.DESIGN_SHA256)
+    cold = json.loads(
+        source._owned_bytes(q.run, "operator/cold-review.json", cold_sha256)
+    )
+    request_digest = cold["qualification_receipts"]["requests"]
+    request = json.loads(
+        source._owned_bytes(q.run, "requests/receipt.json", request_digest)
+    )
+    if request["design_sha256"] != source.DESIGN_SHA256:
+        raise ValueError("Unexpected source design in frozen requests")
+    return request_digest
+
+
 def dispatch_wave8(q, *, cold_sha256, audit_sha256, reopen=False):
     """Export or verify the one initial tranche using externally pinned approvals."""
     if not release._digest(REPLAY_SHA256) or cold_sha256 != REPLAY_SHA256:
         raise ValueError("Missing or different independently pinned replay")
     if not release._digest(DESIGN_AUDIT_SHA256) or audit_sha256 != DESIGN_AUDIT_SHA256:
         raise ValueError("Missing or different independently pinned design audit")
-    fresh = _fresh_qualification(q)
-    with _release_lock(fresh.run):
-        _require_no_hold(fresh)
-        published = source._owned_path(fresh.run, "wave8-initial").exists()
+    request_digest = _authenticate_dispatch_paths(q, cold_sha256)
+    with _release_lock(q.run):
+        _require_no_hold(q)
+        published = source._owned_path(q.run, "wave8-initial").exists()
         try:
+            fresh = _fresh_qualification(q)
             return _dispatch_verified(fresh, cold_sha256, audit_sha256, reopen)
         except (ValueError, KeyError, TypeError, OSError, pl.exceptions.PolarsError):
             if not reopen and not published:
-                _record_hold(fresh, "dispatch")
+                _record_hold(q.run, request_digest, "dispatch")
             raise
 
 
