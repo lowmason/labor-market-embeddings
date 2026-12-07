@@ -178,6 +178,8 @@ def _bound_run(stop, run):
 
 def _gate(run, stage, action, existing_only):
     with _release_lock(run):
+        if not existing_only and _owned_path(run, "wave9-initial").exists():
+            raise ValueError("Initial Wave 9 export already exists")
         if _owned_path(run, "hold").exists():
             raise ValueError("Wave 8 requalification held")
         try:

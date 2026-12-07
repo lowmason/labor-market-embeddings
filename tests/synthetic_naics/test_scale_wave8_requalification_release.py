@@ -371,3 +371,17 @@ def test_wave9_reserved_auditor(wave9_inputs, monkeypatch, cached, auditor):
     with pytest.raises(ValueError, match="held"):
         scoped.dispatch_wave9(run, **pins, reopen=cached)
     assert (run / "wave9-initial").exists() == cached
+
+
+def test_failed_qualification_rerun_preserves_sealed_export(
+    wave9_inputs, qualified_stop
+):
+    run, pins, _ = wave9_inputs
+    stop, _, approval = qualified_stop
+    receipt = scoped.dispatch_wave9(run, **pins)
+    original = receipt.read_bytes()
+    with pytest.raises(ValueError):
+        scoped.qualify_survivors(stop, b"stale selection", {}, run)
+    assert not (run / "hold").exists()
+    scoped.scoped_pass(stop, run, approval, existing_only=True)
+    assert scoped.dispatch_wave9(run, **pins, reopen=True).read_bytes() == original
