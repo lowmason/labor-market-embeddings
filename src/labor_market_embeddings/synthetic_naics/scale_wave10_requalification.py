@@ -1032,16 +1032,17 @@ def _normalized_response(request, response, generator, *, reopening):
     return {**response, "error": "generation_error"}
 
 
-def _seal_evidence_loss(root, request_sha, stage):
+def _seal_evidence_loss(root, request_sha, stage, *, existing_only):
     return _publish_node(
         root,
         stage,
         {"status.json": _json({"status": "hold", "reason": "custody_evidence_loss"})},
         {"requests": request_sha},
+        existing_only=existing_only,
     )
 
 
-def _target_response(stop, root, decision, response, *, reopening):
+def _target_response(stop, root, decision, response, *, reopening, existing_only=False):
     request, request_sha, generator, roles = _target_request(
         stop, root, decision, existing_only=True
     )
@@ -1062,7 +1063,9 @@ def _target_response(stop, root, decision, response, *, reopening):
         or _owned_path(root, TARGET_RESPONSE).exists()
         and not response_exists
     ):
-        _seal_evidence_loss(root, request_sha, TARGET_RESPONSE_HOLD)
+        _seal_evidence_loss(
+            root, request_sha, TARGET_RESPONSE_HOLD, existing_only=existing_only
+        )
         return None, None, {}, None, roles
     normalized = _normalized_response(request, response, generator, reopening=reopening)
     error = normalized["error"]
@@ -1074,14 +1077,14 @@ def _target_response(stop, root, decision, response, *, reopening):
         TARGET_RESPONSE_COMMITMENT,
         {"commitment.json": _json({"response_sha256": _hash(response_bytes)})},
         {"requests": request_sha},
-        existing_only=commitment_exists,
+        existing_only=existing_only or commitment_exists,
     )
     sealed_response = _publish_node(
         root,
         TARGET_RESPONSE,
         {"response.json": response_bytes},
         {"requests": request_sha, "commitment": commitment},
-        existing_only=response_exists,
+        existing_only=existing_only or response_exists,
     )
     row = import_responses(
         pl.DataFrame([{k: v for k, v in request.items() if k != "prompt"}]),
@@ -1122,7 +1125,7 @@ def _target_response(stop, root, decision, response, *, reopening):
         )
         if packet.height
     }
-    existing_only = response_exists or reopening
+    verify_screen = existing_only or response_exists or reopening
     try:
         if _owned_path(root, TARGET_EVIDENCE_HOLD).exists():
             raise ValueError("Scoped screen custody was lost")
@@ -1131,7 +1134,7 @@ def _target_response(stop, root, decision, response, *, reopening):
             TARGET_SCREEN,
             {"attempt.json": _json(attempt), "review-key.json": _json(key.to_dicts())},
             {"response": sealed_response},
-            existing_only=existing_only,
+            existing_only=verify_screen,
         )
         for phase, packet in handoffs.items():
             _publish_node(
@@ -1139,13 +1142,15 @@ def _target_response(stop, root, decision, response, *, reopening):
                 f"target-{phase}",
                 {"packet.json": _json(packet)},
                 {"screen": screen_sha},
-                existing_only=existing_only,
+                existing_only=verify_screen,
             )
     except (OSError, ValueError):
-        if not existing_only:
+        if not verify_screen:
             raise
         reason = "screen_evidence_loss"
-        _seal_evidence_loss(root, request_sha, TARGET_EVIDENCE_HOLD)
+        _seal_evidence_loss(
+            root, request_sha, TARGET_EVIDENCE_HOLD, existing_only=existing_only
+        )
         return (
             {
                 **attempt,
@@ -1199,9 +1204,11 @@ def _candidate_audit(decision, attempt, audit, auditor_id):
     return all(audit[field] for field in checks)
 
 
-def _target_review(stop, root, decision, attempt, key, handoffs, screen_sha, roles):
+def _target_review(
+    stop, root, decision, attempt, key, handoffs, screen_sha, roles, *, existing_only
+):
     receipt_path = _owned_path(root, f"{TARGET_REVIEW}/receipt.json")
-    reopening = receipt_path.exists()
+    reopening = existing_only or receipt_path.exists()
     if reopening:
         _, archived = _receipt_files(
             root, TARGET_REVIEW, _hash(receipt_path.read_bytes())
@@ -1275,7 +1282,10 @@ def qualify_target(
         return _qualify_target(stop, root, decision)
 
 
-def _qualify_target(stop, root, decision):
+def _qualify_target(stop, root, decision, *, existing_only=False):
+    """Compare the complete existing seal when called from independent replay."""
+    if existing_only:
+        _owned_path(root, f"{TARGET_QUALIFICATION}/receipt.json").stat()
     parents = _scope_parents(decision)
     attempt = judgment = displaced = None
     count = 0
@@ -1284,7 +1294,12 @@ def _qualify_target(stop, root, decision):
         reopening = response_path.exists()
         response = json.loads(response_path.read_bytes()) if reopening else None
         attempt, key, handoffs, screen_sha, roles = _target_response(
-            stop, root, decision, response, reopening=reopening
+            stop,
+            root,
+            decision,
+            response,
+            reopening=reopening,
+            existing_only=existing_only,
         )
         if screen_sha is None:
             reason = (
@@ -1297,7 +1312,15 @@ def _qualify_target(stop, root, decision):
             parents.update(evidence_hold=_hash(hold.read_bytes()))
         else:
             reason, judgment, review_sha = _target_review(
-                stop, root, decision, attempt, key, handoffs, screen_sha, roles
+                stop,
+                root,
+                decision,
+                attempt,
+                key,
+                handoffs,
+                screen_sha,
+                roles,
+                existing_only=existing_only,
             )
             parents.update(screen=screen_sha, reviews=review_sha)
         count = 1
@@ -1337,7 +1360,9 @@ def _qualify_target(stop, root, decision):
         "attempt.json": _json(attempt),
         "judgment.json": _json(judgment),
     }
-    digest = _publish_node(root, TARGET_QUALIFICATION, files, parents)
+    digest = _publish_node(
+        root, TARGET_QUALIFICATION, files, parents, existing_only=existing_only
+    )
     return TargetEvidence(
         decision,
         status,

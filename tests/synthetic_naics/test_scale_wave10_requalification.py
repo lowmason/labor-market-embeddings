@@ -376,6 +376,17 @@ def test_scope_exception_qualifies_without_requests_and_replays(scope_inputs, so
     } == sealed
 
 
+def test_read_only_scope_replay_requires_sealed_qualification(scope_inputs, source):
+    stop, run, _, _, approve = scope_inputs
+    approve()
+    decision = source.verify_scope_decision(stop, run)
+
+    with source._target_lock(run), pytest.raises(FileNotFoundError):
+        source._qualify_target(stop, run, decision, existing_only=True)
+
+    assert not (run / "target-qualification").exists()
+
+
 @pytest.mark.parametrize(
     ("defect", "message"),
     [
@@ -722,6 +733,11 @@ def test_scoped_attempt_is_sealed_with_one_outcome(
         shutil.move(archived_response, run / "target-response")
         assert source.prepare_target_reviews(stop, run, decision, response) == {}
         assert source.qualify_target(stop, run, decision) == result
+        with source._target_lock(run):
+            assert (
+                source._qualify_target(stop, run, decision, existing_only=True)
+                == result
+            )
         return
 
     if lost:
@@ -749,6 +765,13 @@ def test_scoped_attempt_is_sealed_with_one_outcome(
     for name in ("primary", "secondary", "candidate-activity"):
         (run / "scope-inputs" / f"{name}.json").unlink(missing_ok=True)
     assert source.qualify_target(stop, run, decision) == result
+    with source._target_lock(run):
+        assert source._qualify_target(stop, run, decision, existing_only=True) == result
+    if case == "pass":
+        shutil.rmtree(run / "target-reviews")
+        with source._target_lock(run), pytest.raises(FileNotFoundError):
+            source._qualify_target(stop, run, decision, existing_only=True)
+        assert not (run / "target-reviews").exists()
     with pytest.raises(ValueError, match="Digest mismatch|Conflicting immutable"):
         source.prepare_target_reviews(
             stop, run, decision, {**response, "model_version": "retry"}
