@@ -201,3 +201,47 @@ def test_final_design_must_be_supported_before_freeze(inputs):
     receipt["precision"]["basis_digest"] = metadata_digest(inputs["precision"])
     inputs["rule"] = replace(inputs["rule"], _receipt_json=json.dumps(receipt))
     assert study.freeze_shortlist_study(**inputs)["pending_reasons"] == ["unsupported_final_design"]
+
+
+@pytest.mark.parametrize("arm,expected", [("late", "A"), ("B", None)])
+def test_incomplete_case_scope_depends_on_cutoff(inputs, arm, expected):
+    scores = inputs["development"]
+    missing = (pl.col("arm") == arm) & (pl.col("case_id") == "estimation1")
+    inputs["development"] = PanelScores(scores.case_metrics.filter(~missing), scores.aggregates)
+    result = study.freeze_shortlist_study(**inputs)
+    assert result["challenger"] == expected
+    if expected is None:
+        assert "estimation_case_coverage" in result["pending_reasons"]
+
+
+def test_higher_coverage_beats_lexicographic_order(inputs):
+    scores = inputs["development"]
+    increase = (pl.col("arm") == "B") & (pl.col("metric") == "end_to_end_display_hit")
+    aggregates = scores.aggregates.with_columns(
+        pl.when(increase).then(.8).otherwise(pl.col("estimate")).alias("estimate"))
+    inputs["development"] = PanelScores(scores.case_metrics, aggregates)
+    assert study.freeze_shortlist_study(**inputs)["challenger"] == "B"
+
+
+@pytest.mark.parametrize("field", ["authority_verified_at", "model_verified_at"])
+def test_invalid_arm_verification_is_isolated(inputs, field):
+    inputs["arms"]["A"][field] = "invalid"
+    result = study.freeze_shortlist_study(**inputs)
+    assert result["challenger"] == "B"
+    assert "A" not in result["evaluations"]
+
+
+def test_invalid_precision_review_is_pending(inputs):
+    import json
+    from dataclasses import replace
+    inputs["precision"]["reviewed_at"] = "invalid"
+    receipt = inputs["rule"].receipt
+    receipt["precision"]["basis_digest"] = metadata_digest(inputs["precision"])
+    inputs["rule"] = replace(inputs["rule"], _receipt_json=json.dumps(receipt))
+    assert study.freeze_shortlist_study(**inputs)["pending_reasons"] == ["unsupported_precision"]
+
+
+def test_invalid_selection_cutoff_is_rejected(inputs):
+    inputs["selection_cutoff"] = NOW.replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        study.freeze_shortlist_study(**inputs)

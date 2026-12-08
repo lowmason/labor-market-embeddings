@@ -107,11 +107,18 @@ def _instant(value):
     return stamp
 
 
+def _verified_by(value, cutoff):
+    try:
+        return _instant(value) <= cutoff
+    except (TypeError, ValueError):
+        return False
+
+
 def _ready(arm, precision, cutoff):
     return (arm.get("kind") == precision.get("kind")
             and all(_receipt_digest(arm.get(k)) for k in (
                 "scorer_digest", "config_digest", "model_receipt_digest", "authority_scope_digest"))
-            and all(arm.get(k) and _instant(arm[k]) <= cutoff for k in (
+            and all(_verified_by(arm.get(k), cutoff) for k in (
                 "authority_verified_at", "model_verified_at")))
 
 
@@ -131,10 +138,10 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
         return {**unknown, "pending_reasons": ["missing_frozen_stage4_reference"]}
     if (primary_weighting != "population" or receipt["primary_weighting"] != primary_weighting
             or receipt["precision"]["basis_digest"] != metadata_digest(precision)
-            or not _precision_supported(precision, receipt)):
+            or not _precision_supported(precision, receipt)
+            or not _verified_by(precision.get("reviewed_at"), cutoff)):
         return {**unknown, "pending_reasons": ["unsupported_precision"]}
-    if (_instant(precision["reviewed_at"]) > cutoff
-            or precision.get("group_pins_digest") != metadata_digest(pins)
+    if (precision.get("group_pins_digest") != metadata_digest(pins)
             or any(pin["weight_digest"] is None for pin in pins.values())
             or pins["calibration"]["calibration_weight_digest"] != receipt["calibration"]["weight_digest"]
             or pins["estimation"]["weight_digest"] != receipt["estimation_weight_digest"]):
@@ -157,11 +164,7 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
         return {**unknown, "pending_reasons": ["unverified_reference_alias"]}
     estimate = _split(groups, "estimation")
     seed = receipt["interval"]["seed"]
-    evidence, issues = _split_evidence(development, estimate, None, _TARGET, primary_weighting, seed)
-    if (issues or any(receipt.get(k) != v for k, v in evidence.items())
-            or pins["calibration"]["split_digest"] != receipt["calibration"]["split_digest"]):
-        return {**unknown, "pending_reasons": issues or ["development_split_or_design_mismatch"]}
-    evaluated = {}
+    pool = {}
     measured = set(development.case_metrics.filter(pl.col("track") == "adjudicated")["arm"])
     for name, arm in arms.items():
         if name not in measured or not _ready(arm, precision, cutoff):
@@ -172,6 +175,15 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
                 or calibration.weight_digest != receipt["calibration"]["weight_digest"]
                 or name not in {settings.arm for settings in calibration.arms}):
             continue
+        pool[name] = calibration
+    selected_rows = pl.col("arm").is_in(list(pool))
+    development = PanelScores(development.case_metrics.filter(selected_rows), development.aggregates.filter(selected_rows))
+    evidence, issues = _split_evidence(development, estimate, None, _TARGET, primary_weighting, seed)
+    if (issues or any(receipt.get(k) != v for k, v in evidence.items())
+            or pins["calibration"]["split_digest"] != receipt["calibration"]["split_digest"]):
+        return {**unknown, "pending_reasons": issues or ["development_split_or_design_mismatch"]}
+    evaluated = {}
+    for name, calibration in pool.items():
         cells, _ = _eligible_arms(development.aggregates, primary_weighting, _TARGET, calibration)
         if name in cells:
             evaluated[name] = cells[name]
