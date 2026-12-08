@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import polars as pl
@@ -275,3 +276,24 @@ def test_missing_development_aggregates_are_pending(inputs, missing):
     result = study.freeze_shortlist_study(**inputs)
     assert result["status"] == "pending"
     assert result["pending_reasons"] == ["missing_development_aggregates"]
+
+
+@pytest.mark.parametrize("challenger_available", [True, False])
+def test_frozen_dense_control_is_measured_but_cannot_challenge(inputs, challenger_available):
+    control = "frozen_dense_control"
+    inputs["arms"][control] = inputs["arms"].pop("late")
+    inputs["arms"][control]["model_verified_at"] = NOW.isoformat()
+    fit = inputs["calibrations"].pop("late")
+    inputs["calibrations"][control] = replace(fit, arms=(replace(fit.arms[0], arm=control),))
+    scores = inputs["development"]
+    rename = pl.col("arm").replace({"late": control})
+    inputs["development"] = PanelScores(scores.case_metrics.with_columns(rename), scores.aggregates.with_columns(rename))
+    if not challenger_available:
+        for name in ("A", "B"):
+            inputs["arms"][name]["model_verified_at"] = NOW.replace(year=2027).isoformat()
+    result = study.freeze_shortlist_study(**inputs)
+    if challenger_available:
+        assert result["challenger"] == "A"
+        assert result["evaluations"][control]["ineligible_reasons"] == []
+    else:
+        assert result["pending_reasons"] == ["no_eligible_challenger"]

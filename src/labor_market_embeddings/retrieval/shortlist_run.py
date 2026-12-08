@@ -364,7 +364,8 @@ def _development(cases, references, config, freeze, scorer, groups, encoders, ph
         phase="estimation",
     )
     fits = {
-        arm.arm: calibrate_actions(arm.ranked, weights, _TARGET, weighting="population") for arm in cal_arms
+        arm.arm: calibrate_actions(arm.ranked, weights, _TARGET, weighting="population", arm=arm.arm)
+        for arm in cal_arms
     }
     bounded = score_shortlists(
         arms,

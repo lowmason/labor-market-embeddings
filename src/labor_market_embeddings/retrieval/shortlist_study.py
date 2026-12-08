@@ -194,7 +194,8 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
     if (evaluated.get("original") != receipt["arms"][rule.comparator]
             or reference_replay_digest(development, "original") != receipt.get("reference_replay_digest")):
         return {**unknown, "pending_reasons": ["reference_replay_mismatch"]}
-    eligible = [name for name, cell in evaluated.items() if name != "original" and not cell["ineligible_reasons"]]
+    eligible = [name for name, cell in evaluated.items()
+                if name not in ("original", "frozen_dense_control") and not cell["ineligible_reasons"]]
     if not eligible:
         return {**unknown, "pending_reasons": ["no_eligible_challenger"]}
     winner = min(eligible, key=lambda name: (-evaluated[name][_PRIMARY_METRIC], name))

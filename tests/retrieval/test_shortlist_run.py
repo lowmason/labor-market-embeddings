@@ -267,13 +267,15 @@ def test_authorized_run_publishes_only_frozen_outputs(monkeypatch, filed_records
     assert len(log.read_text().splitlines()) == len(events)
 
 
-def _scorer(monkeypatch):
+def _scorer(monkeypatch, *, fail_calibration=False):
     import torch
 
     from labor_market_embeddings.retrieval.rerank import _LocalPairScorer
 
     class AuthoredScorer(_LocalPairScorer):
         def score_with_truncation(self, pairs):
+            if fail_calibration and pairs[0][0] == "Calibration shelters":
+                return [float("nan")] * len(pairs), 0
             return [3.0 - i / 10 for i, _ in enumerate(pairs)], 0
 
     monkeypatch.setattr(
@@ -307,6 +309,8 @@ def _panel_records(records, public_inputs, purpose, study=None):
             | pl.col("case_id").str.ends_with("-2")
         )
         .then(pl.lit(""))
+        .when(pl.col("split") == "calibration")
+        .then(pl.lit("Calibration shelters"))
         .otherwise(pl.lit("Shelters"))
         .alias("description"),
         pl.lit("leaf").alias("judgment"),
@@ -703,7 +707,7 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
 
     from labor_market_embeddings.retrieval import shortlist_run
 
-    _scorer(monkeypatch)
+    _scorer(monkeypatch, fail_calibration=advance_to_final)
     admission, freeze = _panel_records(filed_records, public_inputs, "development")
     refs, config = public_inputs
     refs.receipt["batch_size"] = 32
@@ -782,6 +786,9 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
     assert calls == [name, name]
     if advance_to_final:
         study = json.loads((path.parent / "study.json").read_text())
+        assert score["original"] == .7
+        assert score["cross_encoder"] == 0.
+        assert study["evaluations"]["cross_encoder"]["threshold"] is None
         assert study["challenger"] == name
         archive_pin = admission["members"][member]
         _panel_records(filed_records, public_inputs, "final", study)

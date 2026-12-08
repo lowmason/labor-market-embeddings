@@ -161,7 +161,7 @@ def _calibrate_arm(arm, margins, weights, forced_weight, total_weight, target):
     gaps = sorted(by_gap)
     # Zero displays all scorable cases. None is the all-referral endpoint.
     referred = forced_weight
-    options = [(0., referred)]
+    options = [(0. if gaps else None, referred)]
     for index, gap in enumerate(gaps):
         referred += by_gap[gap]
         threshold = gaps[index + 1] if index + 1 < len(gaps) else None
@@ -173,11 +173,12 @@ def _calibrate_arm(arm, margins, weights, forced_weight, total_weight, target):
 
 
 def calibrate_actions(ranked: RankBatch, calibration: pl.DataFrame, target: OperatingPoint, *,
-                      weighting: str | None = None) -> Calibration:
+                      weighting: str | None = None, arm: str | None = None) -> Calibration:
     """Fit the nearest achievable weighted workload on authorized calibration groups.
 
     Calibration keeps tied score gaps together and prefers more referrals on equal
     distances from the target. Weights must be the caller's frozen analysis weights.
+    A named single arm with no scorable cases receives an all-referral threshold.
     """
     if issues := _operating_point_issues(target):
         raise ValueError(f"Invalid operating point: {', '.join(issues)}")
@@ -187,6 +188,10 @@ def calibrate_actions(ranked: RankBatch, calibration: pl.DataFrame, target: Oper
     cases, margins, arms = _rank_margins(ranked)
     if {case for case, _ in groups} != cases or "weight" not in calibration:
         raise ValueError("Calibration rows and weights must cover exactly the ranked batch")
+    if arm is not None:
+        if not _key(arm) or (arms and arms != (arm,)):
+            raise ValueError("Explicit calibration arm must match a single ranked arm")
+        arms = (arm,)
     if not arms:
         raise ValueError("Calibration needs scorable cases to identify the reference arms")
     weights = {}
