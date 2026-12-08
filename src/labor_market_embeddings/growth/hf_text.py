@@ -73,13 +73,15 @@ class SentenceBackend:
         model.float()
         return model
 
-    def encode(self, model, documents):
+    def encode(self, model, documents, *, batch_size=None):
         model.requires_grad_(False)
         model.eval()
         lengths = model.tokenizer(documents, truncation=False, padding=False,
                                   return_length=True, verbose=False)["length"]
+        batch_options = {} if batch_size is None else {"batch_size": batch_size}
         return (model.encode(documents, normalize_embeddings=True, convert_to_numpy=True,
-                             show_progress_bar=False), sum(int(n > WINDOW) for n in lengths))
+                             show_progress_bar=False, **batch_options),
+                sum(int(n > WINDOW) for n in lengths))
 
     def fit(self, model, entries, stage, device):
         from datasets import Dataset

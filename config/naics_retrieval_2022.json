@@ -33,5 +33,58 @@
         "test": 3013
       }
     }
+  },
+  "scorer": {
+    "batch_size": 64,
+    "fields": [
+      "title",
+      "definition",
+      "example",
+      "index"
+    ],
+    "normalization": "NFKC and collapsed whitespace; lexical casefold; dense case preserved",
+    "field_aggregation": "join snippets in manifest order with a space",
+    "score_aggregation": "arithmetic mean over four fields; unavailable fields contribute zero",
+    "exclusions": "audit metadata only",
+    "bm25": {
+      "tokenization": "Unicode alphanumeric words",
+      "k1": 1.2,
+      "b": 0.75,
+      "idf": "log1p((N - df + 0.5) / (df + 0.5))",
+      "document_statistics": "all candidate leaves per field, including zero-length fields",
+      "query_terms": "unique tokens"
+    },
+    "char_trigram": {
+      "tokenization": "within Unicode alphanumeric words with two boundary markers on each side",
+      "term_frequency": "raw",
+      "idf": "log((1 + N) / (1 + df)) + 1",
+      "normalization": "L2",
+      "similarity": "cosine",
+      "dtype": "float64"
+    },
+    "frozen_dense": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "dimensions": 384,
+      "max_tokens": 256,
+      "pooling": "attention-mask mean",
+      "normalization": "L2",
+      "similarity": "cosine"
+    },
+    "fusion": {
+      "inputs": [
+        "bm25",
+        "char_trigram",
+        "frozen_dense"
+      ],
+      "offset": 60,
+      "weights": [
+        1,
+        1,
+        1
+      ]
+    },
+    "sort": "descending score, then ascending code",
+    "unscorable": "null or empty after normalization"
   }
 }
