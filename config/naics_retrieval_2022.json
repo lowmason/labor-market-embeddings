@@ -1,0 +1,90 @@
+{
+  "sources": {
+    "structure_2022": {
+      "sha256": "217c9e0d4d74e7517bc288f5f308b73aa0de5ee787976a6dd222412be28ada22",
+      "sheet": "2022 NAICS Structure",
+      "header_row": 2,
+      "leaf_count": 1012
+    },
+    "descriptions_2022": {
+      "sha256": "6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c",
+      "sheet": "2022_NAICS_Descriptions",
+      "header_row": 0,
+      "code_count": 1012
+    },
+    "index_2022": {
+      "sha256": "6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63",
+      "sheet": "2022NAICS",
+      "header_row": 0,
+      "entry_count": 20373,
+      "code_count": 1010,
+      "eligible_count": 13318,
+      "reserved_count": 7055
+    },
+    "index_roles": {
+      "sha256": "05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a",
+      "revision": "2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9",
+      "path": "conf/data/index_roles.csv",
+      "entry_id_origin": 0,
+      "counts": {
+        "examples": 6118,
+        "training": 7200,
+        "validation": 4042,
+        "test": 3013
+      }
+    }
+  },
+  "scorer": {
+    "batch_size": 64,
+    "fields": [
+      "title",
+      "definition",
+      "example",
+      "index"
+    ],
+    "normalization": "NFKC and collapsed whitespace; lexical casefold; dense case preserved",
+    "field_aggregation": "join snippets in manifest order with a space",
+    "score_aggregation": "arithmetic mean over four fields; unavailable fields contribute zero",
+    "exclusions": "audit metadata only",
+    "bm25": {
+      "tokenization": "Unicode alphanumeric words",
+      "k1": 1.2,
+      "b": 0.75,
+      "idf": "log1p((N - df + 0.5) / (df + 0.5))",
+      "document_statistics": "all candidate leaves per field, including zero-length fields",
+      "query_terms": "unique tokens"
+    },
+    "char_trigram": {
+      "tokenization": "within Unicode alphanumeric words with two boundary markers on each side",
+      "term_frequency": "raw",
+      "idf": "log((1 + N) / (1 + df)) + 1",
+      "normalization": "L2",
+      "similarity": "cosine",
+      "dtype": "float64"
+    },
+    "frozen_dense": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "dimensions": 384,
+      "max_tokens": 256,
+      "pooling": "attention-mask mean",
+      "normalization": "L2",
+      "similarity": "cosine"
+    },
+    "fusion": {
+      "inputs": [
+        "bm25",
+        "char_trigram",
+        "frozen_dense"
+      ],
+      "offset": 60,
+      "weights": [
+        1,
+        1,
+        1
+      ]
+    },
+    "sort": "descending score, then ascending code",
+    "unscorable": "null or empty after normalization"
+  }
+}

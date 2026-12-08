@@ -63,3 +63,9 @@
   Size: design. Done when the selected comparisons can rerun automatically with
   recorded input versions and reproducible scorecards.
   [Roadmap](labor-market-embeddings-roadmap.md#outcomes) · [State–industry findings](findings/labor-market-embeddings-stage-2-findings.md)
+
+## 18-industry-owner-text-retrieval-benchmark — 2026-12-08
+
+- [ ] **Filed-code development scorecard.** The [R-FILED-DEV request](industry/stage-4-benchmark-protocol.md#request-to-the-filed-data-producer) is ready for private routing. The producer must assign the successor release, eligible keys, projections, dependence and aggregate scope. The study must authenticate the release and freeze the authorized diagnostic and paired scoring procedure. Size: plan. Done when: the approved filed-label comparison has a verified run receipt and its permitted scores, denominators and dependence limits are recorded in [Stage 4 findings](findings/labor-market-embeddings-stage-4-findings.md#successor-development-tracks).
+
+- [ ] **Adjudicated development scorecard and comparator freeze.** The [custodian and producer request](industry/stage-4-benchmark-protocol.md#request-to-the-adjudication-producer-and-custodian) is ready for private routing. The producer must admit the draw, independent judgments and development scoring. The study and custodian must establish eligibility, inclusion probabilities, dependence coverage, disjoint calibration and estimation groups, and prospective paired precision at the owner-approved workload and margin. Seek linkage and disclosure only for their assigned uses. Size: design. Done when: the authorized adjudicated scorecard is documented and the study records a frozen eligible comparator or a measured finding that the design and guardrails do not support one.
