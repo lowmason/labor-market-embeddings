@@ -120,7 +120,9 @@ def test_gain_edges():
         pl.when(pl.col("partner") == A).then(0.0).otherwise(2.0).alias("expected"),
         pl.lit("stable").alias("null_status"),
     )
-    gains = successor_gains(panel, NullEstimate(cells, {}), min_j=1, shrink=2)
+    gains = successor_gains(
+        panel, NullEstimate(cells, {}, panel.digest), min_j=1, shrink=2
+    )
     values = {(a, b): (g, s) for a, b, g, s in gains.iter_rows()}
     assert values[A, B] == (0.5, "resolved")
     assert values[A, C] == (0.0, "resolved")
@@ -237,3 +239,40 @@ def test_sensitivity_reports_common_peers_and_lost_singletons():
     )
     assert result["singleton"]["removed_pair_mass"] == 1
     assert result["singleton"]["matched_peer_cells"] <= len(scope.eligible_support_keys)
+
+
+def test_high_breadth_tied_cut_keeps_frozen_pair_mass():
+    rows, scope, orders = portfolio()
+    extra = pl.DataFrame(
+        [("extra", 2023, A), ("extra", 2023, C)], schema=rows.schema, orient="row"
+    )
+    result = support_sensitivities(
+        pl.concat([rows, extra]),
+        replace(scope, n_total=5),
+        orders,
+        rule={"budget": SMALL, "min_j": 2, "shrink": 2},
+        seed=6012022,
+        breadth_cut=2,
+    )
+    assert result["high_breadth"]["removed_clusters"] == 0
+    assert result["high_breadth"]["removed_pair_mass"] == 0
+    assert result["singleton"]["removed_pair_mass"] == 1
+
+
+def test_reject_expected_counts_from_other_population_or_counts():
+    import pytest
+
+    rows, scope, _ = portfolio()
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    different_counts = rows.with_columns(
+        pl.when((pl.col("cluster_id") == "0") & (pl.col("code") == A))
+        .then(pl.lit(C))
+        .otherwise(pl.col("code"))
+        .alias("code")
+    )
+    for panel in (
+        rebuild_counts(rows, replace(scope, population="other population")),
+        rebuild_counts(different_counts, scope),
+    ):
+        with pytest.raises(ValueError, match="panel digest"):
+            successor_gains(panel, estimate, min_j=1, shrink=2)

@@ -48,6 +48,7 @@ class NullBudget:
 class NullEstimate:
     cells: pl.DataFrame
     receipt: dict
+    panel_digest: str
 
 
 def _mask_edges(rows, scope):
@@ -287,6 +288,7 @@ def estimate_expected(
             "budget": asdict(budget),
             "seed": seed,
         },
+        _panel(initial, scope, None).digest,
     )
 
 
@@ -294,6 +296,8 @@ def successor_gains(
     panel: Panel, expected: NullEstimate, *, min_j: int, shrink: float
 ) -> pl.DataFrame:
     """Produce nonnegative excess gains and explicitly unresolved cells."""
+    if expected.panel_digest != panel.digest:
+        raise ValueError("expected counts belong to a different panel digest")
     if type(min_j) is not int or min_j < 1 or not isfinite(shrink) or shrink < 0:
         raise ValueError("invalid gain rule")
     expect = {
@@ -425,11 +429,12 @@ def support_sensitivities(rows, scope, orders, *, rule, seed, breadth_cut):
             )
             for panel, gains in ((base, base_gains), (p, changed_gains))
         ]
+        baseline_threshold = 1 if name == "singleton" else threshold
         output[name] = {
             "matched_peer_cells": len(common),
             "min_j": threshold,
             "removed_clusters": scope.n_total - total,
-            "removed_pair_mass": mass(base, 1) - mass(p, threshold),
+            "removed_pair_mass": mass(base, baseline_threshold) - mass(p, threshold),
             "coverage": other.coverage,
             "full": other.summaries.to_dicts(),
             "matched": matched_anchor_sensitivity(*shared_cards).to_dicts(),
