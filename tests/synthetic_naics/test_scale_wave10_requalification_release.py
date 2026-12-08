@@ -395,6 +395,99 @@ def test_fresh_independent_nonzero_blocks_an_existing_approval(
     assert not (run / "scoped-pass").exists()
 
 
+@pytest.mark.parametrize("changed_outcome", [False, True])
+def test_pair_replay_preserves_signed_repair_annotations(
+    scope, release, monkeypatch, changed_outcome
+):
+    stop, _, evidence = scope
+    code = source.TARGET_CODE
+    other = "334412"
+    incumbent = stop.attempts.row(0, named=True)
+    witness = {
+        **incumbent,
+        "slot": 23,
+        "round": 2,
+        "format": "close_code",
+        "alternative_code": other,
+        "distinguishing_fact": "Components are installed on bare boards.",
+    }
+    misses = [
+        {
+            **incumbent,
+            "example_id": f"miss-{i}",
+            "description": text,
+            "normalized_text": source.normalize(text),
+            "active": False,
+            "round": 1,
+        }
+        for i, text in enumerate(("Fabricates bare boards.", "Etches board traces."), 1)
+    ]
+    stop.attempts = pl.concat(
+        [pl.DataFrame([witness]), stop.attempts.tail(1), pl.DataFrame(misses)],
+        how="diagonal_relaxed",
+    )
+    stop.corpus = stop.attempts.head(2).select(scale_release.CORPUS_SCHEMA.keys())
+    stop.review_history.judged = pl.DataFrame(
+        [
+            {
+                "example_id": row["example_id"],
+                "review_id": review_id,
+                "needs_second_review": exact,
+                "second_review_id": "witness-second" if exact else None,
+                "assigned_code": code if exact else other,
+                "outcome": "exact" if exact else "different_code",
+                "description_sha256": _hash(row["description"].encode()),
+                "judgment_sha256": "a" * 64,
+                "independent_exact": exact,
+                "sequence": i,
+                "generated_sequence": i,
+                "dispatch_review_sequence": i - 1,
+            }
+            for i, (row, review_id, exact) in enumerate(
+                [
+                    (misses[0], "wrong-1", False),
+                    (misses[1], "wrong-2", False),
+                    (witness, "witness-review", True),
+                ],
+                1,
+            )
+        ],
+        schema=scale_review.JUDGED_SCHEMA,
+    )
+    stop.review_history.activities = pl.DataFrame(
+        {"boundary_review_ids": [["witness-review"]]}
+    )
+    stop.ledger.opening.fresh_reviews.add("witness-review")
+    pair = {
+        "codes": [other, code],
+        "affected_codes": [code],
+        "wrong_review_ids": ["wrong-1", "wrong-2"],
+        "latest_distinct_miss": 2,
+        "distinct_descriptions": 3 if changed_outcome else 2,
+        "resolution_review_ids": {code: ["witness-review"]},
+        "status": "resolved",
+        "boundaries": {code: {"alternative_code": other}},
+        "corrective_action": "Keep the independently reviewed close-code witness.",
+        "unverified_boundaries": {},
+    }
+    stop.summary["recurring_pairs"] = [pair]
+    stop.summary["quota_deficits"] = [
+        {"code": code, "slot": slot}
+        for slot in scale_release.SLOT_FORMAT
+        if slot not in (10, 23)
+    ]
+    monkeypatch.setattr(source, "ATTEMPT_COUNT", 4)
+    monkeypatch.setattr(source, "RECURRING_PAIR_COUNT", 1)
+
+    if changed_outcome:
+        with pytest.raises(ValueError, match="Global review history changed"):
+            release._qualify_history(stop, stop.corpus, evidence)
+    else:
+        _, summary = release._qualify_history(stop, stop.corpus, evidence)
+        assert summary["recurring_pairs"] == [pair]
+        assert summary["resolution_examples"] == {"witness-review": "incumbent"}
+
+
 @pytest.mark.parametrize(
     "participant", ["plan16-task3-implementer", "plan16-live-operator"]
 )

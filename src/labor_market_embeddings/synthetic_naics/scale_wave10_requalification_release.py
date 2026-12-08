@@ -284,7 +284,14 @@ def _qualify_history(stop, corpus, evidence):
         boundaries,
         continuation_review_ids=stop.ledger.opening.fresh_reviews,
     )
-    if replayed != pairs:
+    # Ordinary repair planning annotates the already resolved pairs after review replay.
+    # Preserve those signed annotations in the scoped summary.
+    repair_annotations = {"boundaries", "corrective_action", "unverified_boundaries"}
+    signed_outcomes = [
+        {key: value for key, value in pair.items() if key not in repair_annotations}
+        for pair in pairs
+    ]
+    if replayed != signed_outcomes:
         raise ValueError("Global review history changed resolved recurring pairs")
     selected = {row["example_id"]: row for row in corpus.iter_rows(named=True)}
     by_review = {row["review_id"]: row for row in reviewed.values()}
