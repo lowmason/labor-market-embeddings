@@ -8,7 +8,7 @@ import pytest
 
 from labor_market_embeddings.retrieval import adapt
 from labor_market_embeddings.retrieval.references import fit_references, rank_dense_arm
-from tests.retrieval.test_references import _manifest, _queries
+from labor_market_embeddings.retrieval.candidates import CandidateManifest
 
 CONFIG = Path(__file__).resolve().parents[2] / "config/naics_shortlist_2022.json"
 
@@ -17,13 +17,17 @@ def manifest(n):
     codes = [str(111110 + i) for i in range(n)]
     fields = [(code, field, f"{field} {i}") for i, code in enumerate(codes)
               for field in ("title", "definition")]
-    candidate = _manifest(*fields, codes=codes)
+    candidate = CandidateManifest(
+        nodes=pl.DataFrame({"code": codes, "level": [6] * n}),
+        fields=pl.DataFrame(fields, schema=["code", "field", "text"], orient="row"),
+        exclusions=pl.DataFrame(), digest="",
+    )
     return replace(candidate, digest=candidate.content_digest())
 
 
 def test_frozen_dense_parity_and_adapted_membership():
     candidate = manifest(21)
-    queries = _queries(("a", "query"), ("b", " "))
+    queries = pl.DataFrame({"case_id": ["a", "b"], "description": ["query", " "]})
 
     def encoder(target):
         def encode(texts):
