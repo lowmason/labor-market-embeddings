@@ -890,3 +890,35 @@ The execution ledger is under `artifacts/synthetic-naics/scale-2022-wave10-execu
 The project test suite passed 912 tests. The Wave 10 adapter passed independent whole-change review, Ruff and Git whitespace checks. The live opening verified the full signed history against the archived attempt frame.
 
 The verified-ledger replay reproduced the assembly, held corpus, report and receipt bytes. A fresh isolated comparator process reproduced the counts-only comparison byte for byte. The replay confirmed all 22,230 predecessor rows and the 2,486 Wave 10 additions.
+
+## Plan 16 Wave 10 requalification and initial Wave 11 export
+
+[Plan 16](plans/16-synthetic-naics-2022-wave-10-requalification.md) cleared the sole Wave 10 activity hold for `334418` under Plan 4's single-activity exception. Independent source review found that the frozen definition and all five eligible index entries support populating prepared printed circuit boards with electronic components. The memory-board, plotter-controller and modem references concern the resulting products. The separate activity audit confirmed coverage for all 25 retained descriptions. Five incumbents had exact labels from both independent blind reviewers, and four directly described component loading.
+
+The scope qualification used zero generation requests. All 24,716 descriptions across 1,000 codes and all 27,057 historical attempts were preserved, including all 22,230 predecessor rows, both protected `623990` witnesses, and all 18 accepted witnesses across 16 resolved recurring pairs. The scoped replay preserved the original rate denominators and signed pair annotations. There are 284 quota gaps in the qualified codes and 300 Wave 11 slots. Model fitting remains out of scope.
+
+The independent reviewer rebuilt the held checkpoint in a fresh process and reproduced the scoped qualification, assembly, continuation, report and receipts. A fresh isolated Census comparison against the final authenticated selection reproduced the following counts byte for byte.
+
+| Census comparison arm | Role | Records | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The Wave 11 design covers the 12 remaining codes in the frozen manifest. The independent design auditor verified 36 activities and 36 close-code contrasts against the frozen eligible references. The audit binds the exact design, run directory, independently replayed pass and frozen inputs.
+
+Wave 11 opened at initial request export with 12 manifest-ordered batches and 300 unique requests. Each code has 8 short, 9 compact, 5 owner-style and 3 close-code requests. A fresh dispatcher process reopened the seal and verified its receipt and all 15 payloads byte for byte. Wave 11 response generation and qualification remain pending under Plan 4.
+
+| Evidence under `artifacts/synthetic-naics/scale-2022-wave10-requalification/` | SHA-256 |
+| --- | --- |
+| `target-qualification/receipt.json` | `2076e8a4011c7aab2de8d0da01c6bf6d88b7765f759ca15c689e26943f01530f` |
+| `assembly/receipt.json` | `4cb64342d966413a9bc5a4fc024fa5f9f7ebbf2275787274172825f0db0a96bc` |
+| `qualification/receipt.json` | `b70258b255a0431aaee748ff09176c8ae45475db0ac825fe8041f15f09e3fce3` |
+| `qualification/comparison.json` | `ab00742c9f6ce41a78eef108dd6ae3482d401bfb801e6ab81c7c96d7a13b39e5` |
+| `replay-approval.json` | `b4926273de390d014d4dc3b5c3c0bdeb903aa9ab6ecd6aeecc97b93eb27fffbd` |
+| `scoped-pass/receipt.json` | `75247fdd5935af2194fff10a1fa6bdd8ab3ec2a1711958660d0ee0e941ea1b28` |
+| `operator/wave11-design-audit.json` | `26f4b4155de3528660c1a5dba1280b1b8dcaee6aee78a593e9495691689b5a88` |
+| `wave11-initial/receipt.json` | `da0280bd4deeaa44ae8820b12a78bd5cf3c65052dd6f0e7235db05ad8252bef9` |
+
+The full project suite passed 1,004 tests at the reviewed dispatch checkpoint. After the final custody safeguards and approval pins, all 166 tests for the affected qualification, release and CLI modules passed. Whole-change review and scoped re-review closed the custody findings before export.
