@@ -157,3 +157,12 @@ def test_rejects_wrong_effective_model_width(tiny):
     model.truncate_dim = 383
     with pytest.raises(ValueError, match="width"):
         adapt._check_model(model)
+
+
+def test_extra_checkpoint_file_rejected_before_model_load(tiny, tmp_path):
+    candidate, config = tiny
+    receipt = adapt.fit_adapted_encoder(examples(2), candidate, config=config, device="cpu", out=tmp_path)
+    checkpoint = tmp_path / receipt["run_id"] / "checkpoint"
+    (checkpoint / "undocumented.txt").write_text("This file does not affect inference.")
+    with pytest.raises(ValueError, match="checkpoint hashes"):
+        adapt.load_adapted_encoder(tmp_path, receipt, device="cpu")
