@@ -89,14 +89,30 @@ class PanelScope:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Panel:
-    """Validated normalized frames and their canonical content identity."""
+    """Own the normalized frames whose content is bound to the digest."""
 
-    pairs: pl.DataFrame
-    marginals: pl.DataFrame
+    _pairs: pl.DataFrame
+    _marginals: pl.DataFrame
     scope: PanelScope
     digest: str
+
+    def __init__(
+        self, pairs: pl.DataFrame, marginals: pl.DataFrame, scope: PanelScope, digest: str,
+    ) -> None:
+        object.__setattr__(self, "_pairs", pairs.clone())
+        object.__setattr__(self, "_marginals", marginals.clone())
+        object.__setattr__(self, "scope", scope)
+        object.__setattr__(self, "digest", digest)
+
+    @property
+    def pairs(self) -> pl.DataFrame:
+        return self._pairs.clone()
+
+    @property
+    def marginals(self) -> pl.DataFrame:
+        return self._marginals.clone()
 
 
 def published_reconciliation(config: Mapping[str, Any]) -> dict:
@@ -329,7 +345,7 @@ def _validate_mirrors(
         if mirror_state in ("observed", "absent"):
             if mirror_j != j:
                 raise ValueError(f"reciprocal mirror J mismatch: {(anchor, partner)}")
-        elif state == "observed" and mirror not in scope.hidden_mirror_keys:
+        elif mirror not in scope.hidden_mirror_keys:
             raise ValueError(f"missing or unavailable mirror requires exact certification: {mirror}")
 
 

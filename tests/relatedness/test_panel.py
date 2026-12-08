@@ -8,6 +8,7 @@ import polars as pl
 import pytest
 
 from labor_market_embeddings.relatedness.panel import (
+    Panel,
     PanelScope,
     pair_coverage,
     published_reconciliation,
@@ -187,3 +188,37 @@ def test_hidden_partner_marginal_requires_exact_receipt(scope):
         frame, margins, replace(scoped, hidden_marginal_keys=frozenset({(A, B)})),
     )
     assert panel.pairs.rows() == [(A, B, 1, "observed")]
+
+
+@pytest.mark.parametrize("mirror_rows", [[], [(B, A, None, "suppressed")]])
+def test_certified_zero_requires_exact_hidden_mirror_certification(scope, mirror_rows):
+    frame = pairs(*mirror_rows)
+    scope = replace(scope, observable_zero_keys=frozenset({(A, B)}))
+
+    for hidden_keys in (frozenset(), frozenset({(C, A)})):
+        with pytest.raises(ValueError, match="mirror"):
+            validate_panel(frame, marginals(), replace(scope, hidden_mirror_keys=hidden_keys))
+
+    certified = replace(scope, hidden_mirror_keys=frozenset({(B, A)}))
+    panel = validate_panel(frame, marginals(), certified)
+    assert panel.pairs.rows() == [(A, B, 0, "absent"), *mirror_rows]
+
+
+def test_panel_owns_the_frames_bound_to_its_digest(scope):
+    frame = pairs((A, B, 1, "observed"), (B, A, 1, "observed"))
+    margins = marginals()
+    validated = validate_panel(frame, margins, scope)
+    panel = Panel(pairs=frame, marginals=margins, scope=scope, digest=validated.digest)
+    expected_pairs = frame.rows()
+    expected_marginals = margins.rows()
+
+    frame[0, "j"] = 2
+    margins[0, "m"] = 4
+    pair_view = panel.pairs
+    marginal_view = panel.marginals
+    pair_view[1, "j"] = 2
+    marginal_view[1, "m"] = 3
+
+    assert panel.pairs.rows() == expected_pairs
+    assert panel.marginals.rows() == expected_marginals
+    assert validate_panel(panel.pairs, panel.marginals, scope).digest == panel.digest
