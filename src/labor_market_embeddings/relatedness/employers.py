@@ -94,8 +94,12 @@ def _panel(edges, scope, weights):
         or any(type(v) is not int or v < 0 for v in weights.values())
     ):
         raise ValueError("invalid whole-employer multiplicities")
+    portfolio_counts = Counter()
     for employer, history in histories.items():
         weight = 1 if weights is None else weights.get(employer, 0)
+        if weight == 0:
+            continue
+        portfolio_counts[tuple(sorted(history.items()))] += weight
         links = _links(history)
         n.update({code: weight for code in history})
         m.update({code: weight for pair in links for code in pair})
@@ -120,7 +124,12 @@ def _panel(edges, scope, weights):
     margins = [(code, n[code], m[code]) for code in sorted(scope.leaf_codes)]
     digest = sha256(
         _canonical_json(
-            {"scope": scope.content(), "pairs": pairs, "marginals": margins}
+            {
+                "scope": scope.content(),
+                "pairs": pairs,
+                "marginals": margins,
+                "portfolio_masks": sorted(portfolio_counts.items()),
+            }
         )
     ).hexdigest()
     return Panel(
@@ -268,6 +277,7 @@ def estimate_expected(
                 "stable" if ok else "unavailable",
             )
         )
+    panel_digest = _panel(initial, scope, None).digest
     return NullEstimate(
         pl.DataFrame(
             result,
@@ -287,8 +297,9 @@ def estimate_expected(
             "stable_positive_fraction": fraction,
             "budget": asdict(budget),
             "seed": seed,
+            "panel_digest": panel_digest,
         },
-        _panel(initial, scope, None).digest,
+        panel_digest,
     )
 
 

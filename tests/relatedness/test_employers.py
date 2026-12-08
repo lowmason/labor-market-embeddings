@@ -276,3 +276,35 @@ def test_reject_expected_counts_from_other_population_or_counts():
     ):
         with pytest.raises(ValueError, match="panel digest"):
             successor_gains(panel, estimate, min_j=1, shrink=2)
+
+
+def test_null_binding_distinguishes_histories_with_identical_observed_counts():
+    import pytest
+
+    rows, scope = fixture(
+        [("x", 2023, A), ("x", 2023, B), ("y", 2023, C), ("y", 2023, D)]
+    )
+    other = rows.with_columns(
+        (pl.col("year") + (pl.col("cluster_id") == "y")).alias("year")
+    )
+    panel = rebuild_counts(rows, scope)
+    changed = rebuild_counts(other, scope)
+    assert panel.pairs.equals(changed.pairs)
+    assert panel.marginals.equals(changed.marginals)
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    with pytest.raises(ValueError, match="panel digest"):
+        successor_gains(changed, estimate, min_j=1, shrink=2)
+    assert estimate.receipt["panel_digest"] == panel.digest
+    renamed = rows.reverse().with_columns(
+        pl.col("cluster_id").replace({"x": "z", "y": "a"})
+    )
+    assert rebuild_counts(renamed, scope).digest == panel.digest
+
+
+def test_null_binding_weights_match_expanded_histories():
+    rows, scope = fixture([("x", 2023, A), ("y", 2024, A)])
+    early = rebuild_counts(rows, scope, multiplicity={"x": 2})
+    late = rebuild_counts(rows, scope, multiplicity={"y": 2})
+    assert early.digest != late.digest
+    expanded = rows.with_columns(pl.lit(2023, dtype=pl.Int64).alias("year"))
+    assert rebuild_counts(expanded, scope).digest == early.digest
