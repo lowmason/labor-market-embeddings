@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import polars as pl
 
 from .adapt import fit_adapted_encoder, load_adapted_encoder, validate_recipe
-from .admission import FILED_MEMBERS, _digest, _filename, metadata_digest
+from .admission import _digest, _filename, metadata_digest
 from .decision import (
     ArmCalibration,
     Calibration,
@@ -24,23 +24,17 @@ from .decision import (
 from .references import RankBatch, ReferenceSet, rank_dense_arm
 from .rerank import _PINS, PairScorer, _validate_config, load_pair_scorer, rerank
 from .run import (
-    _ADJ,
-    _DESIGN,
     _FIXTURES,
-    _STRATA,
     _actual_keys,
     _artifact,
-    _column_map,
-    _normalization,
     _normalize,
     _project,
     _publish_run,
-    _rank_subset,
     _write_json,
 )
-from .scorecard import _metrics, score_panel
+from .scorecard import score_panel
 from .shortlist import BoundedArm, score_shortlists, take_candidates
-from .shortlist_admission import _INDEPENDENT, authorize_shortlist_read
+from .shortlist_admission import _INDEPENDENT, _shortlist_contract
 from .shortlist_study import _split_pin, decide_shortlist, freeze_shortlist_study
 
 
@@ -180,52 +174,93 @@ def _verify_arm_receipts(freeze, config, permit):
             raise ValueError("Scorer lacks authority for this panel")
 
 
-def _score_policy(admission, freeze, permit):
-    policy = freeze["output_policy"]
-    if policy != admission["output_policy"] or set(policy) != set(permit.allowed_outputs):
-        raise ValueError("Aggregate output inventory does not match assignment")
-    allowed = {"scorecard.json"}
-    if permit.purpose in {"development", "final"}:
-        allowed.add("study.json" if permit.purpose == "development" else "decision.json")
-    if set(policy) != allowed:
-        raise ValueError("Unsupported output inventory")
-    for name, terms in policy.items():
-        if (
-            type(terms["minimum_cell_size"]) is not int
-            or terms["minimum_cell_size"] < 1
-            or terms["suppression"] != "withhold_entire_artifact"
-        ):
-            raise ValueError("Invalid suppression scope")
-        if name == "scorecard.json":
-            if (
-                set(terms) != {"metrics", "groups", "weightings", "minimum_cell_size", "suppression"}
-                or not terms["metrics"]
-                or not set(terms["metrics"]) <= set(_metrics(permit.track, bounded=True))
-                or not terms["groups"]
-                or not terms["weightings"]
-                or not set(terms["weightings"]) <= {"population", "pair", "record", "phrase"}
-            ):
-                raise ValueError("Unsupported aggregate metrics or weights")
-        elif terms.get("schema") != name[:-5] + "-v1" or set(terms) != {
-            "schema",
-            "minimum_cell_size",
-            "suppression",
-        }:
-            raise ValueError("Unsupported study output contract")
-        elif name in permit.public_outputs:
-            raise ValueError("Study and decision receipts require private destinations")
-    return policy
+def _rank_phase(references, cases, phases, phase, *, arms=("bm25", "char_trigram", "frozen_dense", "fusion")):
+    started = perf_counter()
+    batch = references.rank(cases.select("case_id", "description"), arms=arms)
+    seconds = perf_counter() - started
+    if phases is not None:
+        phases[phase] = {
+            "reference_seconds": seconds,
+            "reference_arms": list(arms),
+            "arms": {},
+            "reference_digest": references.digest,
+            "reference_runtime": {
+                key: batch.telemetry[key]
+                for key in ("device", "batch_size", "elapsed_seconds", "query_truncation_count", "hardware")
+                if key in batch.telemetry
+            },
+        }
+    return batch
 
 
-def _matched(references, config, freeze, scorer, cases, batch=None, *, encoders=None):
+def _matched(references, config, freeze, scorer, cases, batch=None, *, encoders=None, phases=None, phase):
     queries = cases.select("case_id", "description")
-    batch = references.rank(queries) if batch is None else batch
+    if batch is None:
+        source_arms = [freeze["reference_arm"]]
+        if "frozen_dense_control" in freeze["arms"] and "frozen_dense" not in source_arms:
+            source_arms.append("frozen_dense")
+        batch = _rank_phase(references, cases, phases, phase, arms=source_arms)
+    started = perf_counter()
     candidates = take_candidates(
         batch, references.manifest, arm=freeze["reference_arm"], scorer_digest=references.digest
     )
-    measured = rerank(queries, candidates, references.manifest, score_pairs=scorer, config=config)
-    arms = [arm for arm in measured if arm.arm in freeze["arms"]]
+    shortlist_seconds = perf_counter() - started
+    names = tuple(name for name in ("original", "cross_encoder", "listwise") if name in freeze["arms"])
+    original_started = perf_counter()
+    if len(names) == 1:
+        ranked = RankBatch(
+            candidates.inputs.with_columns(pl.lit("original").alias("arm")),
+            candidates.query_status,
+            batch.telemetry,
+        )
+        pin = _arm_identity(config, freeze["reference_arm"], references.digest, "original")
+        arms = [
+            BoundedArm(
+                "original",
+                candidates,
+                ranked,
+                {
+                    "scorer_digest": pin,
+                    "runtime": {"output_assembly_seconds": perf_counter() - original_started},
+                },
+            )
+        ]
+    else:
+        arms = list(
+            rerank(
+                queries,
+                candidates,
+                references.manifest,
+                score_pairs=scorer,
+                config=config,
+                authorized_arms=names,
+            )
+        )
+    if phases is not None:
+        measured = phases[phase]
+        for arm in arms:
+            rt = arm.receipt.get("runtime", {})
+            added = rt.get("added_reranking_seconds", 0.0)
+            reference_only = arm.arm == "original"
+            device_info = batch.telemetry if reference_only else rt
+            measured["arms"][arm.arm] = {
+                "scorer_digest": arm.receipt["scorer_digest"],
+                "model": (config["model"] if arm.arm != "original" else freeze["reference_arm"]),
+                "device": device_info.get("device", freeze["device"]),
+                "batch_size": device_info.get("batch_size", references.receipt.get("batch_size")),
+                "added_reranking_seconds": added,
+                "full_pipeline_seconds": measured["reference_seconds"]
+                + shortlist_seconds
+                + added
+                + (rt.get("output_assembly_seconds", 0.0) if reference_only else 0.0),
+                **{
+                    key: rt[key]
+                    for key in ("pair_count", "pair_truncation_count", "scoring_seconds", "hardware")
+                    if key in rt and arm.arm != "original"
+                },
+            }
     for name in sorted(set(freeze["arms"]) - _MATCHED):
+        dense_started = perf_counter()
         endpoint = freeze.get("adapted_models", {}).get(name)
         if endpoint:
             dense = rank_dense_arm(
@@ -245,6 +280,19 @@ def _matched(references, config, freeze, scorer, cases, batch=None, *, encoders=
             own.inputs.with_columns(pl.lit(name).alias("arm")), own.query_status, dense.telemetry
         )
         arms.append(BoundedArm(name, own, ranked, {"scorer_digest": pin}))
+        if phases is not None:
+            seconds = perf_counter() - dense_started
+            phases[phase]["arms"][name] = {
+                "model": config["adaptation"]["model"],
+                "checkpoint_digest": checkpoint,
+                "device": dense.telemetry.get("device", freeze["device"]),
+                "batch_size": dense.telemetry.get("batch_size", references.receipt.get("batch_size")),
+                "scorer_digest": pin,
+                "added_reranking_seconds": 0.0,
+                "full_pipeline_seconds": seconds
+                if endpoint
+                else phases[phase]["reference_seconds"] + seconds,
+            }
     if any(arm.receipt["scorer_digest"] != freeze["arms"][arm.arm]["scorer_digest"] for arm in arms):
         raise ValueError("Measured scorer differs from its verified identity")
     return arms
@@ -260,12 +308,11 @@ def _groups_actual(cases, freeze, purpose):
     return groups
 
 
-def _development(cases, references, config, freeze, scorer, groups, encoders):
+def _development(cases, references, config, freeze, scorer, groups, encoders, phases):
     cal = cases.filter(pl.col("split") == "calibration")
     est = cases.filter(pl.col("split") == "estimation")
-    batch = references.rank(cases.select("case_id", "description"))
-    batch_cal = _rank_subset(batch, cal["case_id"].to_list())
-    batch_est = _rank_subset(batch, est["case_id"].to_list())
+    batch_cal = _rank_phase(references, cal, phases, "calibration")
+    batch_est = _rank_phase(references, est, phases, "estimation")
     weights = cal.with_columns((1.0 / pl.col("inclusion_probability")).alias("weight"))
     calibrated = calibrate_actions(batch_cal, weights, _TARGET, weighting="population")
     panel = score_panel(
@@ -294,8 +341,28 @@ def _development(cases, references, config, freeze, scorer, groups, encoders):
             "status": "pending",
             "pending_reasons": list(rule.pending_reasons) or ["reference_mismatch"],
         }
-    cal_arms = _matched(references, config, freeze, scorer, cal, batch_cal, encoders=encoders)
-    arms = _matched(references, config, freeze, scorer, est, batch_est, encoders=encoders)
+    cal_arms = _matched(
+        references,
+        config,
+        freeze,
+        scorer,
+        cal,
+        batch_cal,
+        encoders=encoders,
+        phases=phases,
+        phase="calibration",
+    )
+    arms = _matched(
+        references,
+        config,
+        freeze,
+        scorer,
+        est,
+        batch_est,
+        encoders=encoders,
+        phases=phases,
+        phase="estimation",
+    )
     fits = {
         arm.arm: calibrate_actions(arm.ranked, weights, _TARGET, weighting="population") for arm in cal_arms
     }
@@ -321,11 +388,13 @@ def _development(cases, references, config, freeze, scorer, groups, encoders):
     return bounded, study
 
 
-def _final(cases, references, config, freeze, scorer, groups, encoders):
+def _final(cases, references, config, freeze, scorer, groups, encoders, phases):
     study = freeze["study"]
     calibration_groups = groups.filter(pl.col("split") == "calibration")
     pins = study["group_pins"]["calibration"]
-    arms = _matched(references, config, freeze, scorer, cases, encoders=encoders)
+    arms = _matched(
+        references, config, freeze, scorer, cases, encoders=encoders, phases=phases, phase="final"
+    )
     actions = []
     for arm in arms:
         cell = study["evaluations"][arm.arm]
@@ -378,12 +447,16 @@ def _load_endpoints(streams, stage, freeze):
     return encoders
 
 
-def _assess(streams, stage, mappings, permit, freeze, references, config, policies, scorer):
+def _assess(streams, stage, mappings, permit, freeze, references, config, policies, scorer, load_seconds):
+    started = perf_counter()
+    phases = {} if freeze.get("private_runtime", False) else None
     encoders = _load_endpoints(streams, stage, freeze)
     cases = _normalize(streams, mappings, freeze["eligible_keys"], permit, freeze)
     reports = {}
     if permit.purpose == "filed":
-        arms = _matched(references, config, freeze, scorer, cases, encoders=encoders)
+        arms = _matched(
+            references, config, freeze, scorer, cases, encoders=encoders, phases=phases, phase="filed"
+        )
         actions = pl.concat(
             [
                 arm.ranked.query_status.select(
@@ -400,11 +473,11 @@ def _assess(streams, stage, mappings, permit, freeze, references, config, polici
         groups = _groups_actual(cases, freeze, permit.purpose)
         if permit.purpose == "development":
             scores, reports["study.json"] = _development(
-                cases, references, config, freeze, scorer, groups, encoders
+                cases, references, config, freeze, scorer, groups, encoders, phases
             )
         else:
             scores, reports["decision.json"] = _final(
-                cases, references, config, freeze, scorer, groups, encoders
+                cases, references, config, freeze, scorer, groups, encoders, phases
             )
     score_terms = policies["scorecard.json"]
     report = (
@@ -426,7 +499,19 @@ def _assess(streams, stage, mappings, permit, freeze, references, config, polici
         ):
             reports[name] = {"status": "suppressed"}
     reports["scorecard.json"] = report
+    audit = (
+        {}
+        if phases is None
+        else {
+            "runtime": {
+                "phases": phases,
+                "pair_model_load_seconds": load_seconds,
+                "elapsed_seconds": perf_counter() - started + load_seconds,
+            }
+        }
+    )
     return {name: _write_json(stage / name, body) for name, body in reports.items()}, {
+        **audit,
         "track": permit.track,
         "eligible_count": cases.height,
         "candidate_digest": references.manifest.digest,
@@ -434,6 +519,7 @@ def _assess(streams, stage, mappings, permit, freeze, references, config, polici
 
 
 def _fit_operation(streams, stage, permit, mappings, freeze, references, config):
+    started = perf_counter()
     (member,) = permit.members
     cases = _project(streams[member], mappings[member], permit.partition, freeze["eligible_keys"])
     _actual_keys(cases, freeze["eligible_keys"])
@@ -453,7 +539,26 @@ def _fit_operation(streams, stage, permit, mappings, freeze, references, config)
                     bundle.write(path, path.relative_to(root))
         with archive.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    audit = {}
+    if freeze.get("private_runtime", False):
+        audit["runtime"] = {
+            "phases": {
+                "fit": {
+                    "device": freeze["device"],
+                    "model": config["adaptation"]["model"],
+                    "batch_size": config["adaptation"]["batch_size"],
+                    "elapsed_seconds": perf_counter() - started,
+                    "fit_receipt_digest": metadata_digest(receipt),
+                    **{
+                        key: receipt[key]
+                        for key in ("device_seconds", "updates", "tokens", "examples")
+                        if key in receipt
+                    },
+                }
+            }
+        }
     return {"checkpoint.zip": digest, "receipt.json": _write_json(stage / "receipt.json", receipt)}, {
+        **audit,
         "candidate_digest": references.manifest.digest,
         "source_role": permit.role,
         "checkpoint_digest": receipt["checkpoint_digest"],
@@ -473,7 +578,9 @@ def run_shortlist_operation(
     operator: str,
 ) -> Path:
     """Resolve producer-approved metadata before the journaled opening of a protected projection."""
-    permit = authorize_shortlist_read(admission, freeze, purpose=purpose, scorer_digest=references.digest)
+    permit, mappings, policies = _shortlist_contract(
+        admission, freeze, purpose=purpose, scorer_digest=references.digest
+    )
     _filename(run_id)
     if (
         source.resolve() != permit.source_root
@@ -504,16 +611,8 @@ def run_shortlist_operation(
         raise ValueError("Unsupported operating point or tolerance")
     if purpose == "fit":
         validate_recipe(config["adaptation"])
-        if (
-            freeze["objective_digest"] != metadata_digest(config["adaptation"])
-            or set(permit.allowed_outputs) != {"receipt.json", "checkpoint.zip"}
-            or permit.public_outputs
-        ):
+        if freeze["objective_digest"] != metadata_digest(config["adaptation"]):
             raise ValueError("Invalid objective or private model output inventory")
-        (member,) = permit.members
-        mappings = {
-            member: _column_map(admission, permit, member, {"case_id", "partition", "description", "code"})
-        }
 
         def produce(streams, stage):
             return _fit_operation(streams, stage, permit, mappings, freeze, references, config)
@@ -521,31 +620,14 @@ def run_shortlist_operation(
         return _publish_run(permit, source, run_id, operator, permit.allowed_outputs, produce)
     _validate_config(config)
     _verify_arm_receipts(freeze, config, permit)
-    policies = _score_policy(admission, freeze, permit)
-    data_members = set(permit.members) - {v["member"] for v in freeze.get("adapted_models", {}).values()}
-    if purpose == "filed":
-        if data_members != FILED_MEMBERS:
-            raise ValueError("Filed operation requires exactly the assigned historical projection")
-        mappings = _normalization(admission, freeze, permit)
-    else:
-        (member,) = data_members
-        required = _ADJ | {"split", "cluster_id", "design_method"}
-        mappings = {
-            member: _column_map(
-                admission, permit, member, required, _DESIGN | _STRATA | {"exact_copy", "record_weight"}
-            )
-        }
-        if purpose == "development":
-            precision = freeze["precision"]
-            if precision["kind"] != freeze["kind"]:
-                raise ValueError("Inconsistent precision and assignment evidence kind")
-            for key, pin in precision.items():
-                if key.endswith("_digest") and key != "group_pins_digest":
-                    if metadata_digest(freeze["precision_evidence"][key]) != pin:
-                        raise ValueError("Prospective precision evidence pin mismatch")
-    scorer = load_pair_scorer(config, device=freeze["device"])
+    needs_pairs = bool(set(freeze["arms"]) & {"cross_encoder", "listwise"})
+    load_started = perf_counter()
+    scorer = load_pair_scorer(config, device=freeze["device"]) if needs_pairs else None
+    load_seconds = perf_counter() - load_started if needs_pairs else 0.0
 
     def produce(streams, stage):
-        return _assess(streams, stage, mappings, permit, freeze, references, config, policies, scorer)
+        return _assess(
+            streams, stage, mappings, permit, freeze, references, config, policies, scorer, load_seconds
+        )
 
     return _publish_run(permit, source, run_id, operator, policies, produce)

@@ -16,7 +16,7 @@ from scipy.special import expit
 from ..synthetic_naics.inputs import _ALLOWED_ROLES
 from .adapt import validate_recipe
 from .candidates import CandidateManifest, _canonical_json
-from .references import RankBatch, _FIELDS, _RANK_SCHEMA, _normalize
+from .references import _FIELDS, _RANK_SCHEMA, RankBatch, _normalize
 from .scorecard import _hierarchy
 from .shortlist import BoundedArm, CandidateLists, _digest, _statuses, _validate_lists
 
@@ -236,7 +236,7 @@ def _listwise_order(relevance, groups):
     return output
 
 
-def _case_orders(inputs, descriptions, documents, groups, score_pairs):
+def _case_orders(inputs, descriptions, documents, groups, score_pairs, names):
     original, cross, listwise = {}, {}, {}
     pair_seconds = scoring_seconds = cross_seconds = listwise_seconds = 0.0
     pair_count = truncated_total = 0
@@ -259,10 +259,12 @@ def _case_orders(inputs, descriptions, documents, groups, score_pairs):
             continue
 
         started = perf_counter()
-        cross[case] = sorted(by_code.items(), key=lambda item: (-item[1], item[0]))
+        if "cross_encoder" in names:
+            cross[case] = sorted(by_code.items(), key=lambda item: (-item[1], item[0]))
         cross_seconds += perf_counter() - started
         started = perf_counter()
-        listwise[case] = _listwise_order(by_code, groups)
+        if "listwise" in names:
+            listwise[case] = _listwise_order(by_code, groups)
         listwise_seconds += perf_counter() - started
 
     timings = {"scoring_seconds": scoring_seconds, "cross_encoder_seconds": cross_seconds,
@@ -301,28 +303,32 @@ def _arm(name, frames, candidates, pins, runtime, added_seconds, assembly_second
 
 def rerank(
     queries: pl.DataFrame, candidates: CandidateLists, manifest: CandidateManifest, *,
-    score_pairs: PairScorer, config: dict,
-) -> tuple[BoundedArm, BoundedArm, BoundedArm]:
+    score_pairs: PairScorer, config: dict, authorized_arms=("original", "cross_encoder", "listwise"),
+) -> tuple[BoundedArm, ...]:
     """Return the reference, cross-encoder, and listwise orders over the same candidates."""
+    names = tuple(authorized_arms)
+    if ("original" not in names or not set(names) <= {"original", "cross_encoder", "listwise"}
+            or not set(names) & {"cross_encoder", "listwise"} or len(set(names)) != len(names)):
+        raise ValueError("Expected original and assigned learned orders")
     started = perf_counter()
     inputs, statuses, descriptions = _validated_inputs(queries, candidates, manifest, config)
     validated = perf_counter()
     codes = inputs["code"].unique().to_list()
-    groups = _group_codes(manifest, codes) if codes else {}
+    groups = _group_codes(manifest, codes) if codes and "listwise" in names else {}
     documents = _documents(manifest, codes) if codes else {}
     rendered = perf_counter()
 
     local = score_pairs if isinstance(score_pairs, _LocalPairScorer) else None
     score_with_counts = local.score_with_truncation if local else partial(_with_truncation, score_pairs)
     (original, cross, listwise), pair_count, truncated, timings = _case_orders(
-        inputs, descriptions, documents, groups, score_with_counts,
+        inputs, descriptions, documents, groups, score_with_counts, names,
     )
-    names = ("original", "cross_encoder", "listwise")
+    orders_by_name = {"original": original, "cross_encoder": cross, "listwise": listwise}
     frames = {}
     assembly = {}
-    for name, orders in zip(names, (original, cross, listwise), strict=True):
+    for name in names:
         assembly_started = perf_counter()
-        frames[name] = _arm_frames(name, orders, statuses["case_id"])
+        frames[name] = _arm_frames(name, orders_by_name[name], statuses["case_id"])
         assembly[name] = perf_counter() - assembly_started
     elapsed = perf_counter() - started
     preparation = validated - started + timings["partition_seconds"]
@@ -342,7 +348,7 @@ def rerank(
         "batch_count": len(original),
         "case_count": statuses.height,
         "scorable_case_count": len(original),
-        "failed_case_count": len(original) - len(cross),
+        "failed_case_count": len(original) - max(len(cross), len(listwise)),
         "pair_count": pair_count,
         "pair_truncation_count": truncated if local else None,
     }
@@ -354,10 +360,9 @@ def rerank(
         "scorer_backend": "local_checkpoint" if local else "injected",
     }
     shared_seconds = preparation + rendering + timings["pair_construction_seconds"] + timings["scoring_seconds"]
-    return (
-        _arm("original", frames["original"], candidates, pins, runtime, 0.0, assembly["original"]),
-        _arm("cross_encoder", frames["cross_encoder"], candidates, pins, runtime,
-             shared_seconds + timings["cross_encoder_seconds"] + assembly["cross_encoder"], assembly["cross_encoder"]),
-        _arm("listwise", frames["listwise"], candidates, pins, runtime,
-             shared_seconds + timings["listwise_seconds"] + assembly["listwise"], assembly["listwise"]),
+    return tuple(
+        _arm(name, frames[name], candidates, pins, runtime,
+             0.0 if name == "original" else shared_seconds + timings[name + "_seconds"] + assembly[name],
+             assembly[name])
+        for name in names
     )

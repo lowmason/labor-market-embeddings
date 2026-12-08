@@ -6,6 +6,7 @@ from datetime import datetime
 import polars as pl
 
 from .admission import (
+    FILED_MEMBERS,
     ReadPermit,
     _digest,
     _filename,
@@ -14,7 +15,8 @@ from .admission import (
     _text,
     metadata_digest,
 )
-from .run import _keys
+from .run import _ADJ, _DESIGN, _STRATA, _column_map, _keys, _normalization
+from .scorecard import _metrics
 from .shortlist_study import _TARGET, _ready, validate_study_groups
 
 CONSUMER = "specs/industry-naics-shortlist-comparison.md"
@@ -172,7 +174,13 @@ def _group_checks(admission, freeze, purpose):
 def authorize_shortlist_read(
     admission: dict, freeze: dict, *, purpose: str, scorer_digest: str
 ) -> ReadPermit:
-    """Authenticate the exact Stage 5 operation against its verified producer assignment."""
+    """Return a byte permit only after validating its projected members and output policy."""
+    permit, _, _ = _shortlist_contract(admission, freeze, purpose=purpose, scorer_digest=scorer_digest)
+    return permit
+
+
+def _shortlist_contract(admission, freeze, *, purpose, scorer_digest):
+    """Authenticate once and share the checked projections with the consuming operation."""
     if admission.get("consumer") != CONSUMER or admission.get("status") != "admitted":
         raise ValueError("Missing Stage 5 producer assignment")
     if (
@@ -230,5 +238,89 @@ def authorize_shortlist_read(
         _group_checks(admission, freeze, purpose)
     permit = _make_permit(admission, freeze, track, scorer_digest, role, scopes, uses, CONSUMER)
     if purpose == "final" and permit.partition == "sealed":
-        return replace(permit, sole_run_id=admission["sole_run_id"])
-    return permit
+        permit = replace(permit, sole_run_id=admission["sole_run_id"])
+    if type(freeze.get("private_runtime", False)) is not bool or (
+        freeze.get("private_runtime", False) and admission.get("private_runtime") is not True
+    ):
+        raise ValueError("Private runtime logging needs explicit permission")
+    mappings, policies = _projection_and_outputs(admission, freeze, permit)
+    return permit, mappings, policies
+
+
+def _score_policy(admission, freeze, permit):
+    policy = freeze["output_policy"]
+    if policy != admission["output_policy"] or set(policy) != set(permit.allowed_outputs):
+        raise ValueError("Aggregate output inventory does not match assignment")
+    allowed = {"scorecard.json"}
+    if permit.purpose in {"development", "final"}:
+        allowed.add("study.json" if permit.purpose == "development" else "decision.json")
+    if set(policy) != allowed:
+        raise ValueError("Unsupported output inventory")
+    for name, terms in policy.items():
+        if (
+            type(terms["minimum_cell_size"]) is not int
+            or terms["minimum_cell_size"] < 1
+            or terms["suppression"] != "withhold_entire_artifact"
+        ):
+            raise ValueError("Invalid suppression scope")
+        if name == "scorecard.json":
+            if (
+                set(terms) != {"metrics", "groups", "weightings", "minimum_cell_size", "suppression"}
+                or not terms["metrics"]
+                or not set(terms["metrics"]) <= set(_metrics(permit.track, bounded=True))
+                or not terms["groups"]
+                or not terms["weightings"]
+                or not set(terms["weightings"]) <= {"population", "pair", "record", "phrase"}
+            ):
+                raise ValueError("Unsupported aggregate metrics or weights")
+        elif terms.get("schema") != name[:-5] + "-v1" or set(terms) != {
+            "schema",
+            "minimum_cell_size",
+            "suppression",
+        }:
+            raise ValueError("Unsupported study output contract")
+        elif name in permit.public_outputs:
+            raise ValueError("Study and decision receipts require private destinations")
+    return policy
+
+
+def _projection_and_outputs(admission, freeze, permit):
+    purpose = permit.purpose
+    if purpose == "fit":
+        if set(permit.allowed_outputs) != {"receipt.json", "checkpoint.zip"} or permit.public_outputs:
+            raise ValueError("Invalid private model output inventory")
+        (member,) = permit.members
+        mapping = _column_map(admission, permit, member, {"case_id", "partition", "description", "code"})
+        return {member: mapping}, permit.allowed_outputs
+    adapted = freeze.get("adapted_models", {})
+    model_members = [v["member"] for v in adapted.values()]
+    if (
+        not set(adapted) <= {"adapted_synthetic", "adapted_independent"}
+        or not set(adapted) <= set(freeze["arms"])
+        or len(model_members) != len(set(model_members))
+        or any(permit.projection.get(member) != ("checkpoint",) for member in model_members)
+    ):
+        raise ValueError("Invalid adapted artifact or projection")
+    policies = _score_policy(admission, freeze, permit)
+    data_members = set(permit.members) - {v["member"] for v in freeze.get("adapted_models", {}).values()}
+    if purpose == "filed":
+        if data_members != FILED_MEMBERS:
+            raise ValueError("Filed operation requires exactly the assigned historical projection")
+        mappings = _normalization(admission, freeze, permit)
+    else:
+        (member,) = data_members
+        required = _ADJ | {"split", "cluster_id", "design_method"}
+        mappings = {
+            member: _column_map(
+                admission, permit, member, required, _DESIGN | _STRATA | {"exact_copy", "record_weight"}
+            )
+        }
+        if purpose == "development":
+            precision = freeze["precision"]
+            if precision["kind"] != freeze["kind"]:
+                raise ValueError("Inconsistent precision and assignment evidence kind")
+            for key, pin in precision.items():
+                if key.endswith("_digest") and key != "group_pins_digest":
+                    if metadata_digest(freeze["precision_evidence"][key]) != pin:
+                        raise ValueError("Prospective precision evidence pin mismatch")
+    return mappings, policies

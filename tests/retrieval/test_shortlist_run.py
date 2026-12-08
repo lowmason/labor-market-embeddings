@@ -57,8 +57,8 @@ def public_inputs():
     references = SimpleNamespace(
         manifest=manifest,
         digest="e" * 64,
-        receipt={"candidate_digest": manifest.digest},
-        rank=lambda queries: batch,
+        receipt={"candidate_digest": manifest.digest, "batch_size": 64},
+        rank=lambda queries, **kwargs: batch,
     )
     return references, config
 
@@ -398,7 +398,7 @@ def _panel_records(records, public_inputs, purpose, study=None):
     )
     references, config = public_inputs
 
-    def rank(queries):
+    def rank(queries, *, arms=("bm25", "char_trigram", "frozen_dense", "fusion")):
         cases = queries.filter(pl.col("description") != "")["case_id"]
         status = queries.select(
             "case_id",
@@ -411,7 +411,7 @@ def _panel_records(records, public_inputs, purpose, study=None):
             [
                 (case, arm, code, rank, 1.0 / rank)
                 for case in cases
-                for arm in ("bm25", "char_trigram", "fusion", "frozen_dense")
+                for arm in arms
                 for rank, code in enumerate(references.manifest.leaf_codes, 1)
             ],
             schema=["case_id", "arm", "code", "rank", "score"],
@@ -619,7 +619,15 @@ def test_fit_promotes_only_assigned_private_checkpoint(monkeypatch, filed_record
         return {"run_id": "authored", "status": "complete", "checkpoint_digest": "a" * 64}
 
     monkeypatch.setattr(runner, "fit_adapted_encoder", fit)
+    admission["private_runtime"] = freeze["private_runtime"] = True
+    _bind(admission, freeze)
     _run(public_inputs, filed_records)
+    audit = json.loads((Path(admission["audit_root"]) / "fixture-run.jsonl").read_text().splitlines()[-1])
+    record = audit["runtime"]["phases"]["fit"]
+    assert record["device"] == "cpu" and record["elapsed_seconds"] >= 0
+    assert record["fit_receipt_digest"] == metadata_digest(
+        {"run_id": "authored", "status": "complete", "checkpoint_digest": "a" * 64}
+    )
     root = Path(admission["output_root"]) / "fixture-run"
     assert {p.name for p in root.iterdir()} == {"receipt.json", "checkpoint.zip"}
     with ZipFile(root / "checkpoint.zip") as bundle:
@@ -687,8 +695,9 @@ def test_projected_groups_must_reconcile_after_open(monkeypatch, filed_records, 
     assert not list(Path(admission["output_root"]).iterdir())
 
 
+@pytest.mark.parametrize("advance_to_final", [False, True])
 def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
-    monkeypatch, filed_records, public_inputs
+    monkeypatch, filed_records, public_inputs, advance_to_final
 ):
     from zipfile import ZipFile
 
@@ -750,13 +759,17 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
         assert (root / run / "checkpoint" / "fixture.bin").read_bytes() == payload
         return object()
 
+    fixture_dense_rank = refs.rank
+
     def dense(queries, manifest, *, encoder, arm, batch_size):
-        batch = refs.rank(queries)
+        batch = fixture_dense_rank(queries)
         ranks = batch.rankings.filter(pl.col("arm") == "bm25").with_columns(
             pl.lit(arm).alias("arm"),
             (21 - pl.col("rank")).alias("rank"),
             (1.0 / (21 - pl.col("rank"))).alias("score"),
         )
+        if advance_to_final:
+            ranks = batch.rankings.filter(pl.col("arm") == "bm25").with_columns(pl.lit(arm).alias("arm"))
         calls.append(arm)
         return RankBatch(ranks, batch.query_status, {})
 
@@ -765,8 +778,34 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
     path = _run(public_inputs, filed_records)
     rows = json.loads(path.read_text())["rows"]
     score = {row["arm"]: row["estimate"] for row in rows}
-    assert score[name] == 0 and score["frozen_dense_control"] == 0.7
+    assert score[name] == (0.7 if advance_to_final else 0) and score["frozen_dense_control"] == 0.7
     assert calls == [name, name]
+    if advance_to_final:
+        study = json.loads((path.parent / "study.json").read_text())
+        assert study["challenger"] == name
+        archive_pin = admission["members"][member]
+        _panel_records(filed_records, public_inputs, "final", study)
+        admission["members"][member] = archive_pin
+        admission["projection"][member] = ["checkpoint"]
+        inventory = json.dumps(admission["members"]).encode()
+        (Path(admission["source_root"]) / "members.json").write_bytes(inventory)
+        admission["manifest_digest"] = hashlib.sha256(inventory).hexdigest()
+        admission["private_runtime"] = freeze["private_runtime"] = True
+        _bind(admission, freeze)
+        monkeypatch.setattr(
+            runner, "load_pair_scorer", lambda *a, **kw: pytest.fail("unassigned final model")
+        )
+        monkeypatch.setattr(runner, "rerank", lambda *a, **kw: pytest.fail("unassigned final inference"))
+        _require_bm25_queries(monkeypatch, refs)
+        result = _run(public_inputs, filed_records, "sealed-run")
+        assert json.loads((result.parent / "decision.json").read_text())["paired_count"] == 10
+        audit = json.loads((Path(admission["audit_root"]) / "sealed-run.jsonl").read_text().splitlines()[-1])
+        assert set(audit["runtime"]["phases"]["final"]["arms"]) == {"original", name}
+        assert (
+            audit["runtime"]["phases"]["final"]["arms"][name]["checkpoint_digest"]
+            == receipt["checkpoint_digest"]
+        )
+        assert calls == [name, name, name]
 
 
 @pytest.mark.parametrize(
@@ -870,7 +909,9 @@ def test_final_authorization_itself_checks_eligible_scorers(
 
 
 def test_development_refuses_stale_custodian_group_pin(filed_records, public_inputs):
-    from labor_market_embeddings.retrieval.shortlist_admission import authorize_shortlist_read
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
 
     admission, freeze = _panel_records(filed_records, public_inputs, "development")
     freeze["allocation"][0]["inclusion_probability"] = 0.25
@@ -879,3 +920,135 @@ def test_development_refuses_stale_custodian_group_pin(filed_records, public_inp
         authorize_shortlist_read(
             admission, freeze, purpose="development", scorer_digest=public_inputs[0].digest
         )
+
+
+def _require_bm25_queries(monkeypatch, refs):
+    previous = refs.rank
+
+    def guarded(queries, *, arms=()):
+        assert tuple(arms) == ("bm25",), "unexpected protected reference inference"
+        return previous(queries, arms=arms)
+
+    monkeypatch.setattr(refs, "rank", guarded)
+
+
+def test_original_filed_never_loads_or_calls_pair_model(monkeypatch, filed_records, public_inputs):
+    admission, freeze = filed_records
+    freeze["arms"] = {"original": freeze["arms"]["original"]}
+    _bind(admission, freeze)
+    monkeypatch.setattr(runner, "load_pair_scorer", lambda *a, **kw: pytest.fail("unassigned pair model"))
+    monkeypatch.setattr(runner, "rerank", lambda *a, **kw: pytest.fail("unassigned pair inference"))
+    _require_bm25_queries(monkeypatch, public_inputs[0])
+    result = json.loads(_run(public_inputs, filed_records).read_text())
+    assert {r["arm"] for r in result["rows"]} == {"original"}
+
+
+@pytest.mark.parametrize(
+    "change", ["extra_filed_member", "unexpected_column", "fit_output", "filed_output", "archive_projection"]
+)
+def test_byte_permit_validates_complete_projection_and_outputs(change, filed_records, public_inputs):
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
+
+    a, f = filed_records
+    if change == "fit_output":
+        _fit_records(filed_records, public_inputs)
+        a["allowed_outputs"].append("row-data.json")
+    elif change == "filed_output":
+        a["allowed_outputs"].append("row-data.json")
+    elif change == "unexpected_column":
+        a["projection"]["ita_text_pairs.parquet"].append("private_notes")
+    else:
+        a["members"]["unused.zip"] = "c" * 64
+        a["projection"]["unused.zip"] = ["description"]
+        if change == "archive_projection":
+            f["adapted_models"] = {"adapted_synthetic": {"member": "unused.zip"}}
+    _bind(a, f)
+    with pytest.raises(ValueError):
+        authorize_shortlist_read(a, f, purpose=f["purpose"], scorer_digest=public_inputs[0].digest)
+
+
+def test_cross_only_does_not_materialize_listwise(monkeypatch, filed_records, public_inputs):
+    import importlib
+
+    rr = importlib.import_module("labor_market_embeddings.retrieval.rerank")
+    a, f = filed_records
+    del f["arms"]["listwise"]
+    _bind(a, f)
+    _scorer(monkeypatch)
+    monkeypatch.setattr(rr, "_listwise_order", lambda *a: pytest.fail("unassigned listwise order"))
+    assert json.loads(_run(public_inputs, filed_records).read_text())["status"] == "complete"
+
+
+def test_authorized_runtime_is_private_and_optional(monkeypatch, filed_records, public_inputs):
+    a, f = filed_records
+    _scorer(monkeypatch)
+    for enabled in (False, True):
+        run_id = str(enabled)
+        a["private_runtime"] = f["private_runtime"] = enabled
+        _bind(a, f)
+        path = _run(public_inputs, filed_records, run_id)
+        assert "runtime" not in json.loads(path.read_text())
+        event = json.loads((Path(a["audit_root"]) / (run_id + ".jsonl")).read_text().splitlines()[-1])
+        assert ("runtime" in event) == enabled
+        if enabled:
+            runtime = event["runtime"]
+            assert runtime["phases"]["filed"]["reference_seconds"] >= 0
+            for name, arm in runtime["phases"]["filed"]["arms"].items():
+                assert arm["full_pipeline_seconds"] >= arm["added_reranking_seconds"] >= 0
+                assert arm["device"] == "cpu" and arm["batch_size"] > 0
+                assert arm["scorer_digest"] == f["arms"][name]["scorer_digest"]
+
+
+@pytest.mark.parametrize("arm", ["bm25", "char_trigram", "frozen_dense", "fusion"])
+def test_reference_subset_matches_exhaustive_and_runs_only_dependencies(arm, public_inputs):
+    import numpy as np
+
+    from labor_market_embeddings.retrieval.references import fit_references
+
+    reference, _ = public_inputs
+    config = json.loads(
+        (Path(__file__).resolve().parents[2] / "config/naics_retrieval_2022.json").read_text()
+    )
+    seen = []
+
+    def encode(texts):
+        seen.extend(texts)
+        vectors = np.zeros((len(texts), 384))
+        vectors[:, 0] = 1
+        return vectors, 0
+
+    refs = fit_references(reference.manifest, config, encoder=encode)
+    queries = pl.DataFrame({"case_id": ["a"], "description": ["authored query"]})
+    expected = refs.rank(queries).rankings.filter(pl.col("arm") == arm)
+    seen.clear()
+    actual = refs.rank(queries, arms=(arm,))
+    assert actual.rankings.equals(expected)
+    assert seen == (["authored query"] if arm in {"frozen_dense", "fusion"} else [])
+
+
+def test_listwise_only_never_sorts_cross_encoder_order(monkeypatch, filed_records, public_inputs):
+    import importlib
+
+    rr = importlib.import_module("labor_market_embeddings.retrieval.rerank")
+    a, f = filed_records
+    del f["arms"]["cross_encoder"]
+    _bind(a, f)
+    _scorer(monkeypatch)
+    monkeypatch.setattr(
+        rr, "sorted", lambda *a, **kw: pytest.fail("unassigned cross-encoder order"), raising=False
+    )
+    assert json.loads(_run(public_inputs, filed_records).read_text())["status"] == "complete"
+
+
+def test_private_runtime_needs_producer_permission(filed_records, public_inputs):
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
+
+    a, f = filed_records
+    f["private_runtime"] = True
+    _bind(a, f)
+    with pytest.raises(ValueError, match="runtime"):
+        authorize_shortlist_read(a, f, purpose="filed", scorer_digest=public_inputs[0].digest)
