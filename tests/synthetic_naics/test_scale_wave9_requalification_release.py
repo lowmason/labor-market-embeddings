@@ -655,3 +655,33 @@ def test_wave10_requires_approved_plan(scoped, wave10_inputs, monkeypatch, cache
     with pytest.raises(ValueError):
         scoped.dispatch_wave10(run, **pins, reopen=cached)
     assert not (run / "hold").exists()
+
+
+@pytest.mark.parametrize("cached", [True, False])
+@pytest.mark.parametrize(
+    "field", ["approved_codes", "pass_sha256", "designers", "canonical"]
+)
+def test_wave10_rejects_inconsistent_pinned_audit(
+    scoped, wave10_inputs, monkeypatch, field, cached
+):
+    import json
+
+    run, pins, _ = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+    path = run / "operator/wave10-design-audit.json"
+    audit = json.loads(path.read_bytes())
+    if field == "approved_codes":
+        audit[field].reverse()
+    elif field == "designers":
+        audit[field][0] = " PLAN15-INDEPENDENT-REPLAY-REVIEWER "
+    elif field == "pass_sha256":
+        audit[field] = "0" * 64
+    raw = scoped._json(audit)
+    if field == "canonical":
+        raw += b" "
+    path.write_bytes(raw)
+    pins["audit_sha256"] = scoped._hash(raw)
+    monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", pins["audit_sha256"])
+    with pytest.raises(ValueError, match="held"):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
