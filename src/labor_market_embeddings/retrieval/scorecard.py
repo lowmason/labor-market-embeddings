@@ -29,6 +29,7 @@ _WORKLOAD = ("end_to_end_display_hit", "accepted_error", "referrals_per_100", "a
              "broader_agreement", *(f"action_{name}" for name in _ACTIONS),
              *(f"judgment_{name}" for name in _JUDGMENTS))
 _FILED = ("hit_at_1", "hit_at_5", "hit_at_10")
+_MISS_STAGES = ("input", "rank", "action", "hit")
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,10 @@ def _rank_summary(batch, cases, leaves):
                 pl.col("length", "codes", "positions", "last") != len(leaves)
             )).height):
         raise ValueError("Expected a complete candidate permutation for every scorable case and arm")
+    return _rank_hits(ranks, cases)
+
+
+def _rank_hits(ranks, cases):
     targets = pl.DataFrame([(case_id, code) for case_id, row in cases.items() for code in row["leaves"]],
                            orient="row", schema={"case_id": pl.String, "code": pl.String})
     best = ranks.join(targets, on=["case_id", "code"], how="semi").group_by("case_id", "arm").agg(
@@ -165,6 +170,25 @@ def _contributions(row, choice, top, best, paths, levels, track, input_depth, di
     return result
 
 
+def _bounded_contributions(contributions, original_rank, action, track):
+    contributions["mrr_at_20"] = contributions.pop("mrr")
+    if contributions["input_hit"] is None:
+        stage = None
+    elif original_rank is None:
+        stage = "input"
+    elif not contributions["display_hit"]:
+        stage = "rank"
+    elif track == "adjudicated" and action != "display":
+        stage = "action"
+    else:
+        stage = "hit"
+    contributions.update(
+        input_hit=int(original_rank is not None) if stage is not None else None,
+        miss_stage=stage,
+        **{f"miss_stage_{name}": int(stage == name) if stage is not None else None for name in _MISS_STAGES},
+    )
+
+
 def _groups(frame):
     yield "all", frame
     for name in ("judgment", *_STRATA):
@@ -195,8 +219,11 @@ def _weights(frame, coverage):
         yield "population", 1 / frame["inclusion_probability"].to_numpy()
 
 
-def _metrics(track):
-    return _COMMON + (_FILED if track == "filed" else _WORKLOAD)
+def _metrics(track, *, bounded=False):
+    common = _COMMON
+    if bounded:
+        common = ("mrr_at_20", *_COMMON[1:], *(f"miss_stage_{name}" for name in _MISS_STAGES))
+    return common + (_FILED if track == "filed" else _WORKLOAD)
 
 
 def _scale(metric):
@@ -223,24 +250,38 @@ def score_panel(ranked: RankBatch, cases: pl.DataFrame, manifest: CandidateManif
     levels, paths = _hierarchy(manifest)
     indexed = _labels_and_weights(cases, track, levels)
     top, best = _rank_summary(ranked, indexed, manifest.leaf_codes)
+    return _score_rankings(indexed, levels, paths, top, best, actions, _ARMS, track, input_depth, display_depth)
+
+
+def _score_rankings(indexed, levels, paths, top, best, actions, arms, track, input_depth, display_depth,
+                    input_best=None):
+    bounded = input_best is not None
     choices = _unique_rows(actions.select("case_id", "arm", "action", "broader_code"), ["case_id", "arm"])
-    if set(choices) != set(product(indexed, _ARMS)):
+    if set(choices) != set(product(indexed, arms)):
         raise ValueError("Actions must cover every eligible case and arm")
     depths = {"input_depth": input_depth, "display_depth": display_depth}
     private = []
     for key, choice in sorted(choices.items()):
         case_id, arm = key
         row = indexed[case_id]
+        action = choice["action"]
+        if bounded and key not in top and action != "refer":
+            raise ValueError("Unscorable bounded outputs require referral")
+        contributions = _contributions(row, choice, top.get(key), best.get(key), paths, levels, track,
+                                       input_depth, display_depth)
+        if bounded:
+            _bounded_contributions(contributions, input_best.get(key), action, track)
         private.append({
             **{k: v for k, v in row.items() if k not in ("leaves", "ancestor")},
             **depths, "track": track, "arm": arm, "action": choice["action"], "best_rank": best.get(key),
             "status": "ranked" if key in top else "unscorable",
-            **_contributions(row, choice, top.get(key), best.get(key), paths, levels, track,
-                             input_depth, display_depth),
+            **contributions,
         })
-    metrics = _metrics(track)
-    frame = pl.DataFrame(private, schema_overrides={metric: pl.Float64 for metric in metrics},
-                         infer_schema_length=None)
+    metrics = _metrics(track, bounded=bounded)
+    schema = dict.fromkeys(metrics, pl.Float64)
+    if bounded:
+        schema["miss_stage"] = pl.String
+    frame = pl.DataFrame(private, schema_overrides=schema, infer_schema_length=None)
     aggregates = []
     for (arm,), arm_cases in frame.partition_by("arm", as_dict=True).items():
         for group, subset in _groups(arm_cases):
@@ -431,9 +472,23 @@ def _contrast_rows(left, right, metrics, weights, positions, design, weighting, 
         }
 
 
+def _discordance(left, right, weights):
+    favorable = (left == 1) & (right == 0)
+    unfavorable = (left == 0) & (right == 1)
+    return {
+        "favorable_count": int(favorable.sum()),
+        "unfavorable_count": int(unfavorable.sum()),
+        "favorable_weight": float(weights[favorable].sum()),
+        "unfavorable_weight": float(weights[unfavorable].sum()),
+    }
+
+
 def paired_intervals(scores: PanelScores, *, comparator: str, cluster_by_case: pl.DataFrame,
                      replicates: int = 10_000, seed: int) -> pl.DataFrame:
     """Paired, percentile 95% bounds on arm minus comparator in each metric's native units.
+
+    For bounded scores, the primary coverage rows also carry the counts and
+    weight totals for discordant cases eligible in both arms.
 
     The approved grouping receipt supplies one row per case with nullable cluster_id
     identifying a connected dependence group. Optional design_stratum specifies strata.
@@ -454,7 +509,10 @@ def paired_intervals(scores: PanelScores, *, comparator: str, cluster_by_case: p
     reference = by_arm[(comparator,)]
     metadata = reference.select("track", "input_depth", "display_depth").row(0, named=True)
     track = metadata["track"]
-    metrics = _metrics(track)
+    bounded = "mrr_at_20" in reference
+    metrics = _metrics(track, bounded=bounded)
+    primary = "display_hit" if track == "filed" else "end_to_end_display_hit"
+    primary_index = metrics.index(primary)
     keys = reference["case_id"].to_list()
     probabilities = reference["inclusion_probability"].to_numpy() if "inclusion_probability" in reference else None
     design = _sampling_design(cluster_by_case, set(keys), probabilities, replicates)
@@ -472,6 +530,8 @@ def paired_intervals(scores: PanelScores, *, comparator: str, cluster_by_case: p
             coverage = _weight_coverage(subset)
             for weighting, weight in _weights(subset, coverage):
                 for row in _contrast_rows(left, right, metrics, weight, index, design, weighting, replicates, seed):
+                    if bounded and row["metric"] == primary:
+                        row.update(_discordance(left[:, primary_index], right[:, primary_index], weight))
                     rows.append({**metadata, **coverage, "seed": seed, "arm": arm, "comparator": comparator, "group": group, **row})
     return pl.DataFrame(rows, schema_overrides=dict.fromkeys(["estimate", "lower", "upper"], pl.Float64),
                         infer_schema_length=None)
