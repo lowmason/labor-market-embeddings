@@ -780,7 +780,9 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
     ],
 )
 def test_independent_fit_requires_own_clearance(role, clearance, filed_records, public_inputs):
-    from labor_market_embeddings.retrieval.shortlist_admission import authorize_shortlist_read
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
 
     admission, freeze = _fit_records(filed_records, public_inputs)
     source = admission["fit_source"]
@@ -805,3 +807,73 @@ def test_independent_fit_requires_own_clearance(role, clearance, filed_records, 
         authorize_shortlist_read(admission, freeze, purpose="fit", scorer_digest=public_inputs[0].digest).role
         == role
     )
+
+
+def test_sealed_byte_reader_enforces_assigned_run_id(monkeypatch, filed_records, public_inputs):
+    from labor_market_embeddings.retrieval.admission import run_admitted_read
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
+
+    study = _frozen(monkeypatch, filed_records, public_inputs)
+    admission, freeze = _panel_records(filed_records, public_inputs, "final", study)
+    permit = authorize_shortlist_read(
+        admission, freeze, purpose="final", scorer_digest=public_inputs[0].digest
+    )
+    with pytest.raises(ValueError, match="single-use"):
+        run_admitted_read(
+            permit,
+            source=permit.source_root,
+            audit_dir=permit.audit_root,
+            run_id="other",
+            operator="fixture",
+            consume=lambda streams: pytest.fail("unassigned opening"),
+        )
+    assert not (permit.audit_root / "other.jsonl").exists()
+
+
+@pytest.mark.parametrize("change", ["late", "scope", "scorer", "operating_point"])
+def test_final_authorization_itself_checks_eligible_scorers(
+    change, monkeypatch, filed_records, public_inputs
+):
+    from labor_market_embeddings.retrieval.shortlist_admission import (
+        authorize_shortlist_read,
+    )
+
+    study = _frozen(monkeypatch, filed_records, public_inputs)
+    admission, freeze = _panel_records(filed_records, public_inputs, "final", study)
+    name = study["challenger"]
+    if change == "scope":
+        freeze["scorer_authorities"][name]["purposes"] = ["development"]
+        freeze["arms"][name]["authority_scope_digest"] = metadata_digest(freeze["scorer_authorities"][name])
+    elif change == "late":
+        freeze["arms"][name]["model_verified_at"] = "2027-01-01T00:00:00Z"
+    elif change == "operating_point":
+        study["operating_point"]["workload_tolerance_per_100"] = 1.0
+    else:
+        freeze["arms"] = {key: dict(value) for key, value in freeze["arms"].items()}
+        freeze["arms"][name]["scorer_digest"] = "f" * 64
+        for receipt_field, pin_field in (
+            ("model_receipts", "model_receipt_digest"),
+            ("scorer_authorities", "authority_scope_digest"),
+        ):
+            freeze[receipt_field][name]["scorer_digest"] = "f" * 64
+            freeze["arms"][name][pin_field] = metadata_digest(freeze[receipt_field][name])
+    study["freeze_digest"] = metadata_digest({k: v for k, v in study.items() if k != "freeze_digest"})
+    admission["prior_study_digest"] = study["freeze_digest"]
+    admission["exposure"]["study_digest"] = study["freeze_digest"]
+    _bind(admission, freeze)
+    with pytest.raises(ValueError):
+        authorize_shortlist_read(admission, freeze, purpose="final", scorer_digest=public_inputs[0].digest)
+
+
+def test_development_refuses_stale_custodian_group_pin(filed_records, public_inputs):
+    from labor_market_embeddings.retrieval.shortlist_admission import authorize_shortlist_read
+
+    admission, freeze = _panel_records(filed_records, public_inputs, "development")
+    freeze["allocation"][0]["inclusion_probability"] = 0.25
+    _bind(admission, freeze)
+    with pytest.raises(ValueError, match="Custodian group or weight pin"):
+        authorize_shortlist_read(
+            admission, freeze, purpose="development", scorer_digest=public_inputs[0].digest
+        )

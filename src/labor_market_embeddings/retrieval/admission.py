@@ -100,6 +100,7 @@ class ReadPermit:
     admission_digest: str
     reference_digest: str
     freeze_digest: str
+    sole_run_id: str | None = None
 
 
 def _scope(
@@ -282,6 +283,8 @@ def run_admitted_read(
     ):
         raise ValueError("source and audit destinations must match the admission")
     _filename(run_id)
+    if permit.sole_run_id is not None and run_id != permit.sole_run_id:
+        raise ValueError("Sealed assignment names a different single-use run identifier")
     if not isinstance(operator, str) or not operator.strip():
         raise ValueError("missing operator")
     log_path = permit.audit_root / f"{run_id}.jsonl"

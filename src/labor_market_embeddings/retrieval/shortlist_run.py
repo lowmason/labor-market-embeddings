@@ -178,17 +178,6 @@ def _verify_arm_receipts(freeze, config, permit):
             raise ValueError("Scorer identity or authority differs from frozen receipt")
         if permit.purpose not in scope["purposes"] or scope["kind"] != freeze["kind"]:
             raise ValueError("Scorer lacks authority for this panel")
-    if permit.purpose == "final":
-        study = freeze["study"]
-        if (
-            reference != study["reference"]
-            or names != {"original", study["challenger"]}
-            or study["reference_digest"] != permit.reference_digest
-            or freeze["arms"] != study["arm_pins"]
-            or study["precision"]["kind"] != freeze["kind"]
-            or study["precision"]["group_pins_digest"] != metadata_digest(study["group_pins"])
-        ):
-            raise ValueError("Final scorers differ from the prior selection")
 
 
 def _score_policy(admission, freeze, permit):

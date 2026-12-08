@@ -1,5 +1,6 @@
 """Stage 5 verified producer assignments and pre-opening study checks."""
 
+from dataclasses import asdict, replace
 from datetime import datetime
 
 import polars as pl
@@ -14,7 +15,7 @@ from .admission import (
     metadata_digest,
 )
 from .run import _keys
-from .shortlist_study import validate_study_groups
+from .shortlist_study import _TARGET, _ready, validate_study_groups
 
 CONSUMER = "specs/industry-naics-shortlist-comparison.md"
 _INDEPENDENT = {"R-INDEP-" + state for state in ("AZ", "ND", "MA", "MD", "OH", "SC", "NYDBE")}
@@ -94,6 +95,39 @@ def _fit_source(admission, freeze):
     _digest(freeze["objective_digest"])
 
 
+def _final_scorers(admission, freeze, study):
+    arms = freeze["arms"]
+    if (
+        study["reference"] != freeze["reference_arm"]
+        or study["reference_digest"] != freeze["reference_digest"]
+        or set(arms) != {"original", study["challenger"]}
+        or arms != study["arm_pins"]
+        or study["operating_point"] != asdict(_TARGET)
+        or freeze["operating_point"] != asdict(_TARGET)
+        or study["precision"]["kind"] != freeze["kind"]
+        or study["precision"]["group_pins_digest"] != admission["group_pins_digest"]
+    ):
+        raise ValueError("Final scorers or operating point differ from the prior selection")
+    cutoff = datetime.fromisoformat(study["selection_cutoff"])
+    for name, arm in arms.items():
+        model = freeze["model_receipts"][name]
+        scope = freeze["scorer_authorities"][name]
+        if (
+            not _ready(arm, study["precision"], cutoff)
+            or arm["config_digest"] != freeze["config_digest"]
+            or arm["model_receipt_digest"] != metadata_digest(model)
+            or arm["authority_scope_digest"] != metadata_digest(scope)
+            or arm["scorer_digest"] != scope["scorer_digest"]
+            or arm["scorer_digest"] != model["scorer_digest"]
+            or scope["status"] != "admitted"
+            or scope["consumer"] != CONSUMER
+            or scope["revision"] != admission["revision"]
+            or scope["kind"] != freeze["kind"]
+            or "final" not in scope["purposes"]
+        ):
+            raise ValueError("Final scorer lacks verified authority at the prior selection")
+
+
 def _group_checks(admission, freeze, purpose):
     groups = pl.DataFrame(freeze["allocation"])
     pins = validate_study_groups(groups)
@@ -116,6 +150,7 @@ def _group_checks(admission, freeze, purpose):
             or pins != study["group_pins"]
         ):
             raise ValueError("Final study freeze or group allocation mismatch")
+        _final_scorers(admission, freeze, study)
         exp = admission["exposure"]
         if (
             exp["status"] != "cleared"
@@ -193,4 +228,7 @@ def authorize_shortlist_read(
         _fit_source(admission, freeze)
     if track == "adjudicated":
         _group_checks(admission, freeze, purpose)
-    return _make_permit(admission, freeze, track, scorer_digest, role, scopes, uses, CONSUMER)
+    permit = _make_permit(admission, freeze, track, scorer_digest, role, scopes, uses, CONSUMER)
+    if purpose == "final" and permit.partition == "sealed":
+        return replace(permit, sole_run_id=admission["sole_run_id"])
+    return permit
