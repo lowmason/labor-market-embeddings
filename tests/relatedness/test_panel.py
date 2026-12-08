@@ -152,17 +152,22 @@ def test_scope_from_manifest_uses_official_hierarchy(scope):
     ], schema=["code", "level", "parent_code"], orient="row")
     manifest = CandidateManifest(nodes, pl.DataFrame(), pl.DataFrame(), "")
     manifest = replace(manifest, digest=manifest.content_digest())
-    bound = PanelScope.from_manifest(
-        manifest, release=scope.release, count_basis=scope.count_basis,
+    scope_fields = dict(
+        release=scope.release, count_basis=scope.count_basis,
         population=scope.population, n_total=scope.n_total, window=scope.window,
         anchor_keys=scope.anchor_keys, eligible_support_keys=scope.eligible_support_keys,
         projection_digest=scope.projection_digest, receipt_digest=scope.receipt_digest,
     )
+    bound = PanelScope.from_manifest(manifest, **scope_fields)
 
     assert len(bound.leaf_codes) == 1012
     assert bound.leaf_codes == manifest.leaf_codes
     assert dict(bound.leaf_sectors)[A] == dict(bound.leaf_sectors)[D] == "31-33"
     assert bound.candidate_manifest_digest == manifest.digest
+
+    stale = replace(manifest, nodes=nodes.reverse())
+    with pytest.raises(ValueError, match="pinned"):
+        PanelScope.from_manifest(stale, **scope_fields)
 
 
 def test_out_of_scope_is_reported_separately_from_unavailable(scope):
@@ -222,3 +227,48 @@ def test_panel_owns_the_frames_bound_to_its_digest(scope):
     assert panel.pairs.rows() == expected_pairs
     assert panel.marginals.rows() == expected_marginals
     assert validate_panel(panel.pairs, panel.marginals, scope).digest == panel.digest
+
+
+def test_explicit_zero_requires_its_own_attestation(scope):
+    scoped = replace(scope, hidden_mirror_keys=frozenset({(B, A)}))
+    with pytest.raises(ValueError, match="certified observable zero"):
+        validate_panel(pairs((A, B, 0, "absent")), marginals(), scoped)
+
+
+@pytest.mark.parametrize("multi_counts", [(3, 1, 2, 0), (1, 2, 2, 0)])
+def test_one_direction_checks_both_visible_marginal_bounds(scope, multi_counts):
+    scoped = replace(scope, hidden_mirror_keys=frozenset({(B, A)}))
+    with pytest.raises(ValueError, match="bound of a visible marginal"):
+        validate_panel(pairs((A, B, 2, "observed")), marginals(*multi_counts), scoped)
+
+
+def test_observed_counts_must_be_positive(scope):
+    frame = pairs((A, B, 0, "observed"), (B, A, 0, "observed"))
+    with pytest.raises(ValueError, match="positive integer J"):
+        validate_panel(frame, marginals(), scope)
+
+
+def test_marginal_cannot_exceed_admitted_population(scope):
+    over_total = pl.when(pl.col("code") == A).then(scope.n_total + 1).otherwise(pl.col("n"))
+    margins = marginals().with_columns(n=over_total)
+    with pytest.raises(ValueError, match="marginal count bounds"):
+        validate_panel(pairs(), margins, scope)
+
+
+def test_suppressed_cells_cannot_carry_counts(scope):
+    with pytest.raises(ValueError, match="unavailable support cannot carry J"):
+        validate_panel(pairs((A, B, 1, "suppressed")), marginals(), scope)
+
+
+def test_published_counts_require_consistent_orientation_totals():
+    config = json.loads(Path("config/shared_employer_2022.json").read_text())
+    config["counts"]["directed_cells"] -= 1
+    with pytest.raises(ValueError, match="public counts do not reconcile"):
+        published_reconciliation(config)
+
+
+def test_duplicate_marginal_codes_are_refused(scope):
+    margins = marginals()
+    duplicated = pl.concat([margins, margins.head(1)])
+    with pytest.raises(ValueError, match="duplicate marginal code"):
+        validate_panel(pairs(), duplicated, scope)
