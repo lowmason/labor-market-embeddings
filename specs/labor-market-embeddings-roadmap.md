@@ -126,7 +126,7 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Objective** Measure what exhaustive references retrieve for real establishment descriptions.
   - **Spec** §§2–3, V1–V2.
   - **Gap closed** §3 benchmark and reference scorecard, §2 exact-search references.
-  - **Consumes** Stage 3 dispositions for real queries and permissible judgments, pinned 2022 codebook and published predecessor validation record.
+  - **Consumes** Stage 3 retrieval dispositions, the pinned 1,012-leaf codebook and published predecessor validation. Reference preparation can begin. Filed-code and acceptable-code comparisons each require successor admission. [plan 17, Handoff](plans/completed/17-industry-successor-evidence-assignments.md#handoff-to-later-stages) (Resolved at resume, 2026-12-08).
   - **Produces** A documented sample and paired filed-code and adjudicated scorecard on authorized development data, plus a frozen candidate comparison rule.
   - **Exit** Reconcile the historical filed-code figures. Score matched-field BM25, character n-grams, full-width frozen vectors and fusion over 1,012 leaves. Show acceptable-leaf coverage at reranker input and display depths, ancestor-only and insufficient cases, and referral workload. Record sampling weights, copy and employer/template strata, effective clusters, uncertainty and the owner's practical margin. If adjudication or power is unavailable, identify exactly which claim remains pending.
   - **ROUTING** brainstorming
@@ -135,7 +135,7 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Objective** Determine which retrieval scorer earns deployment at the agreed workload.
   - **Spec** §§1–3, V2, V5.
   - **Gap closed** §2 candidate decision and §3 deployed-score comparison.
-  - **Consumes** Stage 4 references and decision rule, authorized evaluation roles, and fitting clearance for each adapted arm. Synthetic training additionally needs a qualified scale snapshot or an explicit decision accepting measured shortfalls for this study. Independent-text training requires its own admitted corpus.
+  - **Consumes** Stage 4 references and decision rule, authorized evaluation roles, and Stage 3 fitting dispositions. The partial synthetic snapshot needs a study-specific acceptance of its shortfall or a qualified replacement, plus judge-overlap clearance. Independent text needs an admitted corpus. New York DBE is on hold. [plan 17, Handoff](plans/completed/17-industry-successor-evidence-assignments.md#handoff-to-later-stages) (Resolved at resume, 2026-12-08).
   - **Produces** A paired comparison and a decision to advance a named scorer, retain a reference or withhold a claim.
   - **Exit** Compare the same encoder across available training arms and isolate reranking on identical candidate lists. Count acceptable labels lost before reranking and after it, paired gain including misses, accepted-case error, referrals and latency. Record the frozen scorer, depths and limits before any authorized sealed opening.
   - **ROUTING** brainstorming
@@ -144,7 +144,7 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Objective** Determine whether observed employer portfolios can discriminate among detailed industry peer rankings.
   - **Spec** §§1, 4, V1, V3.
   - **Gap closed** §4 judge and reference decision.
-  - **Consumes** Stage 3 co-ownership disposition, permitted count or filing records and the historical scoring contract.
+  - **Consumes** Stage 3 co-ownership and records dispositions and the historical scoring contract. Use published aggregates to scope qualification. Development and sealed judging each require successor admission. Concentration and employer-cluster uncertainty require authorized evidence. [plan 17, Handoff](plans/completed/17-industry-successor-evidence-assignments.md#handoff-to-later-stages) (Resolved at resume, 2026-12-08).
   - **Produces** A coverage and support finding, reference comparison and a decision on gain, eligible peers, split, uncertainty and practical margin.
   - **Exit** Reconcile counts on one employer or employer-year basis. Report singleton and diversified-employer influence, mirror-pair exposure and independent-employer replication where supported. Compare the historical tie-aware nDCG@10 references and gain with proposed popularity, tree/text and support-sensitive alternatives under approved roles. Record whether the available records support a successor comparison.
   - **ROUTING** brainstorming
@@ -153,7 +153,7 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Objective** Test whether independent behavioral inputs improve recovery of the named shared-employer relation.
   - **Spec** §§4–5, V1, V3, V5.
   - **Gap closed** §5 matched-information comparison and §4 candidate decision.
-  - **Consumes** Stage 6 qualified judge and frozen comparison, plus a Stage 3 training assignment independent of that judge with geographic support, suppression and employer-overlap evidence.
+  - **Consumes** Stage 6 qualified judge and frozen comparison, plus a Stage 3 independent fitting assignment with geographic support, suppression and employer-overlap evidence. County Business Patterns awaits qualification. ITA area-mix fitting needs an R8.4 amendment and a successor assignment. AM4 excludes ACS workplace area mix from judging an ITA-area-mix-trained model. [plan 17, Handoff](plans/completed/17-industry-successor-evidence-assignments.md#handoff-to-later-stages) (Resolved at resume, 2026-12-08).
   - **Produces** A relation-specific finding and an advancement or reference-retention decision.
   - **Exit** Compare size-adjusted lift, regularized factors and a typed graph on common evidence, isolating tree, text and observed edges. Report paired top-rank performance and eligible anchor/partner coverage. A cold-start claim needs withheld incident edges. Record the missing independent criterion if proposing mobility, supply-chain or substitution claims.
   - **ROUTING** brainstorming
