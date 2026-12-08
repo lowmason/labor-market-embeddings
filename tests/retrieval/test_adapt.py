@@ -166,3 +166,43 @@ def test_extra_checkpoint_file_rejected_before_model_load(tiny, tmp_path):
     (checkpoint / "undocumented.txt").write_text("This file does not affect inference.")
     with pytest.raises(ValueError, match="checkpoint hashes"):
         adapt.load_adapted_encoder(tmp_path, receipt, device="cpu")
+
+
+def test_unequal_leaf_coverage_with_matched_update_budget(tiny, tmp_path):
+    candidate = manifest(3)
+    production = json.loads(CONFIG.read_text())["adaptation"]
+    assert (production["batch_size"], production["updates"]) == (32, 500)
+    config = {"candidate_digest": candidate.digest, "adaptation": adapt.RECIPE.copy()}
+    extra = pl.DataFrame({"example_id": ["extra"], "description": ["work third"], "code": ["111112"]})
+    for rows, expected_codes in [(examples(4), 2), (pl.concat([examples(4), extra]), 3)]:
+        receipt = adapt.fit_adapted_encoder(rows, candidate, config=config, device="cpu", out=tmp_path)
+        assert (receipt["available_examples"], receipt["available_codes"]) == (rows.height, expected_codes)
+        assert (receipt["examples"], receipt["updates"]) == (6, 3)
+        assert sum(receipt["exposure_by_code"].values()) == 6
+        assert receipt["candidate_digest"] == candidate.digest
+
+
+def test_training_targets_use_official_title_and_definition(tiny):
+    candidate, config = tiny
+    _, _, targets = adapt._corpus(examples(2), candidate, config)
+    assert targets == {"111110": "title 0 definition 0", "111111": "title 1 definition 1"}
+
+
+def test_loss_is_cosine_cross_entropy_at_approved_temperature():
+    torch = pytest.importorskip("torch")
+    from scipy.special import logsumexp
+
+    class FixedEncoder:
+        device = torch.device("cpu")
+
+        def tokenize(self, texts):
+            return {"texts": texts, "attention_mask": torch.ones(len(texts), 1)}
+
+        def __call__(self, features):
+            values = {"q0": [2., 0.], "q1": [0., 3.], "p0": [0., 4.], "p1": [3., 4.]}
+            return {"sentence_embedding": torch.tensor([values[t] for t in features["texts"]])}
+
+    loss, tokens = adapt._loss(FixedEncoder(), ["q0", "q1"], ["p0", "p1"])
+    logits = np.array([[0., 0.6], [1., 0.8]]) / 0.05
+    assert loss.item() == pytest.approx((logsumexp(logits, axis=1) - np.diag(logits)).mean())
+    assert tokens == 4
