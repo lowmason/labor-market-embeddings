@@ -289,4 +289,4 @@ decision guards and decisions matched exactly.
 The local evidence paths are relative to `artifacts/state-naics-growth/`. Each stage receipt
 binds its input identities and lists output paths, row counts and file digests. Score receipts
 include measured runtimes, so the two receipts have distinct digests. The catalog records the
-individual hashes of all 14 archives and their national members. [Pinned source catalog](../config/state_naics_sources.json)
+individual hashes of all 14 archives and their national members. [Pinned source catalog](../../config/state_naics_sources.json)

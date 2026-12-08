@@ -78,3 +78,5 @@ Place-name retrieval, address geocoding, industry–place pair prediction, migra
 ## Rollout note
 
 Resolve each study’s open evidence conditions before its fit or judging read. Northwest Hills and sealed admission govern the native-PUMA comparison. Independent county evidence governs neighbor and destination ranking. Recoverable QCEW releases determine the feasible historical forecast origins. Release decisions identify the specific use, artifact version, coverage and uncertainty established by that study. (Parent §7–8 and “Evidence required for release,” F “Owner review and decision homes.”)
+
+The geography stages follow occupation in the overall roadmap. [Geography stages](../labor-market-embeddings-roadmap.md#geography-stages)

@@ -390,7 +390,7 @@ The `growth` package initializer can be empty. The table interfaces use strings 
 
 ## Handoff to later stages
 
-- Stage 2 consumes [Stage 1 findings](../../labor-market-embeddings-stage-1-findings.md). The national comparison was inconclusive. The adapted arm did not clear the pilot threshold, its incremental gain over frozen MiniLM changed direction across origin-omission checks, and zero growth had the lowest equal-industry RMSE. Start Stage 2 with its own industry-by-place coverage qualification and reference comparison.
+- Stage 2 consumes [Stage 1 findings](../../findings/labor-market-embeddings-stage-1-findings.md). The national comparison was inconclusive. The adapted arm did not clear the pilot threshold, its incremental gain over frozen MiniLM changed direction across origin-omission checks, and zero growth had the lowest equal-industry RMSE. Start Stage 2 with its own industry-by-place coverage qualification and reference comparison.
 - Real QCEW files required the official establishment field and bounded rounding of partial employment detail, and the locked Hugging Face runtime required checking the pinned local snapshot directly. Final review added a lagged-release availability guard. Requalification reproduced all 13 saved pilot tables byte for byte. The findings identify the exact receipts used for fitting and scoring.
 
 [reference-inputs]: https://github.com/lowmason/embedding-data/blob/f6a74753dc7408f633f53e4043082afe6de3f3ec/specs/findings/v11-ita-naics-mapping.md
