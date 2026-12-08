@@ -2,6 +2,8 @@
 
 These drafts await owner authorization of a named recipient and private channel. The development and employer requests can proceed in parallel once the owner supplies those decisions. Keep keys, detailed receipts, grant metadata, protected paths and opening logs in the designated private roots. The public replay and authored fixtures establish preflight only. The historical G6 assignment covered the predecessor.
 
+The published findings record current admissions, missing evidence and the Stage 7 handoff. [Stage 6 findings](../findings/labor-market-embeddings-stage-6-findings.md)
+
 ## Development judge request
 
 Please confirm producer authority for the consumer `specs/industry-shared-employer-judge-qualification.md` at its exact approved revision. Please distinguish permission for historical validation replay from permission for successor development selection. For each approved purpose, identify the release, split revision, eligible development anchor and partner keys, eligible marginal keys, projection and member hashes, and allowed private aggregate outputs. Provide the verifiable producer receipt and record the verifier, time and authority channel. Please send the approved projection only, through the assigned private route.
@@ -29,3 +31,5 @@ Run documentary replay from the repository root with `uv run --locked python -m 
 ## Future sealed gate
 
 Stage 7 needs separate P-JUDGE-SEALED successor admission and prior-exposure clearance, owner approval of the absolute practical margin and a full comparison freeze. Before the single permitted opening, pin both members, their manifest and the complete scoring and inference procedure. Reserve a release-and-freeze keyed exclusive opening record across operators and run IDs. Authenticate both members before scoring. Compute the both-ends-sealed sensitivity by restricting anchors and candidates and recomputing the ideal. Use paired employer-cluster inference on matched arms. Advance only when the lower paired 95% bound exceeds the frozen absolute margin. Stage 6 has no sealed operation.
+
+[Stage 7 handoff](../findings/labor-market-embeddings-stage-6-findings.md#stage-7-handoff) · [Stage 3 shared-employer dispositions](../findings/labor-market-embeddings-stage-3-findings.md#shared-employer-dispositions)
