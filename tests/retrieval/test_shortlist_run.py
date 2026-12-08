@@ -457,6 +457,8 @@ def test_final_uses_prior_study_and_spends_single_sealed_opening(monkeypatch, fi
     decision = json.loads((result.parent / "decision.json").read_text())
     assert decision["kind"] == "fixture" and decision["decision"] == "retain_reference"
     assert decision["paired_count"] == 10
+    monkeypatch.setattr(runner, "load_pair_scorer", lambda *a, **kw: pytest.fail("loading sealed scorer"))
+    monkeypatch.setattr(runner, "_publish_run", lambda *a: pytest.fail("protected opening"))
     with pytest.raises(ValueError, match="single-use"):
         _run(public_inputs, filed_records, "another-run")
     with pytest.raises((ValueError, FileExistsError)):
