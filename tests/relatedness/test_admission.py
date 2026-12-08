@@ -8,7 +8,7 @@ def test_predecessor_and_sealed_refuse_before_open(monkeypatch, role):
     monkeypatch.setattr(
         admission, "run_admitted_read", lambda *_: pytest.fail("opened")
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="purpose or role"):
         admission.authorize_stage6({"role": role}, {}, purpose="historical_validation")
 
 

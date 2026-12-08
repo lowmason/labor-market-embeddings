@@ -24,7 +24,7 @@ The checked-in live route registry is empty. A custodian may run the same authen
 
 For historical and development projections, both pinned Parquet members must authenticate before any parser invocation. Emit one private `receipt.json` under a fresh run identifier after projecting exact fields and keys and applying the approved disclosure schema. For employer and support purposes accept one independently authenticated custodian JSON receipt. The recorded verifier binds its purpose, canonical body digest and authority digest. The reducer receives only the verified receipt or exact projected tables. The operator logs each attempt once and publishes only the explicitly approved bounded aggregate fields. A failed run needs a fresh run identifier.
 
-Run documentary replay from the repository root with `uv run --locked python -m labor_market_embeddings.relatedness.cli public --config config/shared_employer_2022.json --out /tmp/lme-stage6-public.json`. Its counts describe program-selected ITA filing employers, unvalidated native NAICS 2022 codes, 41.8% record exclusion in 2024–2025, partial portfolios and EIN tax-filer boundaries. Retain these limitations with every published score.
+Run documentary replay from the repository root with `uv run --locked python -m labor_market_embeddings.relatedness.cli public --config config/shared_employer_2022.json --out /tmp/lme-stage6-public.json`. The config must be the tracked file at that checkout path. Choose a fresh output filename for every replay. Its counts describe program-selected ITA filing employers, unvalidated native NAICS 2022 codes, 41.8% record exclusion in 2024–2025, partial portfolios and EIN tax-filer boundaries. Retain these limitations with every published score.
 
 ## Future sealed gate
 

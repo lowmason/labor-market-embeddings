@@ -43,7 +43,8 @@ def main(argv: list[str] | None = None) -> int:
         if hashlib.sha256(data).hexdigest() != _PUBLIC_PIN:
             raise ValueError("unrecognized documentary config")
         receipt = published_reconciliation(json.loads(data))
-        args.out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        with args.out.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     else:
         route = verified_route(args.purpose)
         permit = load_permit(route, args.purpose, args.admission, args.freeze)
