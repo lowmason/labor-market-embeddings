@@ -368,3 +368,13 @@ def test_grid_failure_or_undefined(field, value, status):
             row[field] = value
 
     assert selection(edit=edit).status == status
+
+
+def test_overlapping_confirmation_never_uses_authenticated_precision():
+    frozen, conf, design, margin, path = inputs()
+    conf["selection_ein_overlap"] = 1
+    design["confirmation_digest"] = metadata_digest(conf)
+    margin["precision_digest"] = metadata_digest(design)
+    result = assess(frozen, conf, design, margin, path)
+    assert result["disposition"] == "pending"
+    assert "precision" not in result["authorized_provenance"]
