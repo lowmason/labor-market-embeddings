@@ -127,7 +127,7 @@ def test_incomparable_panel_rejected(corrupt):
     elif corrupt == "duplicate_case":
         cases = pl.concat([cases, cases])
     elif corrupt == "foreign_leaf":
-        batch = replace(batch, rankings=batch.rankings.with_columns(pl.lit("999999").alias("code")))
+        batch = replace(batch, rankings=batch.rankings.with_columns(pl.col("code").replace({C: "999999"})))
     elif corrupt == "rank_gap":
         batch = replace(batch, rankings=batch.rankings.with_columns((pl.col("rank") + 1).alias("rank")))
     elif corrupt == "track":
@@ -193,10 +193,10 @@ def test_stratified_draws_and_producer_bootstrap_weights():
     row = cell(intervals(panel, groups), "end_to_end_display_hit", "fusion")
     assert (row["lower"], row["upper"]) == (-.5, -.5)
     groups = groups.with_columns(pl.lit("bootstrap_replicate_weights").alias("design_method"),
-                                 pl.Series("replicate_weights", [[2., 0.], [2., 0.], [0., 4.], [0., 4.]]))
+                                 pl.Series("replicate_weights", [[2., 0.], [0., 1.], [2., 0.], [0., 4.]]))
     row = cell(intervals(panel, groups, 2), "end_to_end_display_hit", "fusion", weighting="population")
     assert row["estimate"] == pytest.approx(-1 / 3)
-    assert (row["lower"], row["upper"]) == pytest.approx(np.quantile([-1., 0.], [.025, .975]))
+    assert (row["lower"], row["upper"]) == pytest.approx(np.quantile([-.5, -.2], [.025, .975]))
     assert cell(intervals(panel, groups, 2), "end_to_end_display_hit", "fusion")["reason"] == "unsupported_weighting"
 
 
@@ -313,3 +313,52 @@ def test_insufficient_leaf_display_is_an_error_and_all_three_alternatives_are_wo
     assert cell(panel.aggregates, "referrals_per_100")["estimate"] == 75
     for action in ("display", "broader", "clarify", "refer"):
         assert cell(panel.aggregates, f"action_{action}")["numerator"] == 1
+
+
+def test_zero_coded_sampling_stratum_is_preserved():
+    groups = pl.DataFrame({"case_id": ["q0", "q1", "q2", "q3"], "cluster_id": ["a", "b", "c", "d"],
+                           "design_stratum": [0, 0, 1, 1]})
+    row = cell(intervals(paired_fixture(), groups), "end_to_end_display_hit", "fusion")
+    assert (row["reason"], row["lower"], row["upper"]) == (None, -.5, -.5)
+
+
+def test_stratum_labels_normalize_before_grouping_and_never_export_unknown_literals():
+    panel = score(inputs([("leaf", [A], None)] * 5,
+                         employer_exposure=["seen", None, "unknown", "EMPLOYER-UNAPPROVED", " SEEN "],
+                         exact_copy=[True, False, None, None, True],
+                         copy_stratum=["exact_copy", "near_copy", "other", "unapproved text", None]))
+    metrics = panel.aggregates
+    for name, count in [("employer_exposure=unknown", 3), ("employer_exposure=seen", 2),
+                        ("exact_copy=unknown", 2), ("copy_stratum=unknown", 2)]:
+        assert cell(metrics, "mrr", group=name)["eligible_count"] == count
+    assert metrics.select("arm", "group", "weighting", "metric").is_duplicated().sum() == 0
+    assert not any("unapproved" in group.casefold() for group in metrics["group"])
+    groups = pl.DataFrame({"case_id": [f"q{i}" for i in range(5)], "cluster_id": [f"g{i}" for i in range(5)]})
+    bounds = intervals(panel, groups)
+    assert cell(bounds, "mrr", "fusion", group="employer_exposure=unknown")["paired_count"] == 3
+
+
+def test_incomplete_optional_weight_sources_preserve_supported_groups_and_report_coverage():
+    panel = score(inputs([("leaf", [A], None)] * 3, exact_copy=[True, True, False],
+                         record_weight=[2., 4., None], inclusion_probability=[1., .5, None]))
+    groups = pl.DataFrame({"case_id": ["q0", "q1", "q2"], "cluster_id": ["a", "b", "c"],
+                           "design_method": ["cluster"] * 3})
+    for table in [panel.aggregates, intervals(panel, groups)]:
+        all_rows = table.filter(pl.col("group") == "all")
+        assert set(all_rows["weighting"]) == {"pair", "phrase"}
+        row = cell(table, "mrr", "fusion")
+        for prefix in ("record", "population"):
+            assert (row[f"{prefix}_weight_status"], row[f"{prefix}_weight_count"]) == ("incomplete", 2)
+        subgroup = cell(table, "mrr", "fusion", group="exact_copy=true", weighting="population")
+        assert subgroup["population_weight_status"] == "supported" and subgroup["population_weight_count"] == 2
+    assert cell(panel.aggregates, "mrr", group="exact_copy=true", weighting="record")["denominator"] == 6
+    assert cell(panel.aggregates, "mrr", group="exact_copy=true", weighting="population")["denominator"] == 3
+
+
+def test_producer_replicates_must_represent_every_declared_sampling_stratum():
+    groups = pl.DataFrame({"case_id": ["q0", "q1", "q2", "q3"], "cluster_id": ["a", "b", "c", "d"],
+                           "design_stratum": ["x", "x", "y", "y"], "design_method": ["bootstrap_replicate_weights"] * 4,
+                           "replicate_weights": [[2., 0.], [2., 0.], [0., 4.], [0., 4.]]})
+    row = cell(intervals(paired_fixture(), groups, 2), "end_to_end_display_hit", "fusion", weighting="population")
+    assert row["estimate"] == pytest.approx(-1 / 3)
+    assert (row["lower"], row["upper"], row["reason"]) == (None, None, "replicate_omits_stratum")

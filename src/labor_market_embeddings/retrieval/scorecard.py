@@ -16,8 +16,14 @@ _ARMS = ("bm25", "char_trigram", "frozen_dense", "fusion")
 _ACTIONS = ("display", "broader", "clarify", "refer")
 _JUDGMENTS = ("leaf", "ancestor", "insufficient")
 # Only authorized categorical summaries belong here. Private grouping IDs never do.
-_STRATA = ("exact_copy", "near_copy", "copy_stratum", "rare_leaf", "unseen_development_leaf",
-           "employer_exposure", "template_exposure", "time_exposure")
+_STRATA = {
+    **dict.fromkeys(("exact_copy", "near_copy", "rare_leaf", "unseen_development_leaf"), {"true", "false"}),
+    "copy_stratum": {"exact_copy", "near_copy", "other"},
+    "employer_exposure": {"seen", "unseen"},
+    "template_exposure": {"seen", "unseen"},
+    "time_exposure": {"seen", "unseen", "before", "during", "after"},
+}
+_WEIGHT_SOURCES = {"record": "record_weight", "population": "inclusion_probability"}
 _COMMON = ("mrr", "input_hit", "display_hit", "lca_level", "missing_rank")
 _WORKLOAD = ("end_to_end_display_hit", "accepted_error", "referrals_per_100", "acceptance_rate",
              "broader_agreement", *(f"action_{name}" for name in _ACTIONS),
@@ -78,8 +84,13 @@ def _labels_and_weights(cases, track, levels):
         phrase = row["phrase_id"]
         if phrase is not None and (not isinstance(phrase, str) or not phrase.strip()):
             raise ValueError("Invalid phrase key")
+        for name in strata:
+            label = str(row[name]).strip().casefold()
+            row[name] = label if label in _STRATA[name] else "unknown"
         for field in weight_fields:
             weight = row[field]
+            if weight is None:
+                continue
             if (type(weight) not in (int, float) or not isfinite(weight) or weight <= 0
                     or field == "inclusion_probability" and (weight > 1 or not isfinite(1 / weight))):
                 raise ValueError(f"Invalid {field}")
@@ -154,29 +165,33 @@ def _contributions(row, choice, top, best, paths, levels, track, input_depth, di
     return result
 
 
-def _group_name(value):
-    if value is None:
-        return "unknown"
-    return str(value).lower() if isinstance(value, bool) else str(value)
-
-
 def _groups(frame):
     yield "all", frame
     for name in ("judgment", *_STRATA):
         if name in frame:
             for (value,), subset in frame.partition_by(name, as_dict=True).items():
-                yield f"{name}={_group_name(value)}", subset
+                yield f"{name}={value}", subset
 
 
-def _weights(frame):
+def _weight_coverage(frame):
+    coverage = {}
+    for name, field in _WEIGHT_SOURCES.items():
+        count = frame[field].count() if field in frame else 0
+        state = "supported" if count == frame.height else "incomplete"
+        coverage[f"{name}_weight_status"] = state if field in frame else "absent"
+        coverage[f"{name}_weight_count"] = count
+    return coverage
+
+
+def _weights(frame, coverage):
     yield "pair", np.ones(frame.height)
     phrases = frame["phrase_id"].to_list()
     if None not in phrases:
         counts = Counter(phrases)
         yield "phrase", np.array([1 / counts[phrase] for phrase in phrases])
-    if "record_weight" in frame:
+    if coverage["record_weight_status"] == "supported":
         yield "record", frame["record_weight"].to_numpy()
-    if "inclusion_probability" in frame:
+    if coverage["population_weight_status"] == "supported":
         yield "population", 1 / frame["inclusion_probability"].to_numpy()
 
 
@@ -230,11 +245,12 @@ def score_panel(ranked: RankBatch, cases: pl.DataFrame, manifest: CandidateManif
     for (arm,), arm_cases in frame.partition_by("arm", as_dict=True).items():
         for group, subset in _groups(arm_cases):
             values = subset.select(metrics).to_numpy()
-            for weighting, weight in _weights(subset):
+            coverage = _weight_coverage(subset)
+            for weighting, weight in _weights(subset, coverage):
                 numerator, denominator, counts = _totals(values, weight)
                 for i, metric in enumerate(metrics):
                     aggregates.append({
-                        **depths, "metric": metric, "track": track, "arm": arm, "group": group, "weighting": weighting,
+                        **depths, **coverage, "metric": metric, "track": track, "arm": arm, "group": group, "weighting": weighting,
                         "estimate": _scale(metric) * numerator[i] / denominator[i] if denominator[i] else None,
                         "numerator": numerator[i], "denominator": denominator[i], "eligible_count": int(counts[i]),
                         "group_count": subset.height,
@@ -253,7 +269,7 @@ class _Design:
     explicit: bool
 
 
-def _replicate_design(rows, clusters, probabilities, replicates):
+def _replicate_design(rows, clusters, stratum_by_cluster, probabilities, replicates):
     try:
         weights = np.asarray([row.get("replicate_weights") for row in rows], dtype=float)
     except (ValueError, TypeError):
@@ -261,9 +277,10 @@ def _replicate_design(rows, clusters, probabilities, replicates):
     if (weights.shape != (len(rows), replicates) or not np.isfinite(weights).all()
             or (weights < 0).any()):
         return None, "invalid_replicate_weights"
-    if probabilities is None:
+    if probabilities is None or not np.isfinite(probabilities).all():
         return None, "missing_population_weights"
     first = {}
+    represented = defaultdict(lambda: np.zeros(replicates, dtype=bool))
     for case, cluster in enumerate(clusters):
         if cluster < 0:
             continue
@@ -272,6 +289,9 @@ def _replicate_design(rows, clusters, probabilities, replicates):
         if cluster in first and not np.allclose(first[cluster], factors, rtol=1e-10, atol=0):
             return None, "replicates_split_clusters"
         first[cluster] = factors
+        represented[stratum_by_cluster[cluster]] |= weights[case] > 0
+    if any(not draws.all() for draws in represented.values()):
+        return None, "replicate_omits_stratum"
     return weights, None
 
 
@@ -299,7 +319,7 @@ def _sampling_design(frame, keys, probabilities, replicates):
         if cluster < 0:
             continue
         stratum = row.get("design_stratum") if "design_stratum" in frame else ""
-        if method == "stratified_cluster" and not stratum:
+        if (method == "stratified_cluster" or "design_stratum" in frame) and (stratum is None or stratum == ""):
             reason = reason or "missing_design_stratum"
         if cluster in stratum_by_cluster and stratum_by_cluster[cluster] != stratum:
             reason = reason or "cluster_crosses_strata"
@@ -309,7 +329,7 @@ def _sampling_design(frame, keys, probabilities, replicates):
         strata[stratum_by_cluster[cluster]].append(cluster)
     replicate_weights = None
     if method == "bootstrap_replicate_weights":
-        replicate_weights, invalid = _replicate_design(rows, clusters, probabilities, replicates)
+        replicate_weights, invalid = _replicate_design(rows, clusters, stratum_by_cluster, probabilities, replicates)
         reason = reason or invalid
     elif "replicate_weights" in frame:
         reason = reason or "replicate_design_unspecified"
@@ -419,8 +439,8 @@ def paired_intervals(scores: PanelScores, *, comparator: str, cluster_by_case: p
     an explicit declaration. For bootstrap_replicate_weights the producer supplies an
     ordered list of absolute population weights per case, one per authorized bootstrap
     replicate. Cases in a cluster share a multiplier, and the variance rule must use
-    unscaled percentile bounds. Pass that
-    list length as replicates. Other variance rules and weights lack replicate bounds.
+    unscaled percentile bounds. Every replicate must retain positive weight in each
+    declared sampling stratum. Pass the list length as replicates. Other variance rules and weights lack replicate bounds.
     """
     if type(replicates) is not int or replicates < 2 or type(seed) is not int or seed < 0:
         raise ValueError("Expected at least two replicates and a nonnegative seed")
@@ -447,8 +467,9 @@ def paired_intervals(scores: PanelScores, *, comparator: str, cluster_by_case: p
         for group, subset in _groups(frame):
             index = np.array([positions[key] for key in subset["case_id"]])
             left, right = subset.select(metrics).to_numpy(), reference_values[index]
-            for weighting, weight in _weights(subset):
+            coverage = _weight_coverage(subset)
+            for weighting, weight in _weights(subset, coverage):
                 for row in _contrast_rows(left, right, metrics, weight, index, design, weighting, replicates, seed):
-                    rows.append({**metadata, "seed": seed, "arm": arm, "comparator": comparator, "group": group, **row})
+                    rows.append({**metadata, **coverage, "seed": seed, "arm": arm, "comparator": comparator, "group": group, **row})
     return pl.DataFrame(rows, schema_overrides=dict.fromkeys(["estimate", "lower", "upper"], pl.Float64),
                         infer_schema_length=None)
