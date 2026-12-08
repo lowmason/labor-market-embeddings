@@ -4,7 +4,7 @@
 
 **Status: COMPLETE (2026-12-06)** — executed via subagent-driven-development. Deferred items in specs/deferred_items.md.
 
-The approved wave gate stopped execution after both opening-wave replacement rounds. The local corpus snapshot is partial with 2,486 admitted descriptions, and the Census comparison is clear. [Scale findings](../../synthetic-naics-2022-scale-findings.md)
+The owner closed the scale run on 2026-12-08 after Wave 11 passed and replay verified the local corpus of 25,016 descriptions across all 1,012 codes. The corpus has `partial` status with 284 unfilled slots. The 25,300-description target is deferred. The counts-only Census comparison is clear, and model fitting remains out of scope. [Closeout findings](../../synthetic-naics-2022-scale-findings.md#plan-4-closeout)
 
 **Goal:** Produce a local corpus of 25,300 individually verified synthetic business descriptions, targeting 25 for each of the 1,012 detailed U.S. NAICS 2022 codes, with a measured shortfall if any code cannot meet its quota.
 

@@ -976,3 +976,9 @@ A second build from the verified ledger reproduced the assembly, corpus, report 
 Independent data validation reconciled the saved corpus to the manifest, terminal qualification and report. It checked normalized uniqueness, the required format allocation for each Wave 11 code, the 284 inherited gaps and the preserved evidence for `334418` and `623990`. The validation record is `artifacts/synthetic-naics/scale-2022-wave11-handoffs/validation_report.md`.
 
 The full project suite passed 1,026 tests with the pinned comparator dependencies. The affected adapter tests, Ruff and Git whitespace checks also passed. Independent review cleared the historical scoped-custody fix.
+
+## Plan 4 closeout
+
+On 2026-12-08, the owner closed the scale run at **25,016 verified descriptions across all 1,012 detailed 2022 NAICS codes** and deferred the 25,300-description target. This is the final local snapshot for the run. Its release status is `partial`, with 284 unfilled slots across 108 codes. The counts-only Census comparison records zero exact matches and zero near duplicates in both validation and test for both arms. Model fitting remains out of scope.
+
+The quota audit reconciled the missing slots to the sealed corpus, qualification and release report. At most 163 fit within unused original per-code repair caps at perfect admission yield. Filling the other 121 requires a new allowance covering 45 codes. The local audit is recorded in `artifacts/synthetic-naics/scale-2022-quota-audit/validation_report.md`. [Deferred target](deferred_items.md#4-synthetic-naics-2022-pairs--2026-12-06)
