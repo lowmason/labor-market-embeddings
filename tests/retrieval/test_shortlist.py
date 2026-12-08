@@ -148,3 +148,77 @@ def test_candidate_digest_binds_order_scores_status_and_pins():
         assert take_candidates(revised, manifest, arm="bm25", scorer_digest=scorer).digest != candidates.digest
     assert candidates.inputs.columns == ["case_id", "code", "rank", "score"]
     assert candidates.inputs["code"].to_list() == LEAVES[:20]
+
+
+@pytest.mark.parametrize("fault", ["unknown_case", "missing_case", "duplicate_case"])
+def test_rejects_inexact_input_and_output_universes(fault):
+    orders = {"q": LEAVES, "blank": []}
+    candidates = _candidates(orders)
+    output = _batch("control", {"q": LEAVES[:20], "blank": []})
+    status = output.query_status
+    changed = {
+        "unknown_case": pl.concat([status, pl.DataFrame({"case_id": ["other"], "status": ["unscorable"]})]),
+        "missing_case": status.head(1),
+        "duplicate_case": pl.concat([status, status.tail(1)]),
+    }[fault]
+    choices = {"control": {"q": "display", "blank": "refer"}}
+    cases = _cases(dict.fromkeys(orders, LEAVES[0]))
+    for inputs, ranked in [
+        (candidates, replace(output, query_status=changed)),
+        (replace(candidates, query_status=changed), output),
+    ]:
+        with pytest.raises(ValueError):
+            _score([BoundedArm("control", inputs, ranked, {})], cases, choices)
+
+
+@pytest.mark.parametrize("fault", ["nonfinite", "null_score", "unofficial", "rank_gap"])
+def test_rejects_invalid_input_and_output_rank_rows(fault):
+    batch = _batch("control", {"q": LEAVES[:20]})
+    column, value = {
+        "nonfinite": ("score", float("inf")), "null_score": ("score", None),
+        "unofficial": ("code", "999999"), "rank_gap": ("rank", 0),
+    }[fault]
+    corrupted = batch.rankings.with_columns(
+        pl.when(pl.col("rank") == 2).then(pl.lit(value)).otherwise(pl.col(column)).alias(column)
+    )
+    bad_batch = replace(batch, rankings=corrupted)
+    with pytest.raises(ValueError):
+        take_candidates(bad_batch, MANIFEST, arm="control", scorer_digest="fixture")
+    arm = BoundedArm("control", _candidates({"q": LEAVES}), bad_batch, {})
+    with pytest.raises(ValueError):
+        _score([arm], _cases({"q": LEAVES[0]}), {"control": {"q": "display"}})
+
+
+def test_rejects_output_rows_for_unscorable_case():
+    output = _batch("control", {"q": LEAVES[:20]})
+    output = replace(output, query_status=output.query_status.with_columns(pl.lit("unscorable").alias("status")))
+    arm = BoundedArm("control", _candidates({"q": LEAVES}), output, {})
+    with pytest.raises(ValueError):
+        _score([arm], _cases({"q": LEAVES[0]}), {"control": {"q": "refer"}})
+
+
+def test_rejects_changed_input_scores_after_pinning():
+    candidates = _candidates({"q": LEAVES})
+    altered = replace(candidates, inputs=candidates.inputs.with_columns(pl.col("score") + 1))
+    arm = BoundedArm("control", altered, _batch("control", {"q": LEAVES[:20]}), {})
+    with pytest.raises(ValueError):
+        _score([arm], _cases({"q": LEAVES[0]}), {"control": {"q": "display"}})
+
+
+def test_filed_diagnostic_uses_rank_regardless_of_operating_action():
+    arm = BoundedArm("control", _candidates({"q": LEAVES}), _batch("control", {"q": LEAVES[:20]}), {})
+    cases = _cases({"q": LEAVES[0]}).with_columns(pl.lit("filed").alias("judgment"))
+    panel = score_shortlists([arm], cases, MANIFEST, track="filed", actions=_actions({"control": {"q": "refer"}}))
+    assert _cell(panel.aggregates, "hit_at_1")["estimate"] == 1
+    assert panel.case_metrics["miss_stage"].item() == "hit"
+    assert "end_to_end_display_hit" not in panel.case_metrics
+
+
+def test_accepting_insufficient_case_counts_toward_accepted_error():
+    arm = BoundedArm("control", _candidates({"q": LEAVES}), _batch("control", {"q": LEAVES[:20]}), {})
+    cases = _cases({"q": None}).with_columns(
+        pl.lit("insufficient").alias("judgment"), pl.lit(None, dtype=pl.String).alias("ancestor"),
+    )
+    panel = _score([arm], cases, {"control": {"q": "display"}})
+    assert _cell(panel.aggregates, "accepted_error")["estimate"] == 1
+    assert _cell(panel.aggregates, "end_to_end_display_hit")["denominator"] == 0
