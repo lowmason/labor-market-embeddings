@@ -486,7 +486,7 @@ def _coverage_status(cells, policy, arms):
     return "complete" if cells.height == requested else "partial"
 
 
-def _artifact(scores, policy, track, depths, *, full_count=None, comparison_status="pending"):
+def _artifact(scores, policy, track, depths, *, full_count=None, comparison_status="pending", arm_count=len(_ARMS)):
     rows = scores.aggregates.filter(
         pl.col("metric").is_in(policy["metrics"])
         & pl.col("group").is_in(policy["groups"])
@@ -506,7 +506,7 @@ def _artifact(scores, policy, track, depths, *, full_count=None, comparison_stat
         return {**common, "status": "suppressed"}
     result = {
         **common,
-        "status": _coverage_status(rows, policy, len(_ARMS)),
+        "status": _coverage_status(rows, policy, arm_count),
         "comparison_status": comparison_status,
         **depths,
         "rows": rows.select(_OUTPUT_COLUMNS).sort("group", "metric", "arm", "weighting").to_dicts(),
@@ -835,6 +835,28 @@ def run_development(
         _sync_dir(permit.audit_root)
         raise
 
+    def produce(streams, stage):
+        return _stage_scores(
+            streams,
+            mappings,
+            keys,
+            permit,
+            freeze,
+            references,
+            depths,
+            comparison,
+            policies,
+            intervals,
+            stage,
+        )
+
+    return _publish_run(permit, source, run_id, operator, policies, produce)
+
+
+def _publish_run(permit, source, run_id, operator, policies, produce):
+    """Journal an authenticated read and atomically promote its verified artifacts."""
+    log = permit.audit_root / f"{run_id}.jsonl"
+    destination = permit.output_root / run_id
     hashes = {}
     audit = {}
     with ExitStack() as cleanup:
@@ -846,19 +868,7 @@ def run_development(
 
         def consume(streams):
             nonlocal hashes, audit
-            hashes, audit = _stage_scores(
-                streams,
-                mappings,
-                keys,
-                permit,
-                freeze,
-                references,
-                depths,
-                comparison,
-                policies,
-                intervals,
-                stage,
-            )
+            hashes, audit = produce(streams, stage)
             _sync_dir(stage)
             identity = {
                 "run_id": run_id,

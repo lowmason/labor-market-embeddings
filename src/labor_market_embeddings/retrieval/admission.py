@@ -168,7 +168,13 @@ def authorize_read(
         raise ValueError("study freeze names a different scorer")
     role = _text(admission, "role")
     scopes, uses = _scope(admission, freeze, track, role)
-    pins, projection = _projection(admission, freeze, track)
+    return _make_permit(admission, freeze, track, reference_digest, role, scopes, uses, CONSUMER)
+
+
+def _make_permit(admission, freeze, track, reference_digest, role, scopes, uses, consumer):
+    """Construct the common byte-read contract after the study-specific authority checks."""
+    assignment_pin = metadata_digest(admission)
+    pins, projection = _projection(admission, freeze, track if consumer == CONSUMER else "stage5")
     verified_at = _text(admission, "verified_at")
     if datetime.fromisoformat(verified_at).utcoffset() is None:
         raise ValueError("verification time requires a time zone")
@@ -206,7 +212,7 @@ def authorize_read(
     ):
         raise ValueError("publication scope differs from the frozen use")
     return ReadPermit(
-        consumer=CONSUMER,
+        consumer=consumer,
         revision=_text(admission, "revision"),
         receipt=_text(admission, "receipt"),
         verified_by=_text(admission, "verified_by"),
