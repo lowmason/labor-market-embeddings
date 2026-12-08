@@ -114,9 +114,9 @@ def _checks(values, n):
     return all(values)
 
 
-def _sensitivity(pooled):
+def _sensitivity(pooled, names=("singleton", "high_breadth")):
     summaries = {}
-    for name in ("singleton", "high_breadth"):
+    for name in names:
         row = pooled["sensitivities"][name]
         summary = {
             key: _count(row[key])
@@ -345,6 +345,7 @@ def qualify(
     """Apply the frozen criteria. Only independently verified inputs carry authority."""
     provenance = {}
     findings = {}
+    pending = []
 
     def receipt(source, purpose):
         data, pin = _read(source, purpose)
@@ -359,6 +360,7 @@ def qualify(
             "reasons": list(reasons),
             "authorized_provenance": provenance,
             "findings": findings,
+            "unresolved": list(dict.fromkeys(pending)),
             "next_evidence": list(reasons) if status == "pending" else [],
         }
 
@@ -383,7 +385,6 @@ def qualify(
         reference = selected["reference"]
         data = conf.get("interval", {})
         # Each measurement remains evidence even if a different gate is unresolved.
-        pending = []
         failed = []
 
         def gate(label, measure):
@@ -444,20 +445,52 @@ def qualify(
         )
         gate("paired point advantage", lambda: _paired_point(data, reference) > 0)
         gate("paired half-width", lambda: full["half_width"] <= criteria.half_width)
+
+        # Publish each authorized diagnostic independently, even when a different
+        # measurement cannot be computed from the same receipt.
+        def record(destination, key, label, read):
+            try:
+                destination[key] = read()
+            except (TypeError, ValueError, KeyError):
+                pending.append(label)
+
+        record(
+            full,
+            "invalid_fraction",
+            "invalid draw frequency",
+            lambda: _invalid_fraction(data),
+        )
+        record(
+            full,
+            "point",
+            "paired point advantage",
+            lambda: _paired_point(data, reference),
+        )
+        record(
+            full,
+            "effective_eins",
+            "effective supporting EINs",
+            lambda: _number(
+                data["effective_supporting_clusters"], 0, _count(data["total_clusters"])
+            ),
+        )
+        record(findings, "lost_pairs", "lost pairs", lambda: _count(conf["lost_pairs"]))
+        findings["sensitivities"] = {}
+        for name in ("singleton", "high_breadth"):
+            record(
+                findings["sensitivities"],
+                name,
+                f"{name} sensitivity",
+                lambda name=name: _sensitivity(conf, (name,))[name],
+            )
+        if isinstance(conf.get("scope_limits"), str) and conf["scope_limits"].strip():
+            findings["scope_limits"] = conf["scope_limits"]
+        else:
+            pending.append("scope limits")
         if failed:
             return result("unsupported", *failed)
         if pending:
-            return result("pending", *pending)
-        if (
-            not isinstance(conf["scope_limits"], str)
-            or not conf["scope_limits"].strip()
-        ):
-            raise ValueError("missing sensitivity scope limits")
-        findings.update(
-            lost_pairs=_count(conf["lost_pairs"]),
-            sensitivities=_sensitivity(conf),
-            scope_limits=conf["scope_limits"],
-        )
+            return result("pending", *dict.fromkeys(pending))
         design = receipt(precision, "precision")
         if (
             design["confirmation_digest"]

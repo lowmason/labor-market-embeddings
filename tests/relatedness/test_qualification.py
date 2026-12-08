@@ -378,3 +378,35 @@ def test_overlapping_confirmation_never_uses_authenticated_precision():
     result = assess(frozen, conf, design, margin, path)
     assert result["disposition"] == "pending"
     assert "precision" not in result["authorized_provenance"]
+
+
+def test_failed_confirmation_preserves_permitted_findings():
+    frozen, conf, *rest = inputs()
+    conf["replicated"] = 0
+    result = assess(frozen, conf, *rest)
+    assert result["disposition"] == "unsupported"
+    findings = result["findings"]
+    assert findings["lost_pairs"] == conf["lost_pairs"]
+    assert set(findings["sensitivities"]) == {"singleton", "high_breadth"}
+    assert findings["scope_limits"] == conf["scope_limits"]
+    assert result["unresolved"] == []
+
+
+def test_all_invalid_receipt_reports_missing_gates_and_surviving_sensitivity():
+    frozen, conf, *rest = inputs()
+    conf["interval"].update(invalid_draws=1999, usable_draws=0)
+    del conf["interval"]["contrasts"]
+    del conf["sensitivities"]["singleton"]
+    del conf["scope_limits"]
+    result = assess(frozen, conf, *rest)
+    assert result["disposition"] == "unsupported"
+    assert "invalid draw frequency" in result["reasons"]
+    assert {
+        "paired half-width",
+        "paired point advantage",
+        "singleton sensitivity",
+        "scope limits",
+    } <= set(result["unresolved"])
+    assert result["findings"]["interval"]["invalid_fraction"] == 1
+    assert set(result["findings"]["sensitivities"]) == {"high_breadth"}
+    assert result["findings"]["lost_pairs"] == 1
