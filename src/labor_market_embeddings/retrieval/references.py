@@ -245,6 +245,7 @@ class ReferenceSet:
     _indices: tuple[_FieldIndex, ...]
     _encoder: Encoder
     _receipt: dict
+    manifest: CandidateManifest
 
     @property
     def receipt(self) -> dict:
@@ -371,4 +372,4 @@ def fit_references(
         "candidate_field_coverage": coverage,
         "candidate_truncation_by_field": truncation,
     }
-    return ReferenceSet(codes, tuple(indices), encoder, receipt)
+    return ReferenceSet(codes, tuple(indices), encoder, receipt, manifest)
