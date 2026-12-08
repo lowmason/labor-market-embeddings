@@ -297,3 +297,23 @@ def test_frozen_dense_control_is_measured_but_cannot_challenge(inputs, challenge
         assert result["evaluations"][control]["ineligible_reasons"] == []
     else:
         assert result["pending_reasons"] == ["no_eligible_challenger"]
+
+
+def test_adapted_arm_with_late_control_cannot_challenge(inputs):
+    adapted = "adapted_synthetic"
+    control = "frozen_dense_control"
+    rename = {"A": adapted, "late": control}
+    for old, new in rename.items():
+        inputs["arms"][new] = inputs["arms"].pop(old)
+        fit = inputs["calibrations"].pop(old)
+        inputs["calibrations"][new] = replace(fit, arms=(replace(fit.arms[0], arm=new),))
+    scores = inputs["development"]
+    names = pl.col("arm").replace(rename)
+    better = (pl.col("arm") == "A") & (pl.col("metric") == "end_to_end_display_hit")
+    aggregates = scores.aggregates.with_columns(
+        pl.when(better).then(.8).otherwise(pl.col("estimate")).alias("estimate"), names,
+    )
+    inputs["development"] = PanelScores(scores.case_metrics.with_columns(names), aggregates)
+    result = study.freeze_shortlist_study(**inputs)
+    assert result["challenger"] == "B"
+    assert result["evaluations"][adapted]["ineligible_reasons"] == ["missing_matched_frozen_control"]

@@ -283,7 +283,7 @@ def _scorer(monkeypatch, *, fail_calibration=False):
     )
 
 
-def _panel_records(records, public_inputs, purpose, study=None):
+def _panel_records(records, public_inputs, purpose, study=None, *, probability=1.0):
     from labor_market_embeddings.retrieval.shortlist_study import validate_study_groups
 
     admission, freeze = records
@@ -293,7 +293,7 @@ def _panel_records(records, public_inputs, purpose, study=None):
                 "case_id": f"{split}-{i}",
                 "cluster_id": f"{split}-{i}",
                 "split": split,
-                "inclusion_probability": 1.0,
+                "inclusion_probability": probability,
                 "design_method": "cluster",
             }
             for split in ("calibration", "estimation", "final")
@@ -443,6 +443,121 @@ def _panel_records(records, public_inputs, purpose, study=None):
     freeze.update(release=admission["release"], partition=admission["partition"])
     _bind(admission, freeze)
     return records
+
+
+@pytest.mark.parametrize("restricted_output", [None, "study.json", "scorecard.json"])
+def test_reference_mismatch_reports_measured_winner_without_using_reranker(
+    monkeypatch, filed_records, public_inputs, restricted_output
+):
+    admission, freeze = _panel_records(filed_records, public_inputs, "development")
+    refs, config = public_inputs
+    rank = refs.rank
+
+    def favor_another_reference(queries, **kwargs):
+        batch = rank(queries, **kwargs)
+        penalized = (pl.col("arm") == "bm25") & pl.col("case_id").str.starts_with("estimation")
+        first, sixth = refs.manifest.leaf_codes[0], refs.manifest.leaf_codes[5]
+        rows = batch.rankings.with_columns(
+            pl.when(penalized & (pl.col("rank") == 1))
+            .then(pl.lit(sixth))
+            .when(penalized & (pl.col("rank") == 6))
+            .then(pl.lit(first))
+            .otherwise(pl.col("code"))
+            .alias("code")
+        )
+        return RankBatch(rows, batch.query_status, batch.telemetry)
+
+    refs.rank = favor_another_reference
+    monkeypatch.setattr(runner, "load_pair_scorer", lambda *a, **kw: pytest.fail("loading mismatched scorer"))
+    if restricted_output:
+        freeze["output_policy"][restricted_output]["minimum_cell_size"] = 2
+    _bind(admission, freeze)
+    path = _run(public_inputs, filed_records)
+    assert json.loads(path.read_text()) == {"status": "suppressed"}
+    study = json.loads((path.parent / "study.json").read_text())
+    if restricted_output:
+        assert study == {"status": "suppressed"}
+        return
+    assert study["status"] == "pending"
+    assert study["pending_reasons"] == ["reference_mismatch"]
+    selection = study["reference_selection"]
+    assert selection["comparator"] == "char_trigram"
+    assert selection["arms"]["bm25"]["end_to_end_display_hit"] == 0.0
+    assert selection["arms"]["char_trigram"]["end_to_end_display_hit"] == 0.7
+
+    # A new authorized freeze can use the measured winner on the same development allocation.
+    freeze["reference_arm"] = selection["comparator"]
+    for name, arm in freeze["arms"].items():
+        pin = runner._arm_identity(config, freeze["reference_arm"], refs.digest, name)
+        freeze["model_receipts"][name]["scorer_digest"] = pin
+        freeze["scorer_authorities"][name]["scorer_digest"] = pin
+        arm.update(
+            scorer_digest=pin,
+            model_receipt_digest=metadata_digest(freeze["model_receipts"][name]),
+            authority_scope_digest=metadata_digest(freeze["scorer_authorities"][name]),
+        )
+    _bind(admission, freeze)
+    _scorer(monkeypatch)
+    rerun = _run(public_inputs, filed_records, run_id="dev-reassigned")
+    frozen = json.loads((rerun.parent / "study.json").read_text())
+    assert frozen["status"] == "frozen"
+    assert frozen["reference"] == selection["comparator"]
+    assert frozen["stage4_rule_digest"] == metadata_digest(selection)
+
+
+@pytest.mark.parametrize("failure", ["low_probability", "different_allocation"])
+def test_unsupported_precision_keeps_reference_selection_pending(
+    monkeypatch, filed_records, public_inputs, failure
+):
+    admission, freeze = _panel_records(filed_records, public_inputs, "development")
+    if failure == "low_probability":
+        freeze["precision"]["baseline"]["clear_probability"] = 0.70
+    else:
+        freeze["precision"]["group_pins_digest"] = "f" * 64
+    _bind(admission, freeze)
+    monkeypatch.setattr(runner, "load_pair_scorer", lambda *a, **kw: pytest.fail("unresolved precision"))
+    path = _run(public_inputs, filed_records)
+    study = json.loads((path.parent / "study.json").read_text())
+    assert study["status"] == "pending"
+    assert study["pending_reasons"] == ["unsupported_precision"]
+    selection = study["reference_selection"]
+    assert selection["status"] == "pending"
+    assert selection["comparator"] is None
+    assert selection["precision"]["supported"] is False
+    assert selection["arms"]["bm25"]["end_to_end_display_hit"] == 0.7
+
+
+def test_blank_calibration_publishes_all_referral_reference_evidence(
+    monkeypatch, filed_records, public_inputs
+):
+    _scorer(monkeypatch)
+    admission, freeze = _panel_records(filed_records, public_inputs, "development")
+    member = "adjudicated.parquet"
+    root = Path(admission["source_root"])
+    rows = pl.read_parquet(root / member).with_columns(
+        pl.when(pl.col("split") == "calibration")
+        .then(pl.lit(""))
+        .otherwise(pl.col("description"))
+        .alias("description")
+    )
+    rows.write_parquet(root / member)
+    admission["members"][member] = hashlib.sha256((root / member).read_bytes()).hexdigest()
+    inventory = json.dumps(admission["members"]).encode()
+    (root / "members.json").write_bytes(inventory)
+    admission["manifest_digest"] = hashlib.sha256(inventory).hexdigest()
+    _bind(admission, freeze)
+
+    path = _run(public_inputs, filed_records)
+    study = json.loads((path.parent / "study.json").read_text())
+    assert study["status"] == "pending"
+    assert study["pending_reasons"] == ["no_eligible_comparator"]
+    selection = study["reference_selection"]
+    assert selection["comparator"] is None
+    assert len(selection["arms"]) == 4
+    assert all(cell["referrals_per_100"] == 100. for cell in selection["arms"].values())
+    assert all(
+        cell["threshold"] is None for cell in selection["calibration"]["arms"].values()
+    )
 
 
 def _frozen(monkeypatch, filed_records, public_inputs):
@@ -708,7 +823,7 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
     from labor_market_embeddings.retrieval import shortlist_run
 
     _scorer(monkeypatch, fail_calibration=advance_to_final)
-    admission, freeze = _panel_records(filed_records, public_inputs, "development")
+    admission, freeze = _panel_records(filed_records, public_inputs, "development", probability=.5)
     refs, config = public_inputs
     refs.receipt["batch_size"] = 32
     name = "adapted_synthetic"
@@ -784,14 +899,32 @@ def test_adapted_arm_uses_its_admitted_checkpoint_and_own_dense_order(
     score = {row["arm"]: row["estimate"] for row in rows}
     assert score[name] == (0.7 if advance_to_final else 0) and score["frozen_dense_control"] == 0.7
     assert calls == [name, name]
+    study = json.loads((path.parent / "study.json").read_text())
+    paired = {
+        (row["arm"], row["comparator"]): row
+        for row in study["development_pairs"]
+        if row["metric"] == "end_to_end_display_hit"
+    }
+    assert set(paired) == {
+        ("cross_encoder", "original"),
+        ("listwise", "original"),
+        (name, "frozen_dense_control"),
+    }
+    adapted = paired[name, "frozen_dense_control"]
+    assert adapted["paired_count"] == 10
+    assert adapted["favorable_count"] == 0
+    assert adapted["unfavorable_count"] == (0 if advance_to_final else 7)
+    assert adapted["favorable_weight"] == 0.0
+    assert adapted["unfavorable_weight"] == (0.0 if advance_to_final else 14.0)
     if advance_to_final:
-        study = json.loads((path.parent / "study.json").read_text())
+        assert paired["cross_encoder", "original"]["unfavorable_count"] == 7
+        assert paired["cross_encoder", "original"]["unfavorable_weight"] == 14.0
         assert score["original"] == .7
         assert score["cross_encoder"] == 0.
         assert study["evaluations"]["cross_encoder"]["threshold"] is None
         assert study["challenger"] == name
         archive_pin = admission["members"][member]
-        _panel_records(filed_records, public_inputs, "final", study)
+        _panel_records(filed_records, public_inputs, "final", study, probability=.5)
         admission["members"][member] = archive_pin
         admission["projection"][member] = ["checkpoint"]
         inventory = json.dumps(admission["members"]).encode()

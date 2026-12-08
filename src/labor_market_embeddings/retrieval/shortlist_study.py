@@ -28,6 +28,8 @@ _PRECISION_FIELDS = _PRECISION_DIGESTS | {
 _SPLITS = {"calibration", "estimation", "final"}
 _TARGET = OperatingPoint(20, 5, 30., 3., .10)
 _REFERENCES = {"bm25", "char_trigram", "frozen_dense", "fusion"}
+_DENSE_CONTROL = "frozen_dense_control"
+_ADAPTED_ARMS = {"adapted_synthetic", "adapted_independent"}
 
 
 def _split(groups, name):
@@ -122,6 +124,27 @@ def _ready(arm, precision, cutoff):
                 "authority_verified_at", "model_verified_at")))
 
 
+def _development_pairs(scores, measured, groups, *, replicates, seed, weighting):
+    rows = []
+    comparisons = {
+        "original": {"cross_encoder", "listwise"},
+        _DENSE_CONTROL: _ADAPTED_ARMS,
+    }
+    for comparator, challengers in comparisons.items():
+        names = challengers & measured
+        if comparator not in measured or not names:
+            continue
+        cases = scores.case_metrics.filter(pl.col("arm").is_in(sorted(names | {comparator})))
+        intervals = paired_intervals(
+            PanelScores(cases, scores.aggregates), comparator=comparator,
+            cluster_by_case=groups, replicates=replicates, seed=seed,
+        )
+        rows.extend(intervals.filter(
+            (pl.col("group") == "all") & (pl.col("weighting") == weighting)
+        ).sort("arm", "metric").to_dicts())
+    return rows
+
+
 def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
                           calibrations: Mapping[str, Calibration], groups: pl.DataFrame,
                           arms: Mapping[str, dict], precision: dict, selection_cutoff: datetime,
@@ -194,15 +217,25 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
     if (evaluated.get("original") != receipt["arms"][rule.comparator]
             or reference_replay_digest(development, "original") != receipt.get("reference_replay_digest")):
         return {**unknown, "pending_reasons": ["reference_replay_mismatch"]}
+    if _DENSE_CONTROL not in evaluated:
+        for name in _ADAPTED_ARMS & evaluated.keys():
+            evaluated[name]["ineligible_reasons"].append("missing_matched_frozen_control")
+    development_results = {
+        "evaluations": evaluated,
+        "development_pairs": _development_pairs(
+            development, set(evaluated), estimate, replicates=evidence["estimation_design_replicates"],
+            seed=seed, weighting=primary_weighting,
+        ),
+    }
     eligible = [name for name, cell in evaluated.items()
-                if name not in ("original", "frozen_dense_control") and not cell["ineligible_reasons"]]
+                if name not in ("original", _DENSE_CONTROL) and not cell["ineligible_reasons"]]
     if not eligible:
-        return {**unknown, "pending_reasons": ["no_eligible_challenger"]}
+        return {**unknown, **development_results, "pending_reasons": ["no_eligible_challenger"]}
     winner = min(eligible, key=lambda name: (-evaluated[name][_PRIMARY_METRIC], name))
     result = {"status": "frozen", "pending_reasons": [], "reference": rule.comparator, "alias": "original",
               "challenger": winner, "group_pins": pins, "stage4_rule_digest": rule.digest,
               "precision": precision, "primary_weighting": primary_weighting, "interval": {**receipt["interval"], "bootstrap_draws": draws},
-              "selection_cutoff": cutoff.isoformat(), "evaluations": evaluated,
+              "selection_cutoff": cutoff.isoformat(), **development_results,
               "arm_pins": {name: {k: arms[name][k] for k in _ARM_FIELDS}
                            for name in ("original", winner)},
               "reference_digest": receipt["reference_digest"],
