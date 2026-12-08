@@ -292,10 +292,10 @@ def _require_reviewer(reviewer_id):
 
 def independent_replay(stop: source.Wave9Stop, run: Path, reviewer_id: str) -> dict:
     """Reproduce both isolated comparisons from the reviewer's cold verified stop."""
-    _require_reviewer(reviewer_id)
     run = _bound_run(stop, run)
 
     def replay():
+        _require_reviewer(reviewer_id)
         upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
         wire, exclusion = release.run_wave9_contributor_exclusion(
             stop.assembly / "candidates.jsonl",

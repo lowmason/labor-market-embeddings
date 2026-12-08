@@ -172,9 +172,6 @@ def test_independent_replay_records_fixed_hold_and_blocks_reopen(
 
     monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
     monkeypatch.setattr(release, "run_wave9_contributor_exclusion", failed)
-    with pytest.raises(ValueError, match="independent"):
-        scoped.independent_replay(stop, run, "live-operator")
-    assert not (run / "hold").exists()
     for _ in range(2):
         with pytest.raises(ValueError, match="^Wave 9 requalification held$"):
             scoped.independent_replay(stop, run, scoped.REPLAY_REVIEWER)
@@ -288,7 +285,9 @@ def test_qualifier_rejects_stale_fresh_comparison(scoped, qualified_stop, monkey
     (run / "qualification").rename(run / "prior-qualification")
 
     def compare(_, out):
-        evidence = json.loads((run / "prior-qualification/comparison.json").read_bytes())
+        evidence = json.loads(
+            (run / "prior-qualification/comparison.json").read_bytes()
+        )
         evidence["assembly_sha256"] = "a" * 64
         out.write_bytes(scoped._json(evidence))
 
@@ -319,3 +318,33 @@ def test_exclusion_requires_both_pins_and_published_bytes(
         (run / "exclusion/unexpected").touch()
     with pytest.raises(ValueError):
         scoped._check_exclusion(run, wire, receipt)
+
+
+def test_ineligible_replay_publishes_hold_before_comparison(
+    scoped, stop, tmp_path, monkeypatch
+):
+    stop.artifact_root = tmp_path
+    stop.assembly = tmp_path
+    run = tmp_path / scoped.source.RUN_NAME
+    run.mkdir()
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    monkeypatch.setattr(
+        release,
+        "run_wave9_contributor_exclusion",
+        lambda *a, **kw: pytest.fail("exclusion reached"),
+    )
+    for reviewer in ("live-operator", scoped.REPLAY_REVIEWER):
+        with pytest.raises(ValueError, match="^Wave 9 requalification held$"):
+            scoped.independent_replay(stop, run, reviewer)
+        assert (run / "hold/status.json").read_bytes() == scoped._json(
+            {"stage": "independent_replay", "decision": "hold"}
+        )
+
+
+def test_post_export_replay_cannot_create_hold(scoped, stop, tmp_path):
+    stop.artifact_root = tmp_path
+    run = tmp_path / scoped.source.RUN_NAME
+    (run / "wave10-initial").mkdir(parents=True)
+    with pytest.raises(ValueError, match="already exists"):
+        scoped.independent_replay(stop, run, "live-operator")
+    assert not (run / "hold").exists()
