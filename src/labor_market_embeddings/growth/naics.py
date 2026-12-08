@@ -105,8 +105,10 @@ def _ancestors(code: str, parents: dict[str, str | None]) -> tuple[str, str, str
     return tuple(reversed(lineage))
 
 
-def _read_structure(path: Path, vintage: int) -> pl.DataFrame:
-    sheet, locator = _sheet(path, 0, CENSUS_HEADER_ROW)
+def _read_structure(
+    path: Path, vintage: int, *, sheet_name: str | int = 0, content: bytes | None = None
+) -> pl.DataFrame:
+    sheet, locator = _sheet(path, sheet_name, CENSUS_HEADER_ROW, content=content)
     records = sheet.select("Change Indicator", f"{vintage} NAICS Code", f"{vintage} NAICS Title")
     parents = {}
     ancestors_by_level = {}

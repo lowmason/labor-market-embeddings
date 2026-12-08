@@ -4,6 +4,7 @@ import csv
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
+from typing import NamedTuple
 
 import fastexcel
 import polars as pl
@@ -19,6 +20,14 @@ _ALLOWED_ROLES = frozenset({"examples", "training"})
 _KNOWN_ROLES = _ALLOWED_ROLES | {"validation", "test"}
 _FIRST_DATA_ROW = 2
 _Reference = tuple[str, str, str, str]
+
+
+class _EligibleIndexRow(NamedTuple):
+    code: str
+    text: str
+    locator: str
+    entry_id: int
+    role: str
 
 
 def _verified_bytes(path: Path, source: str, expected_sha256: str) -> bytes:
@@ -96,7 +105,9 @@ def _read_roles(path: Path, pins: dict) -> dict[int, tuple[str, str]]:
     return mapped
 
 
-def _index_rows(path: Path, pins: dict, roles_path: Path, role_pins: dict, detailed: set[str]) -> list[_Reference]:
+def _authenticated_index_rows(
+    path: Path, pins: dict, roles_path: Path, role_pins: dict, detailed: set[str]
+) -> list[_EligibleIndexRow]:
     sheet, locator = _read_workbook(path, "index_2022", pins)
     entries = {
         entry_id: _clean(code)
@@ -118,7 +129,10 @@ def _index_rows(path: Path, pins: dict, roles_path: Path, role_pins: dict, detai
 
     phrases = sheet["INDEX ITEM DESCRIPTION"]
     return [
-        (code, "index", _clean(phrases[entry_id]), f"{locator}!{entry_id + _FIRST_DATA_ROW}")
+        _EligibleIndexRow(
+            code, _clean(phrases[entry_id]), f"{locator}!{entry_id + _FIRST_DATA_ROW}",
+            entry_id, roles[entry_id][1],
+        )
         for entry_id, code in entries.items()
         if roles[entry_id][1] in _ALLOWED_ROLES
     ]
@@ -128,5 +142,8 @@ def load_eligible_inputs(descriptions: Path, index: Path, roles: Path, config: d
     """Load titles, definition chunks, and examples- or training-role index references."""
     sources = config["sources"]
     definition_rows, detailed = _description_rows(descriptions, sources["descriptions_2022"])
-    index_rows = _index_rows(index, sources["index_2022"], roles, sources["index_roles"], detailed)
-    return pl.DataFrame([*definition_rows, *index_rows], schema=_REFERENCE_SCHEMA, orient="row")
+    index_rows = _authenticated_index_rows(
+        index, sources["index_2022"], roles, sources["index_roles"], detailed,
+    )
+    definition_rows.extend((row.code, "index", row.text, row.locator) for row in index_rows)
+    return pl.DataFrame(definition_rows, schema=_REFERENCE_SCHEMA, orient="row")

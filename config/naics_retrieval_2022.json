@@ -1,0 +1,37 @@
+{
+  "sources": {
+    "structure_2022": {
+      "sha256": "217c9e0d4d74e7517bc288f5f308b73aa0de5ee787976a6dd222412be28ada22",
+      "sheet": "2022 NAICS Structure",
+      "header_row": 2,
+      "leaf_count": 1012
+    },
+    "descriptions_2022": {
+      "sha256": "6222c4d87dcf984970e0ff8a49862ed54b546b089d03956be3f285900cd3d66c",
+      "sheet": "2022_NAICS_Descriptions",
+      "header_row": 0,
+      "code_count": 1012
+    },
+    "index_2022": {
+      "sha256": "6506b37b9546dd9cec1f8b79e0b38b68e547a5cce5fd6f8332d35024dbd6cd63",
+      "sheet": "2022NAICS",
+      "header_row": 0,
+      "entry_count": 20373,
+      "code_count": 1010,
+      "eligible_count": 13318,
+      "reserved_count": 7055
+    },
+    "index_roles": {
+      "sha256": "05099381db725244b54ee263222933568f82fd5b212064697e8c7b2cfa6e8a3a",
+      "revision": "2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9",
+      "path": "conf/data/index_roles.csv",
+      "entry_id_origin": 0,
+      "counts": {
+        "examples": 6118,
+        "training": 7200,
+        "validation": 4042,
+        "test": 3013
+      }
+    }
+  }
+}
