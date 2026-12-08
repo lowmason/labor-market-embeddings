@@ -575,3 +575,11 @@ def test_primary_support_matches_seeded_scorecard_draws(strata, expected_defined
         assert rule.comparator is None and "undefined_primary_replicate_denominator" in rule.pending_reasons
     else:
         assert rule.status == "frozen" and rule.comparator == "bm25"
+
+
+@pytest.mark.parametrize("arm,observed", [("", []), ("unexpected", ["bm25"]), ("bm25", ARMS)])
+def test_explicit_calibration_arm_requires_matching_single_arm_batch(arm, observed):
+    batch = ranks("cal", [.5] if observed else [None])
+    batch = RankBatch(batch.rankings.filter(pl.col("arm").is_in(observed)), batch.query_status, {})
+    with pytest.raises(ValueError, match="arm"):
+        calibrate_actions(batch, groups(batch, "cal"), TARGET, arm=arm)

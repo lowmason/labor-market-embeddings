@@ -100,6 +100,7 @@ class ReadPermit:
     admission_digest: str
     reference_digest: str
     freeze_digest: str
+    sole_run_id: str | None = None
 
 
 def _scope(
@@ -168,7 +169,13 @@ def authorize_read(
         raise ValueError("study freeze names a different scorer")
     role = _text(admission, "role")
     scopes, uses = _scope(admission, freeze, track, role)
-    pins, projection = _projection(admission, freeze, track)
+    return _make_permit(admission, freeze, track, reference_digest, role, scopes, uses, CONSUMER)
+
+
+def _make_permit(admission, freeze, track, reference_digest, role, scopes, uses, consumer):
+    """Construct the common byte-read contract after the study-specific authority checks."""
+    assignment_pin = metadata_digest(admission)
+    pins, projection = _projection(admission, freeze, track if consumer == CONSUMER else "stage5")
     verified_at = _text(admission, "verified_at")
     if datetime.fromisoformat(verified_at).utcoffset() is None:
         raise ValueError("verification time requires a time zone")
@@ -206,7 +213,7 @@ def authorize_read(
     ):
         raise ValueError("publication scope differs from the frozen use")
     return ReadPermit(
-        consumer=CONSUMER,
+        consumer=consumer,
         revision=_text(admission, "revision"),
         receipt=_text(admission, "receipt"),
         verified_by=_text(admission, "verified_by"),
@@ -276,6 +283,8 @@ def run_admitted_read(
     ):
         raise ValueError("source and audit destinations must match the admission")
     _filename(run_id)
+    if permit.sole_run_id is not None and run_id != permit.sole_run_id:
+        raise ValueError("Sealed assignment names a different single-use run identifier")
     if not isinstance(operator, str) or not operator.strip():
         raise ValueError("missing operator")
     log_path = permit.audit_root / f"{run_id}.jsonl"

@@ -3,7 +3,7 @@
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -92,6 +92,19 @@ class CandidateManifest:
     @property
     def leaf_codes(self) -> tuple[str, ...]:
         return tuple(self.nodes.filter(pl.col("level") == 6)["code"].sort())
+
+    def content_digest(self) -> str:
+        """Compute the canonical Stage 4 pin from the manifest's current content."""
+        return sha256(_canonical_json({
+            "vintage": _VINTAGE,
+            "sources": self.source_pins,
+            "nodes": self.nodes.to_dicts(),
+            "fields": self.fields.to_dicts(),
+            "exclusions": self.exclusions.to_dicts(),
+            "index_counts": self.index_counts,
+            "compound_exclusion_count": self.compound_exclusion_count,
+            "exclusion_sections_without_payload": self.exclusion_sections_without_payload,
+        })).hexdigest()
 
 
 def _load_structure(path: Path, pins: dict) -> pl.DataFrame:
@@ -309,19 +322,10 @@ def load_candidates(
         "code", pl.col("field").replace_strict(_FIELD_ORDER), maintain_order=True,
     )
     exclusions = pl.DataFrame(exclusion_rows, schema=_EXCLUSION_SCHEMA, orient="row")
-    digest = sha256(_canonical_json({
-        "vintage": _VINTAGE,
-        "sources": source_pins,
-        "nodes": nodes.to_dicts(),
-        "fields": fields.to_dicts(),
-        "exclusions": exclusions.to_dicts(),
-        "index_counts": index_counts,
-        "compound_exclusion_count": compound,
-        "exclusion_sections_without_payload": empty_sections,
-    })).hexdigest()
-    return CandidateManifest(
-        nodes, fields, exclusions, digest, source_pins, index_counts, compound, empty_sections,
+    manifest = CandidateManifest(
+        nodes, fields, exclusions, "", source_pins, index_counts, compound, empty_sections,
     )
+    return replace(manifest, digest=manifest.content_digest())
 
 
 def write_candidate_manifest(manifest: CandidateManifest, out: Path) -> Path:

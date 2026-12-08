@@ -161,7 +161,7 @@ def _calibrate_arm(arm, margins, weights, forced_weight, total_weight, target):
     gaps = sorted(by_gap)
     # Zero displays all scorable cases. None is the all-referral endpoint.
     referred = forced_weight
-    options = [(0., referred)]
+    options = [(0. if gaps else None, referred)]
     for index, gap in enumerate(gaps):
         referred += by_gap[gap]
         threshold = gaps[index + 1] if index + 1 < len(gaps) else None
@@ -173,11 +173,13 @@ def _calibrate_arm(arm, margins, weights, forced_weight, total_weight, target):
 
 
 def calibrate_actions(ranked: RankBatch, calibration: pl.DataFrame, target: OperatingPoint, *,
-                      weighting: str | None = None) -> Calibration:
+                      weighting: str | None = None, arm: str | None = None,
+                      expected_arms: tuple[str, ...] | None = None) -> Calibration:
     """Fit the nearest achievable weighted workload on authorized calibration groups.
 
     Calibration keeps tied score gaps together and prefers more referrals on equal
     distances from the target. Weights must be the caller's frozen analysis weights.
+    Explicitly named arms receive all-referral thresholds if no case is scorable.
     """
     if issues := _operating_point_issues(target):
         raise ValueError(f"Invalid operating point: {', '.join(issues)}")
@@ -187,6 +189,16 @@ def calibrate_actions(ranked: RankBatch, calibration: pl.DataFrame, target: Oper
     cases, margins, arms = _rank_margins(ranked)
     if {case for case, _ in groups} != cases or "weight" not in calibration:
         raise ValueError("Calibration rows and weights must cover exactly the ranked batch")
+    if arm is not None:
+        if not _key(arm) or (arms and arms != (arm,)):
+            raise ValueError("Explicit calibration arm must match a single ranked arm")
+        arms = (arm,)
+    if expected_arms is not None:
+        if (arm is not None or not expected_arms or any(not _key(name) for name in expected_arms)
+                or len(set(expected_arms)) != len(expected_arms)
+                or (arms and set(arms) != set(expected_arms))):
+            raise ValueError("Expected calibration arms must match the ranked arms")
+        arms = tuple(sorted(expected_arms))
     if not arms:
         raise ValueError("Calibration needs scorable cases to identify the reference arms")
     weights = {}
@@ -373,12 +385,22 @@ def _receipt_digest(value: str | None) -> str | None:
     return value if isinstance(value, str) and _SHA256.fullmatch(value) else None
 
 
+def reference_replay_digest(scores: PanelScores, arm: str) -> str:
+    """Pin the selected arm's adjudicated primary outcomes and actions case by case."""
+    columns = ["case_id", _PRIMARY_METRIC, *_GUARDRAILS]
+    frame = scores.case_metrics.filter(
+        (pl.col("track") == "adjudicated") & (pl.col("arm") == arm)
+    ).select(columns).sort("case_id")
+    return metadata_digest({"columns": columns, "rows": frame.rows()})
+
+
 def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | None,
                       supported_precision: bool, reference_digest: str, calibration: Calibration | None,
                       estimate_groups: pl.DataFrame, primary_weighting: str,
                       precision_basis_digest: str | None = None,
                       candidate_selection_digest: str | None = None,
-                      bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED) -> ComparisonRule:
+                      bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+                      pin_reference_replay: bool = False) -> ComparisonRule:
     """Freeze the selected comparator and guardrails, or record the exact gaps.
 
     The reference pin binds the caller's scorer receipt, which includes its candidate
@@ -457,6 +479,8 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         },
         **split, "arms": arm_scores,
     }
+    if pin_reference_replay and comparator:
+        receipt["reference_replay_digest"] = reference_replay_digest(scores, comparator)
     return ComparisonRule(status, operating_point, comparator, tuple(reasons),
                           json.dumps(receipt, sort_keys=True, allow_nan=False))
 

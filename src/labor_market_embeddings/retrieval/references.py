@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from importlib.metadata import version
 from time import perf_counter
@@ -189,18 +190,11 @@ class _FieldIndex:
         )
         return cls(bm25, vectorizer, csr_array(vectorizer.fit_transform(lexical)), dense)
 
-    def score(
-        self, queries: list[str], query_words: list[list[str]], query_vectors: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        bm25 = self.bm25.score(query_words)
+    def score_trigrams(self, queries):
         if self.trigram_vectorizer is None:
-            trigram = np.zeros_like(bm25)
-        else:
-            vectors = self.trigram_vectorizer.transform(queries)
-            trigram = (vectors @ self.trigram_documents.T).toarray()
-        # Accumulate each cosine in a fixed order across query batch boundaries.
-        dense = np.einsum("qd,cd->qc", query_vectors, self.dense)
-        return bm25, trigram, dense
+            return np.zeros((len(queries), self.dense.shape[0]))
+        vectors = self.trigram_vectorizer.transform(queries)
+        return (vectors @ self.trigram_documents.T).toarray()
 
 
 def _field_documents(manifest: CandidateManifest, codes: tuple[str, ...]) -> dict[str, list[str]]:
@@ -255,24 +249,35 @@ class ReferenceSet:
     def digest(self) -> str:
         return sha256(json.dumps(self._receipt, sort_keys=True).encode()).hexdigest()
 
-    def _rank_batch(self, cases: list[str], descriptions: list[str]) -> tuple[list[pl.DataFrame], int]:
-        query_vectors, truncated = _dense_vectors(descriptions, self._encoder)
-        lexical = [description.casefold() for description in descriptions]
-        tokens = [_words(description) for description in lexical]
-        scores = np.zeros((len(_COMPONENT_ARMS), len(cases), len(self._codes)))
+    def _rank_batch(self, cases, descriptions, *, arms):
+        components = _COMPONENT_ARMS if "fusion" in arms else arms
+        truncated = 0
+        if "frozen_dense" in components:
+            query_vectors, truncated = _dense_vectors(descriptions, self._encoder)
+        if "bm25" in components or "char_trigram" in components:
+            lexical = [description.casefold() for description in descriptions]
+        if "bm25" in components:
+            tokens = [_words(description) for description in lexical]
+        scores = {name: np.zeros((len(cases), len(self._codes))) for name in components}
         for index in self._indices:
-            scores += index.score(lexical, tokens, query_vectors)
-        scores /= len(_FIELDS)
-
-        orders = [_ordered(score) for score in scores]
-        fusion = _fusion_scores(orders)
+            if "bm25" in scores:
+                scores["bm25"] += index.bm25.score(tokens)
+            if "char_trigram" in scores:
+                scores["char_trigram"] += index.score_trigrams(lexical)
+            if "frozen_dense" in scores:
+                scores["frozen_dense"] += np.einsum("qd,cd->qc", query_vectors, index.dense)
+        for score in scores.values():
+            score /= len(_FIELDS)
+        orders = {name: _ordered(score) for name, score in scores.items()}
+        if "fusion" in arms:
+            scores["fusion"] = _fusion_scores([orders[name] for name in _COMPONENT_ARMS])
+            orders["fusion"] = _ordered(scores["fusion"])
         codes = np.asarray(self._codes)
         repeated_cases = np.repeat(cases, len(codes))
         ranks = np.tile(np.arange(1, len(codes) + 1), len(cases))
         rankings = []
-        for arm, score, order in zip(
-            (*_COMPONENT_ARMS, "fusion"), (*scores, fusion), (*orders, _ordered(fusion)), strict=True,
-        ):
+        for arm in arms:
+            score, order = scores[arm], orders[arm]
             rankings.append(pl.DataFrame({
                 "case_id": repeated_cases,
                 "arm": arm,
@@ -282,55 +287,61 @@ class ReferenceSet:
             }, schema=_RANK_SCHEMA))
         return rankings, truncated
 
-    def rank(self, queries: pl.DataFrame) -> RankBatch:
+    def rank(self, queries: pl.DataFrame, *, arms=(*_COMPONENT_ARMS, "fusion")) -> RankBatch:
         """Rank each leaf for scorable rows and return status for every input case."""
-        start = perf_counter()
-        for column in ("case_id", "description"):
-            if queries.schema.get(column) not in (pl.String, pl.Null):
-                raise ValueError(f"queries must include a String {column} column")
-        case_keys = queries["case_id"]
-        if case_keys.null_count() or case_keys.n_unique() != queries.height:
-            raise ValueError("queries case_id values must be unique and nonnull")
+        arms = tuple(arms)
+        if not arms or not set(arms) <= {*_COMPONENT_ARMS, "fusion"} or len(set(arms)) != len(arms):
+            raise ValueError("Expected distinct supported reference arms")
+        return _rank_queries(queries, partial(self._rank_batch, arms=arms), self._receipt["batch_size"], self._receipt["device"])
 
-        cases = []
-        descriptions = []
-        statuses = []
-        for case, description in queries.select("case_id", "description").iter_rows():
-            normalized = _normalize(description)
-            statuses.append((case, "ranked" if normalized else "unscorable"))
-            if normalized:
-                cases.append(case)
-                descriptions.append(normalized)
 
-        batch_size = self._receipt["batch_size"]
-        rankings = []
-        truncated = 0
-        batch_elapsed = 0.0
-        query_latency_total = 0.0
-        batches = 0
-        for offset in range(0, len(cases), batch_size):
-            batch_start = perf_counter()
-            stop = min(offset + batch_size, len(cases))
-            batch, count = self._rank_batch(cases[offset:stop], descriptions[offset:stop])
-            rankings.extend(batch)
-            truncated += count
-            duration = perf_counter() - batch_start
-            batch_elapsed += duration
-            query_latency_total += duration * (stop - offset)
-            batches += 1
+def _rank_queries(queries, rank_batch, batch_size, device):
+    start = perf_counter()
+    for column in ("case_id", "description"):
+        if queries.schema.get(column) not in (pl.String, pl.Null):
+            raise ValueError(f"queries must include a String {column} column")
+    case_keys = queries["case_id"]
+    if case_keys.null_count() or case_keys.n_unique() != queries.height:
+        raise ValueError("queries case_id values must be unique and nonnull")
 
-        ranked = pl.concat(rankings) if rankings else pl.DataFrame(schema=_RANK_SCHEMA)
-        status = pl.DataFrame(statuses, orient="row", schema=_STATUS_SCHEMA)
-        telemetry = {
-            "device": self._receipt["device"],
-            "hardware": {"machine": platform.machine(), "processor": platform.processor()},
-            "batch_size": batch_size,
-            "elapsed_seconds": perf_counter() - start,
-            "mean_batch_latency_seconds": batch_elapsed / batches if batches else None,
-            "mean_query_latency_seconds": query_latency_total / len(cases) if cases else None,
-            "query_truncation_count": truncated,
-        }
-        return RankBatch(ranked, status, telemetry)
+    cases = []
+    descriptions = []
+    statuses = []
+    for case, description in queries.select("case_id", "description").iter_rows():
+        normalized = _normalize(description)
+        statuses.append((case, "ranked" if normalized else "unscorable"))
+        if normalized:
+            cases.append(case)
+            descriptions.append(normalized)
+
+    rankings = []
+    truncated = 0
+    batch_elapsed = 0.0
+    query_latency_total = 0.0
+    batches = 0
+    for offset in range(0, len(cases), batch_size):
+        batch_start = perf_counter()
+        stop = min(offset + batch_size, len(cases))
+        batch, count = rank_batch(cases[offset:stop], descriptions[offset:stop])
+        rankings.extend(batch)
+        truncated += count
+        duration = perf_counter() - batch_start
+        batch_elapsed += duration
+        query_latency_total += duration * (stop - offset)
+        batches += 1
+
+    ranked = pl.concat(rankings) if rankings else pl.DataFrame(schema=_RANK_SCHEMA)
+    status = pl.DataFrame(statuses, orient="row", schema=_STATUS_SCHEMA)
+    telemetry = {
+        "device": device,
+        "hardware": {"machine": platform.machine(), "processor": platform.processor()},
+        "batch_size": batch_size,
+        "elapsed_seconds": perf_counter() - start,
+        "mean_batch_latency_seconds": batch_elapsed / batches if batches else None,
+        "mean_query_latency_seconds": query_latency_total / len(cases) if cases else None,
+        "query_truncation_count": truncated,
+    }
+    return RankBatch(ranked, status, telemetry)
 
 
 def fit_references(
@@ -373,3 +384,26 @@ def fit_references(
         "candidate_truncation_by_field": truncation,
     }
     return ReferenceSet(codes, tuple(indices), encoder, receipt, manifest)
+
+
+def rank_dense_arm(queries: pl.DataFrame, manifest: CandidateManifest, *, encoder: Encoder,
+                   arm: str, batch_size: int) -> RankBatch:
+    """Score the official leaves using the Stage 4 field and tie rules."""
+    batch_size = _batch_size({"scorer": {"batch_size": batch_size}})
+    codes = np.asarray(manifest.leaf_codes)
+    if manifest.content_digest() != manifest.digest or not len(codes) or len(set(codes)) != len(codes):
+        raise ValueError("Invalid dense candidate manifest")
+    matrices = [_dense_field(documents, encoder, batch_size)[0]
+                for documents in _field_documents(manifest, manifest.leaf_codes).values()]
+
+    def score(cases, descriptions):
+        vectors, truncated = _dense_vectors(descriptions, encoder)
+        scores = sum(np.einsum("qd,cd->qc", vectors, matrix) for matrix in matrices) / len(_FIELDS)
+        order = _ordered(scores)
+        return [pl.DataFrame({
+            "case_id": np.repeat(cases, len(codes)), "arm": arm,
+            "code": codes[order].ravel(), "rank": np.tile(np.arange(1, len(codes) + 1), len(cases)),
+            "score": np.take_along_axis(scores, order, axis=1).ravel(),
+        }, schema=_RANK_SCHEMA)], truncated
+
+    return _rank_queries(queries, score, batch_size, getattr(encoder, "device", "injected"))
