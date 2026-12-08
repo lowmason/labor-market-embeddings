@@ -56,6 +56,20 @@ _DESTINATION_CODE = re.compile(
     re.IGNORECASE,
 )
 _PARENTHETICAL_CODE = re.compile(rf"\(({_CODE})\)\s*[.;]?$")
+_DESTINATION_SEPARATOR = re.compile(
+    r"[,;]\s*(?:(?:and/or|and|or)\s+)?|\s+(?:and/or|and|or)\s+", re.IGNORECASE,
+)
+_TITLE_SCOPE = re.compile(
+    r"^(?:the\s+)?(U\.S\.\s+Industry|Industry Group|Industry|Subsector|Sector)\s+",
+    re.IGNORECASE,
+)
+_SCOPE_LEVELS = {
+    "sector": {2},
+    "subsector": {3},
+    "industry group": {4},
+    "industry": {5, 6},
+    "u.s. industry": {6},
+}
 _FieldRow = tuple[str, str, str, str, int | None, str | None]
 _ExclusionRow = tuple[str, str | None, str, str, str]
 
@@ -89,27 +103,70 @@ def _load_structure(path: Path, pins: dict) -> pl.DataFrame:
     return nodes
 
 
+def _named_destination_codes(
+    literal: str, levels: dict[str, int], titles: dict[str, set[str]],
+) -> set[str]:
+    name = _clean(literal).rstrip(".;").casefold()
+    if name in titles:
+        return titles[name]
+    if scope := _TITLE_SCOPE.match(name):
+        allowed = _SCOPE_LEVELS[scope[1]]
+        return {code for code in titles.get(name[scope.end():], ()) if levels[code] in allowed}
+    return set()
+
+
+def _complete_destination_codes(
+    literal: str, levels: dict[str, int], titles: dict[str, set[str]],
+) -> set[str]:
+    literal = literal.strip()
+    named = _named_destination_codes(literal, levels, titles)
+    if named:
+        return named
+    if leading := _DESTINATION_CODE.match(literal):
+        code = leading[1]
+        title = literal[leading.end():].lstrip(" ).,:;-–—")
+        if code in levels and (not title or code in _named_destination_codes(title, levels, titles)):
+            return {code}
+    if trailing := _PARENTHETICAL_CODE.search(literal):
+        code = trailing[1]
+        if code in _named_destination_codes(literal[:trailing.start()], levels, titles):
+            return {code}
+    return set()
+
+
 def _exclusion_destination(
-    text: str, official_codes: set[str], titles: dict[str, set[str]],
+    text: str, levels: dict[str, int], titles: dict[str, set[str]],
 ) -> tuple[str | None, str, bool]:
     cue = _DESTINATION_START.search(text)
     literal = text[cue.end():].strip() if cue else text
+    # A complete official title can contain a conjunction or comma.
+    complete = _complete_destination_codes(literal, levels, titles)
+    if complete:
+        return next(iter(complete)) if len(complete) == 1 else None, literal, False
     if len(_CODE_TOKEN.findall(literal)) > 1:
         return None, literal, True
-    explicit_code = _DESTINATION_CODE.match(literal) or _PARENTHETICAL_CODE.search(literal)
-    if explicit_code is not None:
-        code = explicit_code[1]
-        return code if code in official_codes else None, literal, False
 
-    named_codes = titles.get(_clean(literal.rstrip(".;")).casefold(), set())
-    return next(iter(named_codes)) if len(named_codes) == 1 else None, literal, False
+    starts = [0]
+    for separator in _DESTINATION_SEPARATOR.finditer(literal):
+        if any(
+            _complete_destination_codes(literal[start:separator.start()], levels, titles)
+            for start in starts
+        ):
+            starts.append(separator.end())
+    if any(_complete_destination_codes(literal[start:], levels, titles) for start in starts[1:]):
+        return None, literal, True
+
+    explicit_code = _DESTINATION_CODE.match(literal) or _PARENTHETICAL_CODE.search(literal)
+    if explicit_code is not None and explicit_code[1] in levels:
+        return explicit_code[1], literal, False
+    return None, literal, False
 
 
 def _description_fields(
     path: Path, pins: dict, nodes: pl.DataFrame, leaves: set[str],
 ) -> tuple[list[_FieldRow], list[_ExclusionRow], int, int]:
     sheet, locator = _read_workbook(path, "descriptions_2022", pins)
-    official_codes = set(nodes["code"])
+    levels = dict(nodes.select("code", "level").iter_rows())
     titles_by_name = defaultdict(set)
     for code, title in nodes.select("code", "title").iter_rows():
         titles_by_name[title.casefold()].add(code)
@@ -156,7 +213,7 @@ def _description_fields(
                 fields.append((active_code, "example", _clean(line), location, None, None))
             elif section == "exclusion" and not _EXCLUSION_LEAD_IN.fullmatch(line):
                 destination, literal, has_multiple = _exclusion_destination(
-                    line, official_codes, titles_by_name,
+                    line, levels, titles_by_name,
                 )
                 exclusions.append((active_code, destination, literal, line, location))
                 compound += int(has_multiple)

@@ -8,6 +8,7 @@ from zipfile import ZipFile
 import polars as pl
 import pytest
 
+from labor_market_embeddings.retrieval import candidates
 from labor_market_embeddings.retrieval.candidates import load_candidates, write_candidate_manifest
 
 
@@ -48,12 +49,12 @@ def _workbook(path: Path, sheet: str, rows: list[tuple[str, ...]]) -> None:
         )
 
 
-def _roles(path: Path, *, code: str = "111110") -> None:
+def _roles(path: Path, *, code: str = "111110", allowed_role: str = "examples") -> None:
     with path.open("w", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(("entry_id", "code", "role"))
         writer.writerows([
-            (1, code, "examples"),
+            (1, code, allowed_role),
             (2, "111110", "validation"),
             (3, "111110", "test"),
         ])
@@ -221,4 +222,63 @@ def test_named_references_can_point_to_an_official_hierarchy_node(sources):
     assert manifest.exclusions.select("source_code", "destination_code", "destination_literal").rows() == [
         ("111110", "1111", "Oilseed and Grain Farming (1111)."),
         ("111110", "111", "Crop Production."),
+    ]
+
+
+def test_compound_exclusions_preserve_named_and_coded_destinations(sources, tmp_path):
+    _, descriptions, _, _, config = sources
+    _workbook(descriptions, "Descriptions", [
+        ("Code", "Title", "Description"),
+        (
+            "111110", "Soybean Farming",
+            "Growing soybeans.\n"
+            "Cross-References. Combined operations--see Crop Production and"
+            " Oilseed and Grain Farming (1111).\n"
+            "Grouped operations--see Crop Production and Oilseed and Grain Farming.\n"
+            "Grain farms--see Oilseed and Grain Farming.\n"
+            "All crop producers--see Subsector Crop Production.",
+        ),
+        ("111120", "Oilseed Farming", "Growing fibrous oilseeds."),
+    ])
+    config["sources"]["descriptions_2022"]["sha256"] = _digest(descriptions)
+
+    manifest = load_candidates(*sources)
+
+    assert manifest.exclusions.select("destination_code", "destination_literal").rows() == [
+        (None, "Crop Production and Oilseed and Grain Farming (1111)."),
+        (None, "Crop Production and Oilseed and Grain Farming."),
+        ("1111", "Oilseed and Grain Farming."),
+        ("111", "Subsector Crop Production."),
+    ]
+    receipt = json.loads(write_candidate_manifest(manifest, tmp_path / "receipt").read_text())
+    assert receipt["exclusion_counts"] == {
+        "resolved": 2, "unresolved": 0, "compound": 2, "sections_without_payload": 0,
+    }
+
+
+def test_structure_parses_the_verified_bytes_after_path_replacement(sources, monkeypatch):
+    verify = candidates._verified_bytes
+
+    def replace_after_verifying(path, source, expected_digest):
+        content = verify(path, source, expected_digest)
+        if source == "structure_2022":
+            path.write_bytes(b"replacement bytes that did not pass the pin")
+        return content
+
+    monkeypatch.setattr(candidates, "_verified_bytes", replace_after_verifying)
+
+    assert load_candidates(*sources).leaf_codes == ("111110", "111120")
+
+
+def test_training_role_remains_eligible(sources):
+    _, _, _, roles, config = sources
+    _roles(roles, allowed_role="training")
+    config["sources"]["index_roles"] = {
+        "sha256": _digest(roles), "counts": {"training": 1, "validation": 1, "test": 1},
+    }
+
+    manifest = load_candidates(*sources)
+
+    assert manifest.fields.filter(pl.col("field") == "index").rows() == [
+        ("111110", "index", "Soybean farms", "index.xlsx:Index!3", 1, "training"),
     ]
