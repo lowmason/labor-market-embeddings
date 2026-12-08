@@ -427,7 +427,9 @@ SCOPE_INPUTS = "scope-inputs"
 TARGET_REQUESTS = "target-requests"
 TARGET_RESPONSE = "target-response"
 TARGET_RESPONSE_COMMITMENT = "target-response-commitment"
+TARGET_REVIEW_COMMITMENT = "target-review-commitment"
 TARGET_REVIEW = "target-reviews"
+TARGET_REVIEW_HOLD = "target-review-hold"
 TARGET_EVIDENCE_HOLD = "target-evidence-hold"
 TARGET_RESPONSE_HOLD = "target-response-hold"
 TARGET_QUALIFICATION = "target-qualification"
@@ -437,7 +439,9 @@ TARGET_DESCENDANTS = (
     TARGET_SCREEN,
     "target-primary",
     "target-secondary",
+    TARGET_REVIEW_COMMITMENT,
     TARGET_REVIEW,
+    TARGET_REVIEW_HOLD,
     TARGET_EVIDENCE_HOLD,
     TARGET_RESPONSE_HOLD,
     TARGET_QUALIFICATION,
@@ -637,12 +641,17 @@ def _target_rows(stop):
     return stop.corpus.filter(pl.col("code") == TARGET_CODE).sort("slot").to_dicts()
 
 
-def _held_contributors(stop, retained):
+def _held_contributors(stop):
     identities = {
         review._identity(value) for value in getattr(stop.ledger, "_passed", ())
     }
-    for row in retained:
-        settings = json.loads(row["generation_config"])
+    configurations = stop.attempts.filter(pl.col("code") == TARGET_CODE)[
+        "generation_config"
+    ].drop_nulls()
+    for raw in configurations.unique():
+        if not _has_text(raw):
+            continue
+        settings = json.loads(raw)
         identities.update(
             review._identity(settings[key])
             for key in ("worker_id", "designer_id", "generator_id", "agent_id")
@@ -664,7 +673,7 @@ def _scope_crosswalk(stop, source, audit):
         review._identity(source["reviewer_id"]),
         review._identity(audit["auditor_id"]),
     }
-    if len(signers) != 2 or signers & _held_contributors(stop, retained):
+    if len(signers) != 2 or signers & _held_contributors(stop):
         raise ValueError("Independent source and activity signers are required")
     if (
         not isinstance(audit["rows"], list)
@@ -869,9 +878,7 @@ def _target_design(stop, root, decision):
         review._identity(decision.activity_audit["auditor_id"]),
     }
     participants = contributors | set(roles.values())
-    if len(participants) != 8 or participants & _held_contributors(
-        stop, _target_rows(stop)
-    ):
+    if len(participants) != 8 or participants & _held_contributors(stop):
         raise ValueError(
             "Independent replacement design, review and generation identities are required"
         )
@@ -938,6 +945,7 @@ def prepare_target_request(
     root = _scope_root(stop, run)
     with _target_lock(root):
         _verified_scope(stop, root, decision)
+        _require_review_custody(root)
         spent = any(
             _owned_path(root, stage).exists()
             for stage in (
@@ -1173,7 +1181,13 @@ def prepare_target_reviews(
     root = _scope_root(stop, run)
     with _target_lock(root):
         _verified_scope(stop, root, decision)
+        _require_review_custody(root)
         return _target_response(stop, root, decision, response, reopening=False)[2]
+
+
+def _require_review_custody(root):
+    if _owned_path(root, TARGET_REVIEW_HOLD).exists():
+        raise ValueError("Scoped review custody was lost")
 
 
 def _candidate_audit(decision, attempt, audit, auditor_id):
@@ -1207,9 +1221,43 @@ def _candidate_audit(decision, attempt, audit, auditor_id):
 def _target_review(
     stop, root, decision, attempt, key, handoffs, screen_sha, roles, *, existing_only
 ):
-    receipt_path = _owned_path(root, f"{TARGET_REVIEW}/receipt.json")
-    reopening = existing_only or receipt_path.exists()
+    reopening = existing_only or any(
+        _owned_path(root, stage).exists()
+        for stage in (TARGET_REVIEW_COMMITMENT, TARGET_REVIEW, TARGET_QUALIFICATION)
+    )
+    try:
+        return _review_decision(
+            stop,
+            root,
+            decision,
+            attempt,
+            key,
+            handoffs,
+            screen_sha,
+            roles,
+            reopening=reopening,
+        )
+    except (OSError, KeyError, TypeError, ValueError):
+        if existing_only or not reopening:
+            raise
+        _publish_node(
+            root,
+            TARGET_REVIEW_HOLD,
+            {
+                "status.json": _json(
+                    {"status": "hold", "reason": "review_evidence_loss"}
+                )
+            },
+            {"requests": attempt["request_sha256"], "screen": screen_sha},
+        )
+        raise ValueError("Scoped review custody was lost") from None
+
+
+def _review_decision(
+    stop, root, decision, attempt, key, handoffs, screen_sha, roles, *, reopening
+):
     if reopening:
+        receipt_path = _owned_path(root, f"{TARGET_REVIEW}/receipt.json")
         _, archived = _receipt_files(
             root, TARGET_REVIEW, _hash(receipt_path.read_bytes())
         )
@@ -1260,11 +1308,24 @@ def _target_review(
                 reason = "labels_not_both_exact"
     except (TypeError, KeyError, ValueError):
         reason = "invalid_or_incomplete_review_evidence"
+    files = {
+        "reviews.json": _json(records),
+        "disposition.json": _json({"reason": reason}),
+    }
+    # Consume the decision before publication so an interrupted or lost seal
+    # cannot be rebuilt from the mutable submissions.
+    commitment = _publish_node(
+        root,
+        TARGET_REVIEW_COMMITMENT,
+        {"commitment.json": _json({name: _hash(raw) for name, raw in files.items()})},
+        {"requests": attempt["request_sha256"], "screen": screen_sha},
+        existing_only=reopening,
+    )
     review_sha = _publish_node(
         root,
         TARGET_REVIEW,
-        {"reviews.json": _json(records), "disposition.json": _json({"reason": reason})},
-        {"screen": screen_sha},
+        files,
+        {"screen": screen_sha, "commitment": commitment},
         existing_only=reopening,
     )
     if reviewed:
@@ -1284,6 +1345,7 @@ def qualify_target(
 
 def _qualify_target(stop, root, decision, *, existing_only=False):
     """Compare the complete existing seal when called from independent replay."""
+    _require_review_custody(root)
     if existing_only:
         _owned_path(root, f"{TARGET_QUALIFICATION}/receipt.json").stat()
     parents = _scope_parents(decision)

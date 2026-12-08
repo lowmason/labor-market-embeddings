@@ -503,6 +503,126 @@ def test_replay_rejects_live_operator_or_implementer_even_if_configured(
         release.independent_replay(stop, run, participant)
 
 
+def _seal_ordinary_inputs(root, pins, screened):
+    def seal(node, stage, files, parents, **metadata):
+        path = root / node
+        path.mkdir(parents=True, exist_ok=True)
+        for name, data in files.items():
+            (path / name).write_bytes(data)
+        receipt = _json(
+            {
+                "stage": stage,
+                "files": {name: _hash(data) for name, data in files.items()},
+                "parents": parents,
+                **metadata,
+            }
+        )
+        (path / "receipt.json").write_bytes(receipt)
+        key = f"{node}/receipt.json"
+        if key in pins:
+            pins[key] = _hash(receipt)
+        return _hash(receipt)
+
+    predecessor = str(source.PLAN15_PASS).split("/")[0]
+    pass_stage = f"{predecessor}/scoped-pass"
+    assembly_pin = seal(
+        f"{predecessor}/assembly", "assembly", {"corpus.parquet": b"corpus"}, {}
+    )
+    qualification_pin = seal(
+        f"{predecessor}/qualification",
+        "qualification",
+        {"report.json": b"report"},
+        {"assembly": assembly_pin},
+    )
+    replay = b"fictional independently approved predecessor"
+    (root / predecessor / "replay-approval.json").write_bytes(replay)
+    prior_qualification = seal(
+        pass_stage,
+        "scoped-pass",
+        {"status.json": b"pass"},
+        {"qualification": qualification_pin, "replay": _hash(replay)},
+    )
+    opening = root / source.RUN / source.execution.OPENING_PROOF
+    opening.parent.mkdir(parents=True)
+    opening.write_bytes((root / source.PLAN15_PASS).read_bytes())
+    preparation = _json(
+        {"files": {source.execution.OPENING_PROOF: prior_qualification}}
+    )
+    (root / source.RUN / "receipt.json").write_bytes(preparation)
+    prepare_pin = _hash(preparation)
+    for node, stage in (
+        (source.ASSEMBLY_PATH, "assemblies"),
+        (source.RELEASE_PATH, "releases"),
+    ):
+        payloads = {
+            name.removeprefix(f"{node}/"): _json({"fictional_anchor": name})
+            for name in pins
+            if name.startswith(f"{node}/") and not name.endswith("/receipt.json")
+        }
+        seal(node, stage, payloads, {})
+        for name, data in payloads.items():
+            pins[f"{node}/{name}"] = _hash(data)
+
+    prior_screens = {}
+    review_chain = {
+        "review-primary": (),
+        "review-secondary": (),
+        "review-keys": ("review-primary", "review-secondary"),
+        "locked-primary": ("review-primary",),
+        "locked-secondary": ("review-secondary",),
+        "review-disagreements": ("review-keys", "locked-primary", "locked-secondary"),
+        "review-labels": ("review-disagreements",),
+        "qualifications": ("review-labels",),
+    }
+    for index, name in enumerate(source.HELD_TRANCHES):
+        request = f"requests/{name}"
+        response = f"responses/{name}.334418"
+        screen = f"screens/{name}"
+        requests_pin = seal(
+            f"{source.RUN}/{request}",
+            "requests" if index else "wave10-initial",
+            {"334418.jsonl": b"fictional request\n"},
+            prior_screens,
+        )
+        if index == 0:
+            shutil.copytree(
+                root / source.RUN / request,
+                root / predecessor / source.execution.SOURCE_INITIAL,
+            )
+        responses_pin = seal(
+            f"{source.RUN}/{response}",
+            "responses",
+            {"responses.jsonl": b"fictional response\n"},
+            {request: requests_pin},
+            prepare_sha256=prepare_pin,
+        )
+        screen_pin = seal(
+            f"{source.RUN}/{screen}",
+            "screens",
+            {"screened.jsonl": screened},
+            {**prior_screens, request: requests_pin, response: responses_pin},
+            review_evidence={source.execution.OPENING_PROOF: pins[source.PLAN15_PASS]},
+            prepare_sha256=prepare_pin,
+        )
+        prior_screens = {screen: screen_pin}
+        stages = {}
+        for stage, parents in review_chain.items():
+            stages[stage] = seal(
+                f"{source.RUN}/{stage}/{name}",
+                stage,
+                {
+                    filename: b"fictional payload\n"
+                    for filename in scale_review._FILES[stage]
+                },
+                {parent: stages[parent] for parent in parents},
+                screen_sha256=screen_pin,
+                prior_qualification=prior_qualification,
+                prepare_sha256=prepare_pin,
+            )
+        prior_qualification = stages["qualifications"]
+    pins[source.SCREEN_PATH] = _hash(screened)
+
+
 @pytest.fixture
 def wave11(scope, release, monkeypatch, tmp_path):
     from test_scale_ledger import plan
@@ -539,11 +659,7 @@ def wave11(scope, release, monkeypatch, tmp_path):
     refs.write_parquet(prepared / "references.parquet")
     for path in prepared.iterdir():
         pins[f"scale-2022/{path.name}"] = _hash(path.read_bytes())
-    # Dispatch rechecks the original bytes represented by the continuation.
-    screen = tmp_path / source.SCREEN_PATH
-    screen.parent.mkdir(parents=True)
-    screen.write_bytes(stop.attempts.write_ndjson().encode())
-    pins[source.SCREEN_PATH] = _hash(screen.read_bytes())
+    _seal_ordinary_inputs(tmp_path, pins, stop.attempts.write_ndjson().encode())
     for name in pins:
         path = tmp_path / name
         if not path.exists():
@@ -865,3 +981,64 @@ def test_wave11_reopen_rejects_missing_pinned_predecessor_pass(wave11, release):
     with pytest.raises(FileNotFoundError, match="receipt.json"):
         release.dispatch_wave11(run, **approvals, reopen=True)
     assert receipt.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        f"{source.RUN}/requests/{source.HELD_TRANCHES[0]}/334418.jsonl",
+        f"{source.RUN}/responses/{source.HELD_TRANCHES[0]}.334418/responses.jsonl",
+        f"{source.RUN}/locked-secondary/{source.HELD_TRANCHES[1]}/judgments.jsonl",
+        f"{source.RUN}/review-labels/{source.HELD_TRANCHES[2]}/judged.jsonl",
+        source.PLAN15_PASS.replace("receipt.json", "status.json"),
+    ],
+)
+def test_wave11_rejects_changed_payload_with_unchanged_ordinary_receipt(
+    wave11, release, payload
+):
+    run, _, approvals = wave11
+    path = run.parent / payload
+    receipt = path.with_name("receipt.json")
+    before = receipt.read_bytes()
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        release.dispatch_wave11(run, **approvals)
+    assert receipt.read_bytes() == before
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_reopen_requires_transitive_ordinary_review_payload(wave11, release):
+    run, _, approvals = wave11
+    receipt = release.dispatch_wave11(run, **approvals)
+    before = receipt.read_bytes()
+    locked = run.parent / source.RUN / "review-primary" / source.HELD_TRANCHES[1]
+    (locked / "packet.jsonl").unlink()
+    with pytest.raises(ValueError, match="Unexpected inventory"):
+        release.dispatch_wave11(run, **approvals, reopen=True)
+    assert receipt.read_bytes() == before
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_wave11_refuses_existing_scope_with_review_custody_hold(
+    wave11, release, reopen
+):
+    run, _, approvals = wave11
+    if reopen:
+        receipt = release.dispatch_wave11(run, **approvals)
+        before = receipt.read_bytes()
+    (run / "target-review-hold").mkdir()
+    with pytest.raises(ValueError, match="Scoped review custody"):
+        release.dispatch_wave11(run, **approvals, reopen=reopen)
+    if reopen:
+        assert receipt.read_bytes() == before
+
+
+def test_independent_replay_refuses_review_custody_hold(scope, release, monkeypatch):
+    stop, run, evidence = scope
+    release.qualify_selection(stop, run, evidence)
+    (run / "target-review-hold").mkdir()
+    monkeypatch.setattr(
+        source, "verify_wave10_stop", lambda _: pytest.fail("Unexpected cold replay")
+    )
+    with pytest.raises(ValueError, match="Scoped review custody"):
+        release.independent_replay(stop, run, release.REPLAY_REVIEWER)

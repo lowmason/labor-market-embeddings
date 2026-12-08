@@ -427,6 +427,22 @@ def test_scope_gate_rejects_invalid_signed_evidence(
         source.verify_scope_decision(stop, run)
 
 
+def test_scope_signer_cannot_have_generated_only_a_rejected_attempt(
+    scope_inputs, source
+):
+    stop, run, record, _, approve = scope_inputs
+    stop.attempts = stop.attempts.with_columns(
+        pl.when(pl.col("example_id") == "rejected-example")
+        .then(pl.lit('{"worker_id":"Historical Rejected Generator"}'))
+        .otherwise(pl.col("generation_config"))
+        .alias("generation_config")
+    )
+    record["reviewer_id"] = " historical rejected generator "
+    approve()
+    with pytest.raises(ValueError, match="Independent source and activity signers"):
+        source.verify_scope_decision(stop, run)
+
+
 def _second_activity(record):
     return {
         "id": "expanded_operation",
@@ -607,6 +623,9 @@ def test_scoped_budget_cannot_reopen_through_another_run(
         "lost packet",
         "lost response",
         "lost response and descendants",
+        "interrupted before review",
+        "interrupted after review",
+        "lost completed review",
         "pass",
     ],
 )
@@ -653,6 +672,9 @@ def test_scoped_attempt_is_sealed_with_one_outcome(
         "lost packet",
         "lost response",
         "lost response and descendants",
+        "interrupted before review",
+        "interrupted after review",
+        "lost completed review",
         "pass",
     }:
         for phase, packet in packets.items():
@@ -686,6 +708,9 @@ def test_scoped_attempt_is_sealed_with_one_outcome(
             "lost packet",
             "lost response",
             "lost response and descendants",
+            "interrupted before review",
+            "interrupted after review",
+            "lost completed review",
         }:
             audit = {
                 "auditor_id": "new-activity-auditor",
@@ -720,6 +745,65 @@ def test_scoped_attempt_is_sealed_with_one_outcome(
                 shutil.rmtree(run / stage)
         assert source.prepare_target_reviews(stop, run, decision, response) == {}
         assert not (run / "target-response").exists()
+
+    interrupted = {
+        "interrupted before review": source.TARGET_REVIEW,
+        "interrupted after review": source.TARGET_QUALIFICATION,
+    }.get(case)
+    if interrupted:
+        publish = source._publish_node
+
+        def interrupted_publish(root, stage, *args, **kwargs):
+            if stage == interrupted:
+                raise OSError("Simulated interruption")
+            return publish(root, stage, *args, **kwargs)
+
+        with monkeypatch.context() as interrupted_run:
+            interrupted_run.setattr(source, "_publish_node", interrupted_publish)
+            with pytest.raises(OSError, match="Simulated interruption"):
+                source.qualify_target(stop, run, decision)
+    if interrupted or case == "lost completed review":
+        if case == "lost completed review":
+            assert source.qualify_target(stop, run, decision).status == "pass"
+        public_review = run / source.TARGET_REVIEW
+        backup = run.parent / "original-target-reviews"
+        terminal = run / source.TARGET_QUALIFICATION / "receipt.json"
+        terminal_before = terminal.read_bytes() if terminal.exists() else None
+        hold = run / "target-review-hold"
+        if public_review.exists():
+            public_review.rename(backup)
+        with source._target_lock(run), pytest.raises(FileNotFoundError):
+            source._qualify_target(stop, run, decision, existing_only=True)
+        assert not hold.exists()
+        with pytest.raises(ValueError, match="Scoped review custody"):
+            source.qualify_target(stop, run, decision)
+        assert json.loads((hold / "status.json").read_bytes()) == {
+            "status": "hold",
+            "reason": "review_evidence_loss",
+        }
+        hold_before = (hold / "receipt.json").read_bytes()
+        parents = json.loads(hold_before)["parents"]
+        assert parents == {
+            "requests": source._hash(
+                (run / source.TARGET_REQUESTS / "receipt.json").read_bytes()
+            ),
+            "screen": source._hash(
+                (run / source.TARGET_SCREEN / "receipt.json").read_bytes()
+            ),
+        }
+        assert not public_review.exists()
+        if backup.exists():
+            backup.rename(public_review)
+        with pytest.raises(ValueError, match="Scoped review custody"):
+            source.qualify_target(stop, run, decision)
+        with pytest.raises(ValueError, match="Scoped review custody"):
+            source.prepare_target_request(stop, run, decision)
+        with pytest.raises(ValueError, match="Scoped review custody"):
+            source.prepare_target_reviews(stop, run, decision, response)
+        assert (hold / "receipt.json").read_bytes() == hold_before
+        if terminal_before is not None:
+            assert terminal.read_bytes() == terminal_before
+        return
 
     result = source.qualify_target(stop, run, decision)
 

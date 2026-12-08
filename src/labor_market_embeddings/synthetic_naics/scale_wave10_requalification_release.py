@@ -21,7 +21,7 @@ from .scale_wave10_opening import _signed_corpus
 
 REPLAY_REVIEWER = "plan16-independent-replay"
 REPLAY_INELIGIBLE = frozenset({"plan16-task3-implementer", "plan16-live-operator"})
-REPLAY_SHA256 = None
+REPLAY_SHA256 = "b4926273de390d014d4dc3b5c3c0bdeb903aa9ab6ecd6aeecc97b93eb27fffbd"
 REPLAY_APPROVAL = "replay-approval.json"
 REPLAY_CHECKS = (
     "immutable_stop_replayed",
@@ -33,7 +33,7 @@ PLAN_PATH = (
     Path(__file__).resolve().parents[3]
     / "specs/plans/16-synthetic-naics-2022-wave-10-requalification.md"
 )
-PASS_SHA256 = None
+PASS_SHA256 = "75247fdd5935af2194fff10a1fa6bdd8ab3ec2a1711958660d0ee0e941ea1b28"
 DESIGN_AUDIT_SHA256 = None
 DESIGNERS = ("plan16-wave11-design-a", "plan16-wave11-design-b")
 DESIGN_AUDITOR = "plan16-wave11-source-auditor"
@@ -495,6 +495,7 @@ def _aggregate_report(stop, opened, corpus, summary, scoped, comparison, assembl
 def _require_no_hold(run):
     if source._owned_path(run, COMPARISON_HOLD).exists():
         raise ValueError("Census comparison held")
+    source._require_review_custody(run)
 
 
 def _comparison(run, corpus, files, parents, assembly, *, fresh, existing_only):
@@ -655,6 +656,7 @@ def independent_replay(stop: source.Wave10Stop, run: Path, reviewer_id: str) -> 
     """Cold-replay the original stop and repeat the final comparison independently."""
     root = source._scope_root(stop, run)
     _require_reviewer_id(reviewer_id)
+    _require_no_hold(root)
     verified = source.verify_wave10_stop(root.parent)
     return _independent_replay_verified(verified, root, reviewer_id)
 
@@ -914,6 +916,68 @@ def _verified_continuation(packet, nodes, payloads, outcome):
         raise ValueError("Scoped pass does not bind the qualifying continuation")
 
 
+def _verify_ordinary_payloads(artifact_root):
+    """Check the pinned ordinary receipt graph without rerunning the screen."""
+    ordinary = artifact_root / source.RUN
+    verified = {}
+    prepared = set()
+
+    def visit(key, pin):
+        if key in verified:
+            if verified[key] != pin:
+                raise ValueError("Ordinary evidence receipt has conflicting pins")
+            return
+        receipt, _ = _receipt_files(ordinary, key, pin)
+        verified[key] = pin
+        if key == source.execution.INITIAL_KEY:
+            return
+
+        prepare_pin = receipt.get("prepare_sha256")
+        if prepare_pin and prepare_pin not in prepared:
+            preparation = json.loads(
+                _owned_bytes(ordinary, "receipt.json", prepare_pin)
+            )
+            for filename, digest in preparation["files"].items():
+                _owned_bytes(ordinary, filename, digest)
+            prepared.add(prepare_pin)
+
+        parents = receipt["parents"]
+        stage, name = key.split("/", 1)
+        if stage in review._FILES:
+            parents = {f"{parent}/{name}": sha for parent, sha in parents.items()}
+            parents[f"screens/{name}"] = receipt["screen_sha256"]
+        for parent, sha in parents.items():
+            visit(parent, sha)
+        for path, sha in receipt.get("review_evidence", {}).items():
+            if path == source.execution.OPENING_PROOF:
+                _owned_bytes(ordinary, path, sha)
+            else:
+                visit(path.removesuffix("/receipt.json"), sha)
+
+    for name in source.HELD_TRANCHES:
+        for stage in ("requests", "qualifications"):
+            key = f"{stage}/{name}"
+            visit(key, source.PINS[f"{source.RUN}/{key}/receipt.json"])
+    for key in (source.ASSEMBLY_PATH, source.RELEASE_PATH):
+        _receipt_files(artifact_root, key, source.PINS[f"{key}/receipt.json"])
+
+    predecessor = Path(source.PLAN15_PASS).parents[1]
+    passed, _ = _receipt_files(
+        artifact_root, f"{predecessor}/scoped-pass", source.PINS[source.PLAN15_PASS]
+    )
+    previous = artifact_root / predecessor
+    _owned_bytes(previous, REPLAY_APPROVAL, passed["parents"]["replay"])
+    qualification, _ = _receipt_files(
+        previous, QUALIFICATION, passed["parents"]["qualification"]
+    )
+    _receipt_files(previous, ASSEMBLY, qualification["parents"]["assembly"])
+    _receipt_files(
+        previous,
+        source.execution.SOURCE_INITIAL,
+        source.PINS[f"{source.RUN}/{source.execution.INITIAL_KEY}/receipt.json"],
+    )
+
+
 def _dispatch_design(run, participants):
     raw = _owned_bytes(run, "operator/wave11-design-audit.json", DESIGN_AUDIT_SHA256)
     audit = json.loads(raw)
@@ -1032,6 +1096,7 @@ def dispatch_wave11(
         outcome, participants = _signed_scope_participants(root, packet["files"])
         _verified_continuation(packet, nodes, payloads, outcome)
         prepared, codes, design, binding = _dispatch_design(root, participants)
+        _verify_ordinary_payloads(root.parent)
         return _initial_requests(
             root, packet["files"], prepared, codes, design, binding, reopen=reopen
         )
