@@ -33,6 +33,8 @@
 ## Decisions
 
 - **D1 (owner, 2026-12-08).** Plan 18 is approved for subagent-driven development.
+- **D2 (owner, 2026-12-08).** The design uses 20 candidates at reranker input and five at display. The target workload is 30 referrals per 100 eligible cases. The minimum useful gain is 3 percentage points and the maximum accepted-case error is 10%. The powered draw and comparison still require admitted evidence and a prospective paired precision check.
+- **D3 (owner, 2026-12-08).** Keep the filed-code and adjudicated producer requests ready for private routing.
 
 ---
 
