@@ -922,3 +922,57 @@ Wave 11 opened at initial request export with 12 manifest-ordered batches and 30
 | `wave11-initial/receipt.json` | `da0280bd4deeaa44ae8820b12a78bd5cf3c65052dd6f0e7235db05ad8252bef9` |
 
 The full project suite passed 1,004 tests at the reviewed dispatch checkpoint. After the final custody safeguards and approval pins, all 166 tests for the affected qualification, release and CLI modules passed. Whole-change review and scoped re-review closed the custody findings before export.
+
+## Wave 11 generation and qualification
+
+Wave 11 passed Plan 4 and filled all 300 slots across its 12 codes. Three generation workers completed the 300 verified initial requests. All 300 descriptions passed mechanical screening. Independent blind teams reviewed all 300 primary descriptions and the 48-description overlap, with 47 agreements and one independently adjudicated disagreement.
+
+| Initial review format | Exact labels | Reviewed | Exact rate |
+| --- | ---: | ---: | ---: |
+| Short phrase | 91 | 96 | 94.79% |
+| Compact description | 108 | 108 | 100% |
+| Owner style | 60 | 60 | 100% |
+| Close code | 36 | 36 | 100% |
+| All formats | 295 | 300 | 98.33% |
+
+The five broader or ambiguous assignments were short phrases. The independent activity audit confirmed 293 of 295 exact-labeled rows and verified three distinct activities for every code. The seven remaining Wave 11 slots qualified for one bounded, quota-only repair tranche. Two independent blind reviewers agreed on all seven repair assignments, each exact. The activity auditor confirmed all seven repaired descriptions. Wave 11 used 307 attempts and 55 secondary reviews, with one adjudication and no third tranche. The first-round denominators and rates remain fixed.
+
+The final qualification passed all 11 wave-rate gates and all 1,012 activity-coverage checks. All 16 recurring pairs remain resolved with 18 accepted witnesses. The cumulative selection contains 25,016 descriptions across all 1,012 codes, preserving the 24,716 Plan 16 rows. All 284 remaining quota gaps precede Wave 11, so the local corpus retains partial status under Plan 4's 25,300-slot criterion. The rates measure model-assisted label judgments on the generated descriptions. Model fitting remains out of scope.
+
+| Cumulative inventory | Count |
+| --- | ---: |
+| Attempts and generated responses | 27,364 |
+| Mechanically eligible and reconciled | 27,324 |
+| Exact labels across the attempt history | 26,699 |
+| Admitted descriptions | 25,016 |
+| Short phrase | 7,929 |
+| Compact description | 9,054 |
+| Owner style | 5,009 |
+| Close code | 3,024 |
+
+| Census comparison arm | Role | Records | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The isolated comparison was clear across both arms and roles. The evidence records counts only. The augmented arm checked the full 25,016-description selection.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Initial request receipt | `da0280bd4deeaa44ae8820b12a78bd5cf3c65052dd6f0e7235db05ad8252bef9` |
+| Initial qualification receipt | `6eb1d73bf184780b4cc8acca7b20144a35d9d0cfe9c11126e60f966e603b6063` |
+| Repair request receipt | `38f9e05796468ad1b4e9c8be53afe01e7178790a774a8701d7b8f39f31188c22` |
+| Terminal qualification receipt | `6990e17ab0ede78919a50913679d9506cc2832ed745828abc21274e24dc1a2cc` |
+| Counts-only Census comparison | `eb4d56241d464f9df257e3a4404f659830bf3582e93362e24724b046f758e9cc` |
+| Final local corpus | `0e365d941695d06d13c91f0e6e3910b3674321eab4de24a144f882c71f5e68b6` |
+| Final local checkpoint receipt | `458cfa030090df7d0d0fef76a68087bde9b2e9ecd071e71a6ab4fb9c14deac2f` |
+
+The Wave 11 ledger is under `artifacts/synthetic-naics/scale-2022-wave11-execution/`. Terminal qualification is under `qualifications/w011-r2-repair/`. The local report and corpus are at `releases/f19335b4cab788442ff1462b599615bfcddead31e4e1c8e8f0b59d0a50e90d13/`. The counts-only comparison and operator checkpoints are under `artifacts/synthetic-naics/scale-2022-wave11-handoffs/round-2/`. Generation and review receipts identify the separate Codex workers and record inherited model routing and effort. Exact model variants were unavailable.
+
+A second build from the verified ledger reproduced the assembly, corpus, report and receipts byte for byte. A fresh isolated comparator process reproduced the counts-only comparison. The replay confirmed that all 24,716 predecessor rows were retained field for field and all 300 Wave 11 slots were filled.
+
+Independent data validation reconciled the saved corpus to the manifest, terminal qualification and report. It checked normalized uniqueness, the required format allocation for each Wave 11 code, the 284 inherited gaps and the preserved evidence for `334418` and `623990`. The validation record is `artifacts/synthetic-naics/scale-2022-wave11-handoffs/validation_report.md`.
+
+The full project suite passed 1,026 tests with the pinned comparator dependencies. The affected adapter tests, Ruff and Git whitespace checks also passed. Independent review cleared the historical scoped-custody fix.
