@@ -152,12 +152,12 @@ def test_scope_from_manifest_uses_official_hierarchy(scope):
     ], schema=["code", "level", "parent_code"], orient="row")
     manifest = CandidateManifest(nodes, pl.DataFrame(), pl.DataFrame(), "")
     manifest = replace(manifest, digest=manifest.content_digest())
-    scope_fields = dict(
-        release=scope.release, count_basis=scope.count_basis,
-        population=scope.population, n_total=scope.n_total, window=scope.window,
-        anchor_keys=scope.anchor_keys, eligible_support_keys=scope.eligible_support_keys,
-        projection_digest=scope.projection_digest, receipt_digest=scope.receipt_digest,
-    )
+    scope_fields = {
+        "release": scope.release, "count_basis": scope.count_basis,
+        "population": scope.population, "n_total": scope.n_total, "window": scope.window,
+        "anchor_keys": scope.anchor_keys, "eligible_support_keys": scope.eligible_support_keys,
+        "projection_digest": scope.projection_digest, "receipt_digest": scope.receipt_digest,
+    }
     bound = PanelScope.from_manifest(manifest, **scope_fields)
 
     assert len(bound.leaf_codes) == 1012

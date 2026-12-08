@@ -380,7 +380,7 @@ def test_historical_sector_counts_include_zero_ideal_anchors():
 
 def test_historical_report_requires_every_validation_peer():
     a, b, c = "311112", "311114", "311115"
-    panel, orders = historical_fixture([a, b, c], [a], {(a, b): 1}, lambda *_: 1)
+    _panel, orders = historical_fixture([a, b, c], [a], {(a, b): 1}, lambda *_: 1)
     partial = fixture_panel([a, b, c], [(a, b, 1, "observed")], [a])
     with pytest.raises(ValueError, match="complete validation projection"):
         historical_report(partial, orders, seed=83)

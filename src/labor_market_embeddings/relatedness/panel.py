@@ -11,7 +11,10 @@ from typing import Any, Self
 import polars as pl
 
 from labor_market_embeddings.growth.naics import _ancestors
-from labor_market_embeddings.retrieval.candidates import CandidateManifest, _canonical_json
+from labor_market_embeddings.retrieval.candidates import (
+    CandidateManifest,
+    _canonical_json,
+)
 
 _PAIR_SCHEMA = {
     "anchor": pl.String,
@@ -213,9 +216,12 @@ def _validate_frame_identity(frame: pl.DataFrame, scope: PanelScope) -> None:
         "first_year": scope.window[0], "last_year": scope.window[1],
     }
     for column, expected in identity.items():
-        if column in frame.columns and frame.height:
-            if frame[column].unique().to_list() != [expected]:
-                raise ValueError(f"incompatible {column.replace('_', ' ')}")
+        if (
+            column in frame.columns
+            and frame.height
+            and frame[column].unique().to_list() != [expected]
+        ):
+            raise ValueError(f"incompatible {column.replace('_', ' ')}")
 
 
 def _require_columns(frame: pl.DataFrame, names: Iterable[str]) -> None:
