@@ -195,10 +195,12 @@ def test_freeze_records_both_deviations_when_no_arm_meets_fixed_workload(compari
     target = replace(TARGET, referrals_per_100=40.)
     calibration_batch = ranks("cal", [None, .1, .1, .2])
     calibrated = calibrate_actions(
-        calibration_batch, groups(calibration_batch, "cal", [1., 1.5, .5, 2.]), target, weighting="pair",
+        calibration_batch, groups(calibration_batch, "cal", [1., 1.5, .5, 2.]), target, weighting="record",
     )
-    scores = panel(ranks("est", [.15, .2, .3, None]), calibrated, target=target)
-    rule = freeze_comparison(scores, **(options | {"operating_point": target, "calibration": calibrated}))
+    scores = panel(ranks("est", [.15, .2, .3, None]), calibrated, target=target, record_weight=[1.] * 4)
+    rule = freeze_comparison(scores, **(options | {
+        "operating_point": target, "calibration": calibrated, "primary_weighting": "record",
+    }))
     assert rule.status == "pending"
     assert rule.comparator is None
     assert "no_eligible_comparator" in rule.pending_reasons
@@ -485,4 +487,34 @@ def test_primary_coverage_needs_more_than_one_contributing_cluster(comparison_in
     assert rule.status == "pending" and rule.comparator is None
     assert "insufficient_primary_clusters" in rule.pending_reasons
     assert rule.receipt["primary_contributing_clusters"] == 1
+    assert rule.receipt["arms"]["bm25"]["end_to_end_display_hit"] == 1.
+
+
+def test_pair_calibration_requires_uniform_weights_up_to_positive_scaling():
+    batch = ranks("cal", [.1, .2, .3, .4])
+    unit = calibrate_actions(batch, groups(batch, "cal"), TARGET, weighting="pair")
+    scaled = calibrate_actions(batch, groups(batch, "cal", [2.5] * 4), TARGET, weighting="pair")
+    assert scaled.arms == unit.arms
+    unequal = groups(batch, "cal", [.5, .5, 1., 2.])
+    with pytest.raises(ValueError, match="Pair calibration weights must be uniform"):
+        calibrate_actions(batch, unequal, TARGET, weighting="pair")
+
+
+def test_producer_replicates_must_preserve_each_primary_denominator(producer_replicate_comparison):
+    _, options = producer_replicate_comparison
+    estimate = ranks("est", [.15, .25, .35, .45])
+    scores = panel(
+        estimate, options["calibration"], inclusion_probability=[1.] * 4,
+        judgment=["insufficient", "leaf", "leaf", "leaf"], leaves=[[], [LEAF], [LEAF], [LEAF]],
+    )
+    # The second draw retains the only stratum but gives weight only to the
+    # insufficient case, which contributes no acceptable-leaf denominator.
+    design = options["estimate_groups"].with_columns(
+        pl.Series("replicate_weights", [[1., 1., 1.], [1., 0., 1.], [1., 0., 1.], [1., 0., 1.]]),
+    )
+    rule = freeze_comparison(scores, **(options | {"estimate_groups": design}))
+    assert rule.status == "pending" and rule.comparator is None
+    assert "undefined_primary_replicate_denominator" in rule.pending_reasons
+    assert rule.receipt["primary_zero_weight_replicates"] == 1
+    assert rule.receipt["interval"]["bootstrap_draws"] == 3
     assert rule.receipt["arms"]["bm25"]["end_to_end_display_hit"] == 1.

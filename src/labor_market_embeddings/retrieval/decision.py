@@ -10,6 +10,7 @@ from itertools import product
 from math import isfinite, ulp
 from typing import Literal
 
+import numpy as np
 import polars as pl
 
 from .admission import metadata_digest
@@ -192,6 +193,8 @@ def calibrate_actions(ranked: RankBatch, calibration: pl.DataFrame, target: Oper
         if type(weight) not in (int, float, Decimal) or not isfinite(weight) or weight <= 0:
             raise ValueError("Calibration weights must be positive and finite")
         weights[case] = Fraction(str(weight))
+    if weighting == "pair" and len(set(weights.values())) > 1:
+        raise ValueError("Pair calibration weights must be uniform across cases")
     total_weight = sum(weights.values())
     forced_weight = sum(weight for case, weight in weights.items() if (case, arms[0]) not in margins)
     thresholds = tuple(_calibrate_arm(arm, margins, weights, forced_weight, total_weight,
@@ -307,6 +310,10 @@ def _split_evidence(scores, estimate_groups, calibration, target, weighting):
         issues.append("population_sampling_design_unspecified")
     if design.method in _DESIGN_METHODS and not design.reason:
         evidence["estimation_design_replicates"] = replicates
+    if design.replicate_weights is not None:
+        contributors = np.array([case in contributing for case in design.cases], dtype=bool)
+        replicate_support = np.any(design.replicate_weights, axis=0, where=contributors[:, None])
+        evidence["primary_zero_weight_replicates"] = int((~replicate_support).sum())
     return evidence, issues
 
 
@@ -405,6 +412,8 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
     primary_clusters = split.get("primary_contributing_clusters")
     if primary_clusters is not None and primary_clusters < 2:
         reasons.append("insufficient_primary_clusters")
+    if split.get("primary_zero_weight_replicates", 0):
+        reasons.append("undefined_primary_replicate_denominator")
     comparator = None if reasons else min(eligible, key=lambda arm: (-arm_scores[arm][_PRIMARY_METRIC], arm))
     status = "pending" if reasons else "frozen"
     receipt = {
