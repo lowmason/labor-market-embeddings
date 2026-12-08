@@ -28,8 +28,8 @@ Choices made:
 | --- | --- | --- | --- | --- | --- |
 | O1 | A measured result on whether NAICS embeddings improve national private-employment growth forecasts alongside the hierarchy reference. | §3 | A | 1 | The predecessor’s reference panel had 2,940 code-year rows. The pilot measures runtime and the cost of qualifying additional years. |
 | O2 | A measured result on whether industry–place vectors improve local industry-employment growth forecasts beyond separate industry and place features. | §9 | B | 1 | Public annual QCEW files cover multiple aggregation levels. The pilot measures panel volume, disclosed coverage and runtime at the chosen grain. |
-| O3 | Versioned releases for artifacts that the pilot evidence supports. | none | B | After both pilots | Scope depends on the supported artifacts and their inputs. |
-| O4 | Automated reruns of the selected economic comparisons. | none | B | After both pilots | Scope depends on the measured run costs and data dependencies. |
+| O3 | Versioned releases for artifacts that the pilot evidence supports. | none | B | Deferred | Scope depends on the supported artifacts and their inputs. |
+| O4 | Automated reruns of the selected economic comparisons. | none | B | Deferred | Scope depends on the measured run costs and data dependencies. |
 
 Track A is national industry forecasting (research), ranked first. Track B is local
 industry forecasting (research), ranked second. A national industry result can stand on its own.
@@ -367,14 +367,13 @@ The order follows the spec’s rollout rule. Verify evidence before fitting and 
 
 ## Ranked list — Track A
 
-The shared follow-up is on Track B’s ranked list so it follows both pilots.
+The national growth pilot has no ranked follow-ups.
 
 ## Ranked list — Track B
 
-Approved for consideration after both pilots. Set the order from the pilot findings.
-
-1. O3 — Versioned releases for supported artifacts.
-2. O4 — Automated reruns of the selected comparisons.
+On December 8, 2026, the owner deferred O3 and O4 until a downstream study identifies
+an artifact to release or a comparison to rerun. The pilot track has no ranked work
+remaining. [Deferred items](deferred_items.md#labor-market-embeddings-roadmap--2026-12-08)
 
 ## Stage-spec stamp
 

@@ -45,3 +45,21 @@
   Wave 11 passed Plan 4 and filled all 300 slots across 12 codes using 300 initial and seven bounded repair attempts. The final local corpus contains 25,016 descriptions across all 1,012 codes and preserves the 24,716 Plan 16 rows field for field. The counts-only Census comparison returned zero exact and near-duplicate matches. Verified-ledger replay reproduced the final artifacts and comparison. All 284 remaining quota gaps precede Wave 11. Fitting remains out of scope. [Wave 11 findings](synthetic-naics-2022-scale-findings.md#wave-11-generation-and-qualification)
 
 - [ ] **Deferred by owner decision on 2026-12-08.** Pursue the 25,300-description target if a downstream requirement calls for exact per-code quotas. The scale run is closed at 25,016 verified descriptions. Of the 284 unfilled slots, at most 163 fit within unused original per-code caps, and 121 require a newly approved allowance. Any resumed generation requires a verified continuation. [Closeout findings](synthetic-naics-2022-scale-findings.md#plan-4-closeout)
+
+## labor-market-embeddings-roadmap — 2026-12-08
+
+- [ ] **O3 — Versioned releases for supported artifacts.** The owner deferred release work
+  until a downstream study identifies an artifact to release. The national pilot was
+  inconclusive and the state–industry pilot retained its reference. Use the selected
+  study's findings to establish the artifact, source versions and release scope.
+  Size: design. Done when the supported artifact has a versioned release with its
+  inputs and intended use documented.
+  [Roadmap](labor-market-embeddings-roadmap.md#outcomes) · [National findings](findings/labor-market-embeddings-stage-1-findings.md) · [State–industry findings](findings/labor-market-embeddings-stage-2-findings.md)
+
+- [ ] **O4 — Automated reruns of selected economic comparisons.** The owner deferred
+  automation until a downstream study selects a comparison to rerun. The state–industry
+  pilot's combined forecast run took about 84 minutes including reference replay. Use
+  the selected comparison's data dependencies and measured costs to scope automation.
+  Size: design. Done when the selected comparisons can rerun automatically with
+  recorded input versions and reproducible scorecards.
+  [Roadmap](labor-market-embeddings-roadmap.md#outcomes) · [State–industry findings](findings/labor-market-embeddings-stage-2-findings.md)
