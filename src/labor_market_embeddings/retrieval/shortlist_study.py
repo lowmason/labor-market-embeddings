@@ -164,6 +164,10 @@ def freeze_shortlist_study(rule: ComparisonRule, development: PanelScores, *,
         return {**unknown, "pending_reasons": ["unverified_reference_alias"]}
     estimate = _split(groups, "estimation")
     seed = receipt["interval"]["seed"]
+    if development.case_metrics.is_empty() or not {"track", "arm"} <= set(development.case_metrics.columns):
+        return {**unknown, "pending_reasons": ["missing_adjudicated_panel"]}
+    if development.aggregates.is_empty() or "arm" not in development.aggregates:
+        return {**unknown, "pending_reasons": ["missing_development_aggregates"]}
     pool = {}
     measured = set(development.case_metrics.filter(pl.col("track") == "adjudicated")["arm"])
     for name, arm in arms.items():

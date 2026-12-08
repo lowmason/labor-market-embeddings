@@ -245,3 +245,33 @@ def test_invalid_selection_cutoff_is_rejected(inputs):
     inputs["selection_cutoff"] = NOW.replace(tzinfo=None)
     with pytest.raises(ValueError, match="timezone-aware"):
         study.freeze_shortlist_study(**inputs)
+
+
+@pytest.mark.parametrize("missing", ["track", "arm", "rows", "schema"])
+def test_missing_development_cases_are_pending(inputs, missing):
+    scores = inputs["development"]
+    if missing == "schema":
+        cases = pl.DataFrame()
+    elif missing == "rows":
+        cases = scores.case_metrics.clear()
+    else:
+        cases = scores.case_metrics.drop(missing)
+    inputs["development"] = PanelScores(cases, scores.aggregates)
+    result = study.freeze_shortlist_study(**inputs)
+    assert result["status"] == "pending"
+    assert result["pending_reasons"] == ["missing_adjudicated_panel"]
+
+
+@pytest.mark.parametrize("missing", ["arm", "rows", "schema"])
+def test_missing_development_aggregates_are_pending(inputs, missing):
+    scores = inputs["development"]
+    if missing == "schema":
+        aggregates = pl.DataFrame()
+    elif missing == "rows":
+        aggregates = scores.aggregates.clear()
+    else:
+        aggregates = scores.aggregates.drop("arm")
+    inputs["development"] = PanelScores(scores.case_metrics, aggregates)
+    result = study.freeze_shortlist_study(**inputs)
+    assert result["status"] == "pending"
+    assert result["pending_reasons"] == ["missing_development_aggregates"]
