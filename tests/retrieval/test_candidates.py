@@ -81,6 +81,7 @@ def sources(tmp_path):
         ("", "111110", "Soybean Farming"),
         ("", "11112", "Oilseed FarmingT"),
         ("", "111120", "Oilseed Farming"),
+        ("", "112", "Animal Production and AquacultureT"),
     ])
     _workbook(descriptions, "Descriptions", [
         ("Code", "Title", "Description"),
@@ -282,3 +283,33 @@ def test_training_role_remains_eligible(sources):
     assert manifest.fields.filter(pl.col("field") == "index").rows() == [
         ("111110", "index", "Soybean farms", "index.xlsx:Index!3", 1, "training"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("destination", "expected_code", "compound"),
+    [
+        ("Subsectors Crop Production and Animal Production and Aquaculture (112).", None, True),
+        ("Crop Production (112).", None, False),
+        ("Subsector 1111.", None, False),
+        ("Subsector 112, Crop Production.", None, False),
+        ("Subsector 112.", "112", False),
+        ("Crop Production (111).", "111", False),
+    ],
+)
+def test_destination_qualifiers_resolve_only_consistent_nodes(
+    sources, destination, expected_code, compound,
+):
+    _, descriptions, _, _, config = sources
+    _workbook(descriptions, "Descriptions", [
+        ("Code", "Title", "Description"),
+        ("111110", "Soybean Farming", f"Growing soybeans.\nCross-References. See {destination}"),
+        ("111120", "Oilseed Farming", "Growing fibrous oilseeds."),
+    ])
+    config["sources"]["descriptions_2022"]["sha256"] = _digest(descriptions)
+
+    manifest = load_candidates(*sources)
+
+    assert manifest.exclusions.select("destination_code", "destination_literal").rows() == [
+        (expected_code, destination),
+    ]
+    assert manifest.compound_exclusion_count == int(compound)

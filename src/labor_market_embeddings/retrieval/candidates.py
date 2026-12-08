@@ -59,17 +59,19 @@ _PARENTHETICAL_CODE = re.compile(rf"\(({_CODE})\)\s*[.;]?$")
 _DESTINATION_SEPARATOR = re.compile(
     r"[,;]\s*(?:(?:and/or|and|or)\s+)?|\s+(?:and/or|and|or)\s+", re.IGNORECASE,
 )
-_TITLE_SCOPE = re.compile(
-    r"^(?:the\s+)?(U\.S\.\s+Industry|Industry Group|Industry|Subsector|Sector)\s+",
-    re.IGNORECASE,
-)
 _SCOPE_LEVELS = {
     "sector": {2},
+    "sectors": {2},
     "subsector": {3},
+    "subsectors": {3},
     "industry group": {4},
+    "industry groups": {4},
     "industry": {5, 6},
+    "industries": {5, 6},
     "u.s. industry": {6},
+    "u.s. industries": {6},
 }
+_TITLE_SCOPE = re.compile(r"^(?:the )?(" + "|".join(map(re.escape, _SCOPE_LEVELS)) + r") ")
 _FieldRow = tuple[str, str, str, str, int | None, str | None]
 _ExclusionRow = tuple[str, str | None, str, str, str]
 
@@ -103,35 +105,56 @@ def _load_structure(path: Path, pins: dict) -> pl.DataFrame:
     return nodes
 
 
+def _destination_title(literal: str, titles: dict[str, set[str]]) -> tuple[set[str], set[int] | None]:
+    name = _clean(literal).rstrip(".;").casefold()
+    if name not in titles and (scope := _TITLE_SCOPE.match(name)):
+        return titles.get(name[scope.end():], set()), _SCOPE_LEVELS[scope[1]]
+    return titles.get(name, set()), None
+
+
 def _named_destination_codes(
     literal: str, levels: dict[str, int], titles: dict[str, set[str]],
 ) -> set[str]:
-    name = _clean(literal).rstrip(".;").casefold()
-    if name in titles:
-        return titles[name]
-    if scope := _TITLE_SCOPE.match(name):
-        allowed = _SCOPE_LEVELS[scope[1]]
-        return {code for code in titles.get(name[scope.end():], ()) if levels[code] in allowed}
-    return set()
+    named, allowed = _destination_title(literal, titles)
+    return named if allowed is None else {code for code in named if levels[code] in allowed}
+
+
+def _explicit_destination_code(
+    literal: str, levels: dict[str, int], titles: dict[str, set[str]],
+) -> tuple[str | None, bool]:
+    """Return a possible code and whether the wording settles its use."""
+    literal = _clean(literal)
+    if leading := _DESTINATION_CODE.match(literal):
+        code = leading[1]
+        title = literal[leading.end():].lstrip(" ).,:;-–—")
+    elif trailing := _PARENTHETICAL_CODE.search(literal):
+        code = trailing[1]
+        title = literal[:trailing.start()]
+    else:
+        return None, False
+
+    level = levels.get(code)
+    if level is None:
+        return None, False
+    scope = _TITLE_SCOPE.match(literal.casefold())
+    named, title_levels = _destination_title(title, titles)
+    if (
+        (scope is not None and level not in _SCOPE_LEVELS[scope[1]])
+        or (title_levels is not None and level not in title_levels)
+        or (named and code not in named)
+    ):
+        return None, True
+    return code, not title or bool(named)
 
 
 def _complete_destination_codes(
     literal: str, levels: dict[str, int], titles: dict[str, set[str]],
 ) -> set[str]:
-    literal = literal.strip()
     named = _named_destination_codes(literal, levels, titles)
     if named:
         return named
-    if leading := _DESTINATION_CODE.match(literal):
-        code = leading[1]
-        title = literal[leading.end():].lstrip(" ).,:;-–—")
-        if code in levels and (not title or code in _named_destination_codes(title, levels, titles)):
-            return {code}
-    if trailing := _PARENTHETICAL_CODE.search(literal):
-        code = trailing[1]
-        if code in _named_destination_codes(literal[:trailing.start()], levels, titles):
-            return {code}
-    return set()
+    code, settled = _explicit_destination_code(literal, levels, titles)
+    return {code} if code is not None and settled else set()
 
 
 def _exclusion_destination(
@@ -140,11 +163,16 @@ def _exclusion_destination(
     cue = _DESTINATION_START.search(text)
     literal = text[cue.end():].strip() if cue else text
     # A complete official title can contain a conjunction or comma.
-    complete = _complete_destination_codes(literal, levels, titles)
-    if complete:
-        return next(iter(complete)) if len(complete) == 1 else None, literal, False
+    named = _named_destination_codes(literal, levels, titles)
+    if named:
+        return next(iter(named)) if len(named) == 1 else None, literal, False
+    explicit, settled = _explicit_destination_code(literal, levels, titles)
+    if explicit is not None and settled:
+        return explicit, literal, False
     if len(_CODE_TOKEN.findall(literal)) > 1:
         return None, literal, True
+    if settled:
+        return None, literal, False
 
     starts = [0]
     for separator in _DESTINATION_SEPARATOR.finditer(literal):
@@ -155,11 +183,7 @@ def _exclusion_destination(
             starts.append(separator.end())
     if any(_complete_destination_codes(literal[start:], levels, titles) for start in starts[1:]):
         return None, literal, True
-
-    explicit_code = _DESTINATION_CODE.match(literal) or _PARENTHETICAL_CODE.search(literal)
-    if explicit_code is not None and explicit_code[1] in levels:
-        return explicit_code[1], literal, False
-    return None, literal, False
+    return explicit, literal, False
 
 
 def _description_fields(
