@@ -816,3 +816,32 @@ The Census comparison status is `issue`. Wave 10 remains closed pending Census r
 The versioned checkpoint lives under `artifacts/synthetic-naics/scale-2022-wave9-execution/releases/262e13bf157dc5365bd48545cdadad90d6a7882403be6ae08912b64f5787769a/`. The counts-only comparison and replay evidence live under `artifacts/synthetic-naics/scale-2022-wave9-handoffs/round-2/`.
 
 The verified-ledger replay reproduced the held assembly, corpus, report and receipts byte for byte. A fresh isolated comparator process reproduced the counts-only comparison. The replay also verified that all 19,833 opening rows retained their original fields and that the ledger contains only Wave 9 request tranches. The 763 tests in the current project run passed. The legacy cold opening integration test passed in the full run. Independent code review, Ruff and Git whitespace checks found no blocking issues.
+
+## Plan 15 Wave 9 requalification and initial Wave 10 export
+
+[Plan 15](plans/15-synthetic-naics-2022-wave-9-requalification.md) reproduced the held Wave 9 assembly, release and counts-only Census comparison. The augmented comparison had one exact validation match and one near-duplicate test match. The isolated comparator excluded two synthetic descriptions in a single pass and verified the protection inventory before returning the survivor selection.
+
+The scoped qualification passed for 22,230 descriptions across 900 opened codes. It preserved all 19,833 Plan 14 rows field for field, including the two protected `623990` witnesses. All 24,379 historical attempts remain bound for subsequent collision screening. The survivor qualification retained the 100 Wave 9 activity decisions, three cited scope exceptions and all 14 resolved recurring pairs. It had zero semantic or fixed-rate failures. There are 270 quota gaps across qualified codes and 2,800 slots in Waves 10–11 awaiting qualification. Model fitting remains `out_of_scope`.
+
+| Census comparison arm | Role | Records | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+An independent reviewer reproduced the held checkpoint, isolated exclusion, survivor qualification and final comparison. A supplemental fresh-process replay on the final reviewed code reproduced the same canonical approval byte for byte. An independent source auditor approved the Wave 10 design for 100 codes in frozen manifest order, with 200 cited activities, zero scope exceptions and 300 close-code contrasts. The dispatcher authenticates both approvals against independent pins.
+
+The sealed `wave10-initial/` export in `artifacts/synthetic-naics/scale-2022-wave9-requalification/` contains 100 batches and 2,500 unique requests. The allocation is 800 short, 900 compact, 500 owner-style and 300 close-code requests. A separate dispatcher process reopened the same initial receipt and verified all 103 payloads byte for byte. Plan 15 ends at verified initial request export.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Aggregate isolated exclusion receipt | `9b2ebb20a2766362c84a9b1aa5864908a950241af8dc473d66bcd55738930dfa` |
+| Qualification receipt | `24b83517cb5582fedbc29950eb75aa6a96778dfda8ce2a565254986e8b63a1a1` |
+| Final counts-only Census comparison | `68d39bbed8a759b034b56200be10e88458e79033994ef0ebc2d7d867201ee290` |
+| Independent replay approval | `ed89cb5be19bb8f813c8aab76db2eb166c7200d08e639310878cfd33443689c2` |
+| Scoped pass receipt | `caa8217ddc6510a1d64d4d48003cdb7d24243a2b83c7b3f8f318bdd720e36860` |
+| Wave 10 source audit approval | `5bbe827a5a3d76f38da987845206ada7f92de8e806b6cbc8fb6cdb2e4d02855d` |
+| Wave 10 initial request receipt | `b60099998781bb0209e1d04c69c54c56bf58322eb57baa09e7b5ff0d821dc4c6` |
+
+The final reviewed code at `7d09183` passed 728 synthetic NAICS tests and 908 project tests. Both whole-change reviews, Ruff and Git whitespace checks passed before export. The final regression checks cover exclusion retries, stale replay custody and Wave 8 release compatibility.
