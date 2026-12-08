@@ -215,7 +215,7 @@ def test_development_reports_distinct_labels_denominators_and_private_routing(tm
             metric["population"]["denominator"],
         ) == (1, 1, 2)
     events = [json.loads(s) for s in (tmp_path / "audit/fixture.jsonl").read_text().splitlines()]
-    assert [e["status"] for e in events] == ["opening", "success", "promoted"]
+    assert [e["status"] for e in events] == ["opening", "success", "promotion_intent", "promoted"]
     assert events[-1]["artifacts"] == {"scorecard.json": pin(path)}
     assert events[-1]["public_outputs"] == []
     assert events[-1]["eligible_count"] == 2
@@ -366,8 +366,7 @@ def test_approved_linked_filed_aggregate_keeps_common_and_full_denominators(tmp_
     assert KEYS[0] not in json.dumps(record)
 
 
-@pytest.mark.parametrize("with_basis,expected", [(True, "frozen"), (False, "pending")])
-def test_comparison_requires_frozen_precision_and_disjoint_groups(tmp_path, refs, with_basis, expected):
+def comparison_fixture(tmp_path, refs, with_basis):
     a, f = fixture(tmp_path, refs, "adjudicated")
     keys = [f"study-private-{i}" for i in range(5)]
     df = pl.DataFrame(
@@ -409,6 +408,12 @@ def test_comparison_requires_frozen_precision_and_disjoint_groups(tmp_path, refs
     a["scopes"].append("R-ADJ-LINK")
     f["uses"] = ["linkage"]
     assign_member((a, f), "judged.parquet", df)
+    return a, f, keys
+
+
+@pytest.mark.parametrize("with_basis,expected", [(True, "frozen"), (False, "pending")])
+def test_comparison_requires_frozen_precision_and_disjoint_groups(tmp_path, refs, with_basis, expected):
+    a, f, keys = comparison_fixture(tmp_path, refs, with_basis)
     path = develop(refs, (a, f))
     assert json.loads(path.read_text())["comparison_status"] == expected
     entry = json.loads((tmp_path / "audit/fixture.jsonl").read_text().splitlines()[-1])
@@ -696,3 +701,247 @@ def test_linked_role_receipt_binds_member_pin_before_source_opening(tmp_path, re
     with pytest.raises(ValueError, match="linked filed assignment"):
         develop(refs, (a, f))
     assert '"opening"' not in (tmp_path / "audit/fixture.jsonl").read_text()
+
+
+@pytest.mark.parametrize("small", ["arm", "comparator", "cluster"])
+def test_interval_requires_contributors_on_each_side(tmp_path, refs, small):
+    # An arm can accept a different subset from its comparator under the same threshold workload.
+    keys = [f"case-{n}" for n in range(4)]
+    rows = pl.DataFrame(
+        {
+            "case_id": keys,
+            "description": ["beans"] * 4,
+            "judgment": ["leaf"] * 4,
+            "leaves": [[A]] * 4,
+            "ancestor": [None] * 4,
+            "phrase_id": keys,
+            "cluster_id": ["same", "same", "c", "d"] if small == "cluster" else [None] * 4,
+            "design_method": ["cluster"] * 4,
+            "inclusion_probability": [0.1] * 4,
+        }
+    )
+    batch = refs.rank(rows.select("case_id", "description"))
+    allowed = {"case-0", "case-1"} if small == "cluster" else {"case-0"}
+    limiting_arm = "bm25" if small == "comparator" else "fusion"
+    actions = [
+        (k, arm, "display" if arm != limiting_arm or k in allowed else "refer", None)
+        for k in keys
+        for arm in ARMS
+    ]
+    panel = run.score_panel(
+        batch,
+        rows,
+        refs.manifest,
+        track="adjudicated",
+        input_depth=2,
+        display_depth=1,
+        actions=pl.DataFrame(
+            actions,
+            orient="row",
+            schema=dict.fromkeys(["case_id", "arm", "action", "broader_code"], pl.String),
+        ),
+    )
+    report = run._interval_artifact(
+        panel,
+        rows,
+        {
+            "metrics": ["accepted_error"],
+            "groups": ["all"],
+            "weightings": ["population"],
+            "minimum_cell_size": 2,
+        },
+        "adjudicated",
+        {"input_depth": 2, "display_depth": 1},
+        {"comparator": "bm25", "replicates": 10000, "seed": 7},
+        "frozen",
+    )
+    assert report == {"track": "adjudicated", "label": "adjudicated_acceptable_codes", "status": "suppressed"}
+
+
+def test_output_directory_sync_rolls_back_before_logging_failure(tmp_path, refs, monkeypatch):
+    rec = fixture(tmp_path, refs, "filed")
+    root = tmp_path / "output"
+    sync = run._sync_dir
+    saw_rename = []
+
+    def fail_once(path):
+        if path == root and not saw_rename:
+            saw_rename.append((root / "fixture/scorecard.json").is_file())
+            raise OSError("fixture sync failure")
+        sync(path)
+
+    monkeypatch.setattr(run, "_sync_dir", fail_once)
+    with pytest.raises(OSError):
+        develop(refs, rec)
+    assert saw_rename == [True] and not (root / "fixture").exists()
+    events = [json.loads(s) for s in (tmp_path / "audit/fixture.jsonl").read_text().splitlines()]
+    assert events[-2]["status"] == "promotion_intent" and events[-1]["status"] == "promotion_failed"
+
+
+def test_final_receipt_failure_preserves_verified_publication_evidence(tmp_path, refs, monkeypatch):
+    rec = fixture(tmp_path, refs, "filed")
+    append = run._append_event
+
+    def fail(log, status, **values):
+        if status == "promoted":
+            raise OSError("fixture audit failure")
+        return append(log, status, **values)
+
+    monkeypatch.setattr(run, "_append_event", fail)
+    with pytest.raises(OSError):
+        develop(refs, rec)
+    events = [json.loads(s) for s in (tmp_path / "audit/fixture.jsonl").read_text().splitlines()]
+    assert [e["status"] for e in events[-2:]] == ["promotion_intent", "promotion_recovery_required"]
+    assert events[-2]["artifacts"] == {"scorecard.json": pin(tmp_path / "output/fixture/scorecard.json")}
+    assert events[-2]["freeze_digest"] == metadata_digest(rec[1])
+    assert len(list((tmp_path / "audit").rglob("recovery.json"))) == 1
+    with pytest.raises(FileExistsError):
+        develop(refs, rec)
+
+
+def test_mismatched_calibrated_comparator_withholds_interval_only(tmp_path, refs):
+    a, f, _keys = comparison_fixture(tmp_path, refs, True)
+    a["allowed_outputs"].append("intervals.json")
+    a["output_policy"]["intervals.json"] = a["output_policy"]["scorecard.json"]
+    a["interval_plan"] = f["interval_plan"] = {"comparator": "fusion", "replicates": 10000, "seed": 5}
+    f["uncertainty"] = "paired_intervals"
+    f["admission_digest"] = metadata_digest(a)
+    path = develop(refs, (a, f))
+    assert json.loads(path.read_text())["comparison_status"] == "frozen"
+    assert json.loads((path.parent / "intervals.json").read_text()) == {
+        "status": "withheld",
+        "reason": "frozen_comparator_mismatch",
+        "track": "adjudicated",
+    }
+
+
+@pytest.mark.parametrize("basis", [True, False])
+def test_calibrated_action_counts_use_estimation_judgments_only(tmp_path, refs, basis):
+    a, f, _keys = comparison_fixture(tmp_path, refs, basis)
+    name = "judged.parquet"
+    df = pl.read_parquet(Path(a["source_root"]) / name).with_columns(
+        pl.when(pl.col("case_id") == "study-private-4")
+        .then(pl.lit("ancestor"))
+        .otherwise(pl.col("judgment"))
+        .alias("judgment"),
+        pl.when(pl.col("case_id") == "study-private-4")
+        .then(pl.lit([]).cast(pl.List(pl.String)))
+        .otherwise(pl.col("leaves"))
+        .alias("leaves"),
+        pl.when(pl.col("case_id") == "study-private-4")
+        .then(pl.lit("11"))
+        .otherwise(pl.col("ancestor"))
+        .alias("ancestor"),
+    )
+    f["judgments_digest"] = metadata_digest({"judgments": df.select(FIELDS).to_dicts()})
+    f["comparison"]["operating_point"]["max_accepted_error"] = 0.5
+    action_names = ["action_display", "action_refer", "action_broader", "action_clarify", "broader_agreement"]
+    a["output_policy"]["scorecard.json"].update(
+        metrics=["missing_rank", *action_names], groups=["judgment=ancestor"], weightings=["pair"]
+    )
+    assign_member((a, f), name, df)
+    report = json.loads(develop(refs, (a, f)).read_text())
+    cells = {r["metric"]: r for r in report["rows"] if r["arm"] == "bm25"}
+    if basis:
+        assert report["comparison_status"] == "frozen" and set(action_names) <= cells.keys()
+        assert all(cells[m]["denominator"] == 1 for m in action_names)
+        assert [cells[m]["numerator"] for m in action_names] == [1.0, 0.0, 0.0, 0.0, 0.0]
+    else:
+        assert report["comparison_status"] == "pending" and set(cells) == {"missing_rank"}
+
+
+@pytest.mark.parametrize(
+    "key,reason",
+    [("minimum_gain_pp", "missing_minimum_gain"), ("max_accepted_error", "invalid_accepted_error_limit")],
+)
+def test_incomplete_owner_settings_keep_authorized_diagnostics(tmp_path, refs, key, reason):
+    a, f, _keys = comparison_fixture(tmp_path, refs, True)
+    f["comparison"]["operating_point"][key] = None
+    f["admission_digest"] = metadata_digest(a)
+    result = json.loads(develop(refs, (a, f)).read_text())
+    assert result["comparison_status"] == "pending" and any(
+        r["metric"] == "display_hit" for r in result["rows"]
+    )
+    event = json.loads((tmp_path / "audit/fixture.jsonl").read_text().splitlines()[-1])
+    assert reason in event["comparison"]["pending_reasons"]
+
+
+def test_unavailable_weighting_marks_private_aggregate_partial(tmp_path, refs):
+    a, f = fixture(tmp_path, refs, "filed")
+    a["output_policy"]["scorecard.json"]["weightings"] = ["pair", "population"]
+    f["admission_digest"] = metadata_digest(a)
+    result = json.loads(develop(refs, (a, f)).read_text())
+    assert result["status"] == "partial" and {r["weighting"] for r in result["rows"]} == {"pair"}
+
+
+def test_conditional_metric_complement_within_group_is_suppressed(tmp_path, refs):
+    a, f, _ = comparison_fixture(tmp_path, refs, False)
+    name = "judged.parquet"
+    table = pl.read_parquet(Path(a["source_root"]) / name)
+    table = table.with_columns(
+        pl.when(pl.col("case_id") == "study-private-4")
+        .then(pl.lit("insufficient"))
+        .otherwise(pl.col("judgment"))
+        .alias("judgment"),
+        pl.when(pl.col("case_id") == "study-private-4")
+        .then(pl.lit([]).cast(pl.List(pl.String)))
+        .otherwise(pl.col("leaves"))
+        .alias("leaves"),
+    )
+    f["judgments_digest"] = metadata_digest({"judgments": table.select(FIELDS).to_dicts()})
+    a["output_policy"]["scorecard.json"].update(metrics=["missing_rank", "input_hit"], minimum_cell_size=2)
+    assign_member((a, f), name, table)
+    assert json.loads(develop(refs, (a, f)).read_text())["status"] == "suppressed"
+
+
+def test_failed_rollback_retains_intent_after_output_became_visible(tmp_path, refs, monkeypatch):
+    rec = fixture(tmp_path, refs, "filed")
+    root = tmp_path / "output"
+    sync, rename = run._sync_dir, run.os.rename
+
+    def sync_except_root(path):
+        if path == root:
+            raise OSError("fixture root sync")
+        return sync(path)
+
+    def refuse_rollback(src, dst):
+        if src == root / "fixture":
+            raise OSError("fixture rollback")
+        return rename(src, dst)
+
+    monkeypatch.setattr(run, "_sync_dir", sync_except_root)
+    monkeypatch.setattr(run.os, "rename", refuse_rollback)
+    with pytest.raises(OSError):
+        develop(refs, rec)
+    events = [json.loads(s) for s in (tmp_path / "audit/fixture.jsonl").read_text().splitlines()]
+    assert events[-1]["status"] == "promotion_recovery_required" and events[-1]["phase"] == "rollback"
+    assert events[-2]["artifacts"] == {"scorecard.json": pin(root / "fixture/scorecard.json")}
+    assert len(list((tmp_path / "audit").rglob("recovery.json"))) == 1
+
+
+def test_public_interval_requires_verified_dependence_coverage(tmp_path, refs):
+    a, f = fixture(tmp_path, refs, "filed")
+    a["allowed_outputs"].append("intervals.json")
+    a["output_policy"]["intervals.json"] = a["output_policy"]["scorecard.json"] | {
+        "metrics": ["mrr"],
+        "weightings": ["pair"],
+    }
+    a["interval_plan"] = f["interval_plan"] = {"comparator": "bm25", "replicates": 10000, "seed": 3}
+    f["uncertainty"] = "paired_intervals"
+    f["uses"] = ["publication"]
+    a["public_outputs"] = f["public_outputs"] = ["intervals.json"]
+    f["admission_digest"] = metadata_digest(a)
+    path = develop(refs, (a, f))
+    assert json.loads((path.parent / "intervals.json").read_text()) == {
+        "track": "filed",
+        "label": "filed_agreement",
+        "status": "suppressed",
+    }
+
+
+def test_diagnostic_with_held_operating_metrics_marks_output_partial(tmp_path, refs):
+    a, f, _ = comparison_fixture(tmp_path, refs, False)
+    a["output_policy"]["scorecard.json"].update(metrics=["input_hit", "action_display"], weightings=["pair"])
+    f["admission_digest"] = metadata_digest(a)
+    result = json.loads(develop(refs, (a, f)).read_text())
+    assert result["status"] == "partial" and {r["metric"] for r in result["rows"]} == {"input_hit"}

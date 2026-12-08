@@ -388,7 +388,7 @@ def _contrast_rows(left, right, metrics, weights, positions, design, weighting, 
     scope = np.column_stack([paired, arm_mask, ref_mask]) * weights[:, None]
     sums = _cluster_sums(scope, cluster, count)
     paired_eff, arm_eff, ref_eff = np.split(_effective(sums), 3)
-    group_count = (sums[:, :len(metrics)] > 0).sum(axis=0)
+    group_count, arm_groups, ref_groups = np.split((sums > 0).sum(axis=0), 3)
     unlinked = paired[cluster < 0].sum(axis=0)
     design_reason = design.reason
     if design.method == "bootstrap_replicate_weights" and weighting != "population":
@@ -423,6 +423,8 @@ def _contrast_rows(left, right, metrics, weights, positions, design, weighting, 
             "method": design.method, "reason": reason, "replicates": replicates,
             "defined_replicates": valid_replicates, "paired_count": int(paired[:, i].sum()),
             "group_count": len(left), "arm_denominator": den[i], "comparator_denominator": ref_den[i],
+            "arm_count": int(arm_mask[:, i].sum()), "comparator_count": int(ref_mask[:, i].sum()),
+            "arm_cluster_count": int(arm_groups[i]), "comparator_cluster_count": int(ref_groups[i]),
             "cluster_count": int(group_count[i]), "effective_clusters": paired_eff[i],
             "arm_effective_clusters": arm_eff[i], "comparator_effective_clusters": ref_eff[i],
             "unlinked_count": int(unlinked[i]), "linked_count": int(paired[:, i].sum() - unlinked[i]),

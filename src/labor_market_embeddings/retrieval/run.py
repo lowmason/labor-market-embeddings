@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from collections import Counter
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -16,6 +17,7 @@ from .admission import authorize_read, metadata_digest, run_admitted_read
 from .candidates import CandidateManifest
 from .decision import (
     OperatingPoint,
+    _operating_point_issues,
     apply_calibration,
     calibrate_actions,
     freeze_comparison,
@@ -50,7 +52,17 @@ _STRATA = {
     "copy_stratum",
 }
 _DESIGN = {"cluster_id", "design_stratum", "split", "design_method", "replicate_weights"}
-_OPERATING_METRICS = {"end_to_end_display_hit", "accepted_error", "referrals_per_100", "acceptance_rate"}
+_OPERATING_METRICS = {
+    "end_to_end_display_hit",
+    "accepted_error",
+    "referrals_per_100",
+    "acceptance_rate",
+    "broader_agreement",
+    "action_broader",
+    "action_clarify",
+    "action_refer",
+    "action_display",
+}
 _RAW_METRICS = {"mrr", "display_hit", "input_hit", "lca_level", "missing_rank"}
 _FILED_METRICS = {"hit_at_1", "hit_at_5", "hit_at_10"}
 _ADJ_METRICS = {"judgment_leaf", "judgment_ancestor", "judgment_insufficient"}
@@ -371,7 +383,10 @@ def _comparison_inputs(admission, freeze, permit, depths):
     ):
         raise ValueError("Missing assigned calibration/estimation scope")
     target = settings.get("operating_point")
-    if not isinstance(target, dict) or any(target.get(key) != value for key, value in depths.items()):
+    if target is not None and (
+        not isinstance(target, dict)
+        or any(target[key] != value for key, value in depths.items() if target.get(key) is not None)
+    ):
         raise ValueError("Operating point differs from the frozen workload depths")
     return settings
 
@@ -379,6 +394,19 @@ def _comparison_inputs(admission, freeze, permit, depths):
 def _operating_panel(cases, batch, references, settings, depths):
     if settings is None:
         return None, _pending("missing_comparison_freeze")
+    raw_target = settings.get("operating_point")
+    if raw_target is None:
+        return None, _pending("missing_operating_point")
+    target = OperatingPoint(
+        **{
+            **dict.fromkeys(
+                ("input_depth", "display_depth", "referrals_per_100", "minimum_gain_pp", "max_accepted_error")
+            ),
+            **raw_target,
+        }
+    )
+    if issues := _operating_point_issues(target):
+        return None, _pending(*issues)
     if settings.get("supported_precision") is not True or not re.fullmatch(
         r"[0-9a-f]{64}", str(settings.get("precision_basis_digest"))
     ):
@@ -411,7 +439,6 @@ def _operating_panel(cases, batch, references, settings, depths):
     )
     if weighting not in expressions or column and (column not in cal or cal[column].null_count()):
         return None, _pending("unsupported_primary_weighting")
-    target = OperatingPoint(**settings["operating_point"])
     cal_rank = _rank_subset(batch, cal["case_id"].to_list())
     if cal_rank.rankings.is_empty():
         return None, _pending("missing_scorable_calibration_cases")
@@ -445,6 +472,11 @@ def _operating_panel(cases, batch, references, settings, depths):
     return scores if rule.status == "frozen" else None, rule.receipt
 
 
+def _coverage_status(cells, policy, arms):
+    requested = arms * len(policy["metrics"]) * len(policy["groups"]) * len(policy["weightings"])
+    return "complete" if cells.height == requested else "partial"
+
+
 def _artifact(scores, policy, track, depths, *, full_count=None, comparison_status="pending"):
     rows = scores.aggregates.filter(
         pl.col("metric").is_in(policy["metrics"])
@@ -459,12 +491,13 @@ def _artifact(scores, policy, track, depths, *, full_count=None, comparison_stat
     if (
         rows.is_empty()
         or rows["eligible_count"].min() < threshold
+        or any(0 < n < threshold for n in rows["group_count"] - rows["eligible_count"])
         or any(0 < count < threshold for count in complementary)
     ):
         return {**common, "status": "suppressed"}
     result = {
         **common,
-        "status": "complete",
+        "status": _coverage_status(rows, policy, len(_ARMS)),
         "comparison_status": comparison_status,
         **depths,
         "rows": rows.select(_OUTPUT_COLUMNS).sort("group", "metric", "arm", "weighting").to_dicts(),
@@ -497,7 +530,7 @@ def _interval_plan(admission, freeze, policies):
     return plan
 
 
-def _interval_artifact(scores, cases, policy, track, depths, plan, status):
+def _interval_artifact(scores, cases, policy, track, depths, plan, status, *, public=False):
     keys = scores.case_metrics["case_id"].unique().to_list()
     design = cases.filter(pl.col("case_id").is_in(keys)).select(
         "case_id", *sorted((_DESIGN - {"split"}) & set(cases.columns))
@@ -519,10 +552,23 @@ def _interval_artifact(scores, cases, policy, track, depths, plan, status):
     threshold = policy["minimum_cell_size"]
     if (
         cells.is_empty()
-        or cells["paired_count"].min() < threshold
+        or any(cells[field].min() < threshold for field in ("paired_count", "arm_count", "comparator_count"))
         or any(
             0 < n < threshold
-            for field in ("linked_count", "unlinked_count", "cluster_count")
+            for field in ("arm_count", "comparator_count")
+            for n in cells["group_count"] - cells[field]
+        )
+        or public
+        and any(cells[field].min() < threshold for field in ("arm_cluster_count", "comparator_cluster_count"))
+        or any(
+            0 < n < threshold
+            for field in (
+                "linked_count",
+                "unlinked_count",
+                "cluster_count",
+                "arm_cluster_count",
+                "comparator_cluster_count",
+            )
             for n in cells[field]
         )
         or any(0 < len(keys) - n < threshold for n in cells["group_count"])
@@ -560,7 +606,7 @@ def _interval_artifact(scores, cases, policy, track, depths, plan, status):
     )
     return {
         **common,
-        "status": "complete",
+        "status": _coverage_status(cells, policy, len(_ARMS) - 1),
         "comparison_status": status,
         **depths,
         "rows": cells.with_columns(safe_method)
@@ -617,9 +663,26 @@ def _stage_scores(
                         **policy,
                         "metrics": [m for m in policy["metrics"] if m not in _OPERATING_METRICS],
                     }
-                if name == "intervals.json":
+                if (
+                    name == "intervals.json"
+                    and rule["status"] == "frozen"
+                    and intervals["comparator"] != rule["comparator"]
+                ):
+                    report = {
+                        "status": "withheld",
+                        "reason": "frozen_comparator_mismatch",
+                        "track": scoring_track,
+                    }
+                elif name == "intervals.json":
                     report = _interval_artifact(
-                        selected, rows, policy, scoring_track, depths, intervals, rule["status"]
+                        selected,
+                        rows,
+                        policy,
+                        scoring_track,
+                        depths,
+                        intervals,
+                        rule["status"],
+                        public=name in permit.public_outputs,
                     )
                 else:
                     report = _artifact(
@@ -630,7 +693,7 @@ def _stage_scores(
                         comparison_status=rule["status"],
                         full_count=panels[permit.track].height if kind == "linked" else None,
                     )
-                if kind == "linked" and report["status"] == "complete":
+                if kind == "linked" and report["status"] != "suppressed":
                     judged = panels["adjudicated"].filter(pl.col("case_id").is_in(rows["case_id"].to_list()))
                     common_scores = score_panel(
                         batch,
@@ -641,10 +704,14 @@ def _stage_scores(
                         **depths,
                     )
                     judged_report = _artifact(common_scores, policy, "adjudicated", depths)
-                    if judged_report["status"] == "complete":
+                    if judged_report["status"] != "suppressed":
                         report["adjudicated_rows"] = judged_report["rows"]
+                        if judged_report["status"] == "partial":
+                            report["status"] = "partial"
                     else:
                         report = {"label": report["label"], "track": "filed", "status": "suppressed"}
+                if report["status"] == "complete" and policy["metrics"] != policies[name]["metrics"]:
+                    report["status"] = "partial"
                 hashes[name] = _write_json(stage / name, report)
         if kind == permit.track:
             if kind == "filed":
@@ -741,7 +808,10 @@ def run_development(
 
     hashes = {}
     audit = {}
-    with tempfile.TemporaryDirectory(dir=permit.audit_root) as scratch:
+    with ExitStack() as cleanup:
+        workspace = tempfile.TemporaryDirectory(dir=permit.audit_root, delete=False)
+        cleanup.callback(workspace.cleanup)
+        scratch = workspace.name
         stage = Path(scratch) / "artifacts"
         stage.mkdir(mode=0o700)
 
@@ -791,10 +861,46 @@ def run_development(
                         raise ValueError("Staged aggregate changed before promotion")
             if destination.exists() or destination.is_symlink():
                 raise FileExistsError("Run destination already exists")
+            # Persist the verified inventory before the first change to the final destination.
+            _append_event(
+                log,
+                "promotion_intent",
+                run_id=run_id,
+                freeze_digest=permit.freeze_digest,
+                artifacts=hashes,
+                public_outputs=list(permit.public_outputs),
+                **audit,
+            )
             os.rename(stage, destination)
-            _sync_dir(permit.output_root)
         except BaseException as exc:
             _append_event(log, "promotion_failed", error_type=type(exc).__name__)
             raise
-        _append_event(log, "promoted", artifacts=hashes, public_outputs=list(permit.public_outputs), **audit)
+        try:
+            _sync_dir(permit.output_root)
+        except BaseException as sync_error:
+            try:
+                os.rename(destination, stage)
+                _sync_dir(permit.output_root)
+                _sync_dir(stage.parent)
+            except BaseException as rollback_error:
+                cleanup.pop_all()  # Preserve the private journal and any restored files for reconciliation.
+                _append_event(
+                    log,
+                    "promotion_recovery_required",
+                    phase="rollback",
+                    error_type=type(rollback_error).__name__,
+                )
+                raise
+            _append_event(log, "promotion_failed", error_type=type(sync_error).__name__)
+            raise
+        try:
+            _append_event(
+                log, "promoted", artifacts=hashes, public_outputs=list(permit.public_outputs), **audit
+            )
+        except BaseException as exc:
+            cleanup.pop_all()  # The verified destination is visible; its private intent remains authoritative.
+            _append_event(
+                log, "promotion_recovery_required", phase="final_audit", error_type=type(exc).__name__
+            )
+            raise
         return destination / ("scorecard.json" if "scorecard.json" in policies else next(iter(policies)))
