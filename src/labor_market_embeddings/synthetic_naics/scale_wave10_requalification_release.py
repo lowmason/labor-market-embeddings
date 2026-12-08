@@ -34,7 +34,7 @@ PLAN_PATH = (
     / "specs/plans/16-synthetic-naics-2022-wave-10-requalification.md"
 )
 PASS_SHA256 = "75247fdd5935af2194fff10a1fa6bdd8ab3ec2a1711958660d0ee0e941ea1b28"
-DESIGN_AUDIT_SHA256 = None
+DESIGN_AUDIT_SHA256 = "26f4b4155de3528660c1a5dba1280b1b8dcaee6aee78a593e9495691689b5a88"
 DESIGNERS = ("plan16-wave11-design-a", "plan16-wave11-design-b")
 DESIGN_AUDITOR = "plan16-wave11-source-auditor"
 WAVE11_INELIGIBLE = REPLAY_INELIGIBLE | {"plan16-task4-implementer"}
