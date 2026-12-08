@@ -530,6 +530,20 @@ def _interval_plan(admission, freeze, policies):
     return plan
 
 
+def _has_small_support_cell(cells, threshold):
+    # The two denominators, their union and the group size determine this entire table.
+    paired = cells["paired_count"]
+    arm = cells["arm_count"]
+    comparator = cells["comparator_count"]
+    support_cells = (
+        cells["group_count"] - paired,  # neither
+        paired - comparator,  # arm only
+        paired - arm,  # comparator only
+        arm + comparator - paired,  # both
+    )
+    return any(((counts > 0) & (counts < threshold)).any() for counts in support_cells)
+
+
 def _interval_artifact(scores, cases, policy, track, depths, plan, status, *, public=False):
     keys = scores.case_metrics["case_id"].unique().to_list()
     design = cases.filter(pl.col("case_id").is_in(keys)).select(
@@ -552,6 +566,7 @@ def _interval_artifact(scores, cases, policy, track, depths, plan, status, *, pu
     threshold = policy["minimum_cell_size"]
     if (
         cells.is_empty()
+        or _has_small_support_cell(cells, threshold)
         or any(cells[field].min() < threshold for field in ("paired_count", "arm_count", "comparator_count"))
         or any(
             0 < n < threshold

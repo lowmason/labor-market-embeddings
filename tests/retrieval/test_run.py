@@ -945,3 +945,65 @@ def test_diagnostic_with_held_operating_metrics_marks_output_partial(tmp_path, r
     f["admission_digest"] = metadata_digest(a)
     result = json.loads(develop(refs, (a, f)).read_text())
     assert result["status"] == "partial" and {r["metric"] for r in result["rows"]} == {"input_hit"}
+
+
+@pytest.mark.parametrize(
+    "count,comparator,arm,counts,suppress",
+    [
+        (5, (0, 1, 2), (1, 2, 3), (5, 3, 3, 4), True),
+        (5, (0, 1), (2, 3), (5, 2, 2, 4), True),
+        (6, (0, 1, 2), (1, 2, 3), (6, 3, 3, 4), True),
+        (7, (0, 1, 2, 3), (2, 3, 4), (7, 3, 4, 5), True),
+        (7, (2, 3, 4), (0, 1, 2, 3), (7, 4, 3, 5), True),
+        (7, (0, 1, 2), (2, 3, 4), (7, 3, 3, 5), True),
+        (8, (0, 1, 2, 3), (2, 3, 4, 5), (8, 4, 4, 6), False),
+    ],
+    ids=["five-overlap", "neither", "six-overlap", "arm-only", "comparator-only", "both", "all-adequate"],
+)
+def test_interval_withholds_small_complement_of_paired_union(refs, count, comparator, arm, counts, suppress):
+    keys = [f"test-{n}" for n in range(count)]
+    cases = pl.DataFrame(
+        {
+            "case_id": keys,
+            "description": ["beans"] * count,
+            "judgment": ["leaf"] * count,
+            "leaves": [[A]] * count,
+            "ancestor": [None] * count,
+            "phrase_id": keys,
+            "cluster_id": keys,
+            "design_method": ["cluster"] * count,
+        }
+    )
+    batch = refs.rank(cases.select("case_id", "description"))
+    display = {name: {keys[n] for n in arm} for name in ARMS}
+    display["bm25"] = {keys[n] for n in comparator}
+    actions = pl.DataFrame(
+        [(key, arm, "display" if key in display[arm] else "refer", None) for key in keys for arm in ARMS],
+        orient="row",
+        schema=dict.fromkeys(["case_id", "arm", "action", "broader_code"], pl.String),
+    )
+    depths = {"input_depth": 2, "display_depth": 1}
+    panel = run.score_panel(batch, cases, refs.manifest, track="adjudicated", actions=actions, **depths)
+    plan = {"comparator": "bm25", "replicates": 10000, "seed": 7}
+    contrasts = run.paired_intervals(
+        panel, cluster_by_case=cases.select("case_id", "cluster_id", "design_method"), **plan
+    )
+    conditional = contrasts.filter((pl.col("metric") == "accepted_error") & (pl.col("group") == "all"))
+    assert conditional.select(
+        "group_count", "arm_count", "comparator_count", "paired_count"
+    ).unique().rows() == [counts]
+    policy = {
+        "metrics": ["accepted_error", "action_display"],
+        "groups": ["all"],
+        "weightings": ["pair"],
+        "minimum_cell_size": 2,
+    }
+    report = run._interval_artifact(panel, cases, policy, "adjudicated", depths, plan, "frozen", public=True)
+    if suppress:
+        assert report == {
+            "status": "suppressed",
+            "label": "adjudicated_acceptable_codes",
+            "track": "adjudicated",
+        }
+    else:
+        assert report["status"] == "complete" and len(report["rows"]) == 6
