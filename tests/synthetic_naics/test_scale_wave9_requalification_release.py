@@ -348,3 +348,310 @@ def test_post_export_replay_cannot_create_hold(scoped, stop, tmp_path):
     with pytest.raises(ValueError, match="already exists"):
         scoped.independent_replay(stop, run, "live-operator")
     assert not (run / "hold").exists()
+
+
+def test_wave10_rejects_untrusted_invocation(scoped, tmp_path):
+    with pytest.raises(ValueError, match="pinned"):
+        scoped.dispatch_wave10(tmp_path, replay_sha256="0" * 64, audit_sha256="1" * 64)
+    assert not (tmp_path / "hold").exists()
+
+
+@pytest.fixture
+def wave10_inputs(scoped, qualified_stop, monkeypatch):
+    from test_scale_ledger import plan
+
+    from labor_market_embeddings.synthetic_naics import scale_cli
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    stop, run, approval = qualified_stop
+    monkeypatch.setattr(scoped, "REPLAY_SHA256", _hash(approval))
+    passed = scoped.scoped_pass(stop, run, approval)
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", lambda root: stop)
+    monkeypatch.setattr(scoped, "PASS_SHA256", _hash(passed.read_bytes()))
+    operator = run / "operator"
+    operator.mkdir()
+    frozen = run.parent / "scale-2022"
+    frozen.mkdir()
+    codes = [f"110{i:03}" for i in reversed(range(100))]
+    design = {c: plan(c, codes[(i + 1) % 100]) for i, c in enumerate(codes)}
+    manifest = pl.DataFrame({"code": codes, "sector_code": "11", "wave": 10})
+    references = pl.DataFrame(
+        {
+            "code": codes,
+            "kind": "definition",
+            "locator": codes,
+            "text": [f"Fictional activity {c}" for c in codes],
+        }
+    )
+    config = scale_cli.SCALE_CONFIG.read_bytes()
+    (frozen / "config.json").write_bytes(config)
+    monkeypatch.setitem(scoped.source.PINS, "scale-2022/config.json", _hash(config))
+    raw = _json(design)
+    (operator / "wave10-design.json").write_bytes(raw)
+    audit = {
+        "schema_version": 1,
+        "decision": "approved",
+        "pass_sha256": _hash(passed.read_bytes()),
+        "design_sha256": _hash(raw),
+        "approved_codes": codes,
+        "designers": ["plan15-wave10-design-a", "plan15-wave10-design-b"],
+        "reviewer_id": "plan15-wave10-source-auditor",
+    }
+    for name, frame in (("manifest", manifest), ("references", references)):
+        path = frozen / f"{name}.parquet"
+        frame.write_parquet(path)
+        pin = _hash(path.read_bytes())
+        monkeypatch.setitem(scoped.source.PINS, f"scale-2022/{name}.parquet", pin)
+        audit[f"{name}_sha256"] = pin
+    raw = _json(audit)
+    (operator / "wave10-design-audit.json").write_bytes(raw)
+    monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
+    return run, {"replay_sha256": _hash(approval), "audit_sha256": _hash(raw)}, codes
+
+
+def test_wave10_initial_export_and_verified_reopen(scoped, wave10_inputs):
+    import json
+
+    run, pins, codes = wave10_inputs
+    with pytest.raises(ValueError):
+        scoped.dispatch_wave10(run, **pins, reopen=True)
+    assert not (run / "wave10-initial").exists()
+    receipt = scoped.dispatch_wave10(run, **pins)
+    data = json.loads((receipt.parent / "dispatch.json").read_bytes())
+    assert data["manifest_order"] == codes
+    packet = json.loads((run / "replay-approval.json").read_bytes())
+    parents = json.loads(receipt.read_bytes())["parents"]
+    continuation = json.loads((run / "assembly/continuation.json").read_bytes())
+    assert data["wave"] == 10 and data["round"] == 1
+    assert (
+        parents["continuation_sha256"] == packet["files"]["assembly/continuation.json"]
+    )
+    assert parents["opening_corpus_sha256"] == continuation["opening_corpus_sha256"]
+    assert (
+        parents["opening_selection_sha256"] == continuation["opening_selection_sha256"]
+    )
+    assert data["attempted"] == 2500
+    assert data["run"] == str(run)
+    assert data["plan_sha256"] == scoped.PLAN_SHA256
+    assert scoped.dispatch_wave10(run, **pins, reopen=True) == receipt
+    (receipt.parent / f"{codes[-1]}.jsonl").write_bytes(b"wrong batch")
+    for reopen in (True, False):
+        with pytest.raises(ValueError):
+            scoped.dispatch_wave10(run, **pins, reopen=reopen)
+    assert not (run / "hold").exists()
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "hold",
+        "comparison",
+        "assembly/continuation.json",
+        "qualification/report.json",
+        "scoped-pass/status.json",
+        "replay-approval.json",
+        "operator/wave10-design.json",
+        "operator/wave10-design-audit.json",
+        "manifest.parquet",
+        "references.parquet",
+        "config.json",
+        "replay_substitute",
+        "substitute",
+    ],
+)
+def test_wave10_drift_blocks_export_and_reopen(scoped, wave10_inputs, cached, target):
+    import json
+
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    run, pins, codes = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+    if target == "hold":
+        (run / "hold").mkdir()
+    elif target == "comparison":
+        path = run / "qualification/comparison.json"
+        comparison = json.loads(path.read_bytes())
+        comparison["augmented"]["match_counts"]["test"]["exact"] = 1
+        path.write_bytes(_json(comparison))
+    elif target == "replay_substitute":
+        path = run / "replay-approval.json"
+        path.write_bytes(b"{}")
+        pins["replay_sha256"] = _hash(path.read_bytes())
+    elif target == "substitute":
+        path = run / "operator/wave10-design.json"
+        design = json.loads(path.read_bytes())
+        design[codes[0]]["activities"]["a"] = "fabricate fictional spheres"
+        path.write_bytes(_json(design))
+        audit_path = run / "operator/wave10-design-audit.json"
+        audit = json.loads(audit_path.read_bytes())
+        audit["design_sha256"] = _hash(path.read_bytes())
+        audit_path.write_bytes(_json(audit))
+        pins["audit_sha256"] = _hash(audit_path.read_bytes())
+    elif target.endswith(".parquet") or target == "config.json":
+        (run.parent / "scale-2022" / target).write_bytes(b"replaced")
+    else:
+        (run / target).write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
+    assert (run / "wave10-initial").exists() == cached
+    assert (run / "hold").exists() == (
+        target == "hold"
+        or (not cached and target not in ("substitute", "replay_substitute"))
+    )
+
+
+def test_wave10_rejects_path_alias_without_holding_run(scoped, wave10_inputs):
+    run, pins, _ = wave10_inputs
+    alias = run.parent / "alias"
+    alias.symlink_to(run.parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="location"):
+        scoped.dispatch_wave10(alias / run.name, **pins)
+    assert not (run / "hold").exists()
+
+
+def test_wave10_requires_independent_source_audit_even_with_pin(
+    scoped, wave10_inputs, monkeypatch
+):
+    import json
+
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    run, pins, _ = wave10_inputs
+    path = run / "operator/wave10-design-audit.json"
+    audit = json.loads(path.read_bytes())
+    audit["designers"] = [" PLAN15-WAVE10-SOURCE-AUDITOR "]
+    raw = _json(audit)
+    path.write_bytes(raw)
+    monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
+    pins["audit_sha256"] = _hash(raw)
+    with pytest.raises(ValueError, match="held"):
+        scoped.dispatch_wave10(run, **pins)
+    assert not (run / "wave10-initial").exists()
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "auditor", ["alternate-auditor", " PLAN15-INDEPENDENT-REPLAY-REVIEWER "]
+)
+def test_wave10_reserved_auditor(scoped, wave10_inputs, monkeypatch, cached, auditor):
+    import json
+
+    from labor_market_embeddings.synthetic_naics.cli import _hash, _json
+
+    run, pins, _ = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+    path = run / "operator/wave10-design-audit.json"
+    audit = json.loads(path.read_bytes())
+    audit["reviewer_id"] = auditor
+    raw = _json(audit)
+    path.write_bytes(raw)
+    monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", _hash(raw))
+    pins["audit_sha256"] = _hash(raw)
+    with pytest.raises(ValueError, match="held"):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
+    assert (run / "wave10-initial").exists() == cached
+
+
+def test_failed_qualification_rerun_preserves_sealed_export(
+    scoped, wave10_inputs, qualified_stop
+):
+    run, pins, _ = wave10_inputs
+    stop, _, approval = qualified_stop
+    receipt = scoped.dispatch_wave10(run, **pins)
+    original = receipt.read_bytes()
+    with pytest.raises(ValueError):
+        scoped.qualify_survivors(stop, b"stale selection", {}, run)
+    assert not (run / "hold").exists()
+    scoped.scoped_pass(stop, run, approval, existing_only=True)
+    assert scoped.dispatch_wave10(run, **pins, reopen=True).read_bytes() == original
+
+
+@pytest.mark.parametrize("arm", ["baseline", "augmented"])
+@pytest.mark.parametrize("role", ["validation", "test"])
+@pytest.mark.parametrize("kind", ["exact", "near_duplicate"])
+@pytest.mark.parametrize("cached", [False, True])
+def test_wave10_comparison_counts(scoped, wave10_inputs, arm, role, kind, cached):
+    import json
+
+    from labor_market_embeddings.synthetic_naics.cli import _json
+
+    run, pins, _ = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+    path = run / "qualification/comparison.json"
+    evidence = json.loads(path.read_bytes())
+    evidence[arm]["match_counts"][role][kind] = 1
+    path.write_bytes(_json(evidence))
+    with pytest.raises(ValueError):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
+
+
+def test_wave10_missing_payload_and_ordinary_execution(scoped, wave10_inputs):
+    run, pins, codes = wave10_inputs
+    ordinary = run.parent / scoped.source.RUN
+    ordinary.mkdir()
+    with pytest.raises(ValueError, match="location"):
+        scoped.dispatch_wave10(ordinary, **pins)
+    receipt = scoped.dispatch_wave10(run, **pins)
+    (receipt.parent / f"{codes[0]}.jsonl").unlink()
+    with pytest.raises(ValueError):
+        scoped.dispatch_wave10(run, **pins, reopen=True)
+    assert not (run / "hold").exists()
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_wave10_authenticates_each_sealed_payload(scoped, wave10_inputs, missing):
+    run, pins, codes = wave10_inputs
+    receipt = scoped.dispatch_wave10(run, **pins)
+    files = sorted(receipt.parent.iterdir())
+    assert {p.name for p in files} == {
+        "receipt.json",
+        "design.json",
+        "slots.json",
+        "dispatch.json",
+        *(f"{code}.jsonl" for code in codes),
+    }
+    for path in files:
+        original = path.read_bytes()
+        if missing:
+            path.unlink()
+        else:
+            path.write_bytes(b"changed")
+        with pytest.raises(ValueError):
+            scoped.dispatch_wave10(run, **pins, reopen=True)
+        path.write_bytes(original)
+    assert scoped.dispatch_wave10(run, **pins, reopen=True) == receipt
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_wave10_cold_checks_current_upstream(
+    scoped, wave10_inputs, monkeypatch, cached
+):
+    run, pins, _ = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+
+    def reject(root):
+        assert root == run.parent
+        raise ValueError("Changed receipt")
+
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", reject)
+    with pytest.raises(ValueError, match="held"):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
+    assert (run / "hold").exists() == (not cached)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_wave10_requires_approved_plan(scoped, wave10_inputs, monkeypatch, cached):
+    run, pins, _ = wave10_inputs
+    if cached:
+        scoped.dispatch_wave10(run, **pins)
+    wrong = run / "changed-plan.md"
+    wrong.write_bytes(b"modified")
+    monkeypatch.setattr(scoped, "PLAN", wrong)
+    with pytest.raises(ValueError):
+        scoped.dispatch_wave10(run, **pins, reopen=cached)
+    assert not (run / "hold").exists()

@@ -419,6 +419,19 @@ def _wave9_initial(args):
     )
 
 
+def _wave10_initial(args):
+    from .scale_wave9_requalification_release import dispatch_wave10
+
+    print(
+        dispatch_wave10(
+            args.run_dir,
+            replay_sha256=args.replay_sha256,
+            audit_sha256=args.audit_sha256,
+            reopen=args.reopen,
+        )
+    )
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -541,6 +554,15 @@ def main(argv=None) -> None:
     wave9.add_argument("--audit-sha256", required=True)
     wave9.add_argument("--reopen", action="store_true")
     wave9.set_defaults(handler=_wave9_initial)
+
+    wave10 = commands.add_parser(
+        "wave10-initial", help="Open or verify initial Wave 10 requests"
+    )
+    wave10.add_argument("--run-dir", type=Path, required=True)
+    wave10.add_argument("--replay-sha256", required=True)
+    wave10.add_argument("--audit-sha256", required=True)
+    wave10.add_argument("--reopen", action="store_true")
+    wave10.set_defaults(handler=_wave10_initial)
 
     requests = commands.add_parser("requests")
     requests.add_argument("--design", type=Path, required=True)

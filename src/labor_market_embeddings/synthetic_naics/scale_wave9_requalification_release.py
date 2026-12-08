@@ -382,3 +382,137 @@ def _authenticate_pass(stop, run, approval, existing_only):
         existing_only=existing_only,
     )
     return run / "scoped-pass/receipt.json"
+
+
+PLAN = (
+    Path(__file__).resolve().parents[3]
+    / "specs/plans/15-synthetic-naics-2022-wave-9-requalification.md"
+)
+PLAN_SHA256 = "c8781df98f802df86168133ab09cac91725663a7cae61e1d4c507b189a2ec369"
+PASS_SHA256 = "caa8217ddc6510a1d64d4d48003cdb7d24243a2b83c7b3f8f318bdd720e36860"
+DESIGN_AUDIT_SHA256 = ""
+DESIGNERS = ["plan15-wave10-design-a", "plan15-wave10-design-b"]
+DESIGN_AUDITOR = "plan15-wave10-source-auditor"
+
+
+def _dispatch_inputs(run, replay_sha256, audit_sha256):
+    if (
+        replay_sha256 != REPLAY_SHA256
+        or not release._digest(REPLAY_SHA256)
+        or audit_sha256 != DESIGN_AUDIT_SHA256
+        or not release._digest(DESIGN_AUDIT_SHA256)
+    ):
+        raise ValueError("Missing or different independently pinned approvals")
+    run = Path(run).absolute()
+    if run.name != source.RUN_NAME or run != run.resolve() or not run.is_dir():
+        raise ValueError("Unexpected scoped release location")
+    _owned_bytes(PLAN.parent, PLAN.name, PLAN_SHA256)
+    return run
+
+
+def dispatch_wave10(
+    run: Path, *, replay_sha256: str, audit_sha256: str, reopen: bool = False
+) -> Path:
+    """Open a cold verified stop and export or verify its sealed initial requests."""
+    run = _dispatch_inputs(run, replay_sha256, audit_sha256)
+    with _release_lock(run):
+        if _owned_path(run, "hold").exists():
+            raise ValueError("Wave 9 requalification held")
+        published = _owned_path(run, "wave10-initial").exists()
+        try:
+            stop = source.verify_wave9_stop(run.parent)
+            return _initial_requests(stop, run, reopen)
+        except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed stage hold
+            if not reopen and not published:
+                _publish_node(
+                    run,
+                    "hold",
+                    {"status.json": _json({"stage": "dispatch", "decision": "hold"})},
+                    {},
+                )
+    raise ValueError("Wave 9 requalification held")
+
+
+def _audited_design(run):
+    from .scale_design import validate_design
+
+    frames = {}
+    binding = {"pass_sha256": PASS_SHA256}
+    for name in ("manifest", "references"):
+        path = f"scale-2022/{name}.parquet"
+        pin = source.PINS[path]
+        frames[name] = pl.read_parquet(_owned_bytes(run.parent, path, pin))
+        binding[f"{name}_sha256"] = pin
+    manifest, refs = frames["manifest"], frames["references"]
+    codes = manifest.filter(pl.col("wave") == 10)["code"].to_list()
+    audit = _owned_bytes(run, "operator/wave10-design-audit.json", DESIGN_AUDIT_SHA256)
+    signed = json.loads(audit)
+    raw = _owned_bytes(run, "operator/wave10-design.json", signed["design_sha256"])
+    design = validate_design(manifest, refs, json.loads(raw), wave=10)
+    if len(set(codes)) != 100 or len(codes) != 100 or raw != _json(design):
+        raise ValueError("Invalid canonical Wave 10 design")
+    designers, auditor = signed["designers"], signed["reviewer_id"]
+    if auditor != DESIGN_AUDITOR or designers != DESIGNERS:
+        raise ValueError("Independent Wave 10 design audit required")
+    binding["design_sha256"] = _hash(raw)
+    if audit != _json(
+        {
+            **binding,
+            "schema_version": 1,
+            "decision": "approved",
+            "designers": designers,
+            "reviewer_id": auditor,
+            "approved_codes": codes,
+        }
+    ):
+        raise ValueError("Wave 10 design audit differs from frozen release")
+    return manifest, refs, codes, design, binding
+
+
+def _initial_requests(stop, run, reopen):
+    from .scale_ledger import ReviewState, ScaleLedger, _dispatch
+
+    approval = _owned_bytes(run, "replay-approval.json", REPLAY_SHA256)
+    passed = _authenticate_pass(stop, run, approval, existing_only=True)
+    _owned_bytes(run, passed.relative_to(run), PASS_SHA256)
+    packet = json.loads(approval)
+    manifest, refs, codes, design, binding = _audited_design(run)
+    config_path = "scale-2022/config.json"
+    config_pin = source.PINS[config_path]
+    config = json.loads(_owned_bytes(run.parent, config_path, config_pin))
+    binding.update(
+        run=str(run),
+        continuation_sha256=packet["files"]["assembly/continuation.json"],
+        opening_corpus_sha256=packet["files"]["assembly/corpus.parquet"],
+        opening_selection_sha256=SURVIVOR_SHA256,
+        plan_sha256=PLAN_SHA256,
+        replay_sha256=REPLAY_SHA256,
+        design_audit_sha256=DESIGN_AUDIT_SHA256,
+        config_sha256=config_pin,
+        qualification_sha256=packet["files"]["qualification/receipt.json"],
+        assembly_sha256=packet["files"]["assembly/receipt.json"],
+        comparison_sha256=packet["files"]["qualification/comparison.json"],
+    )
+    ledger = ScaleLedger(run, (config, refs, manifest, _hash(_json(binding))))
+    cohort = {code: design[code] for code in codes}
+    metadata, files = ledger._request_contents(
+        _dispatch(10, 1, "initial"),
+        10,
+        1,
+        "initial",
+        cohort,
+        ledger._initial_slots(cohort),
+        {},
+        ReviewState(evidence=(), released_wave=10),
+    )
+    if metadata["attempted"] != 2500 or set(metadata["batches"].values()) != set(codes):
+        raise ValueError("Invalid Wave 10 request allocation")
+    for code in codes:
+        rows = [json.loads(line) for line in files[f"{code}.jsonl"].splitlines()]
+        if sorted((r["slot"], r["format"]) for r in rows) != sorted(
+            release.SLOT_FORMAT.items()
+        ):
+            raise ValueError("Invalid Wave 10 slot formats")
+    files["dispatch.json"] = _json({**metadata, **binding, "manifest_order": codes})
+    _publish_node(run, "wave10-initial", files, binding, existing_only=reopen)
+    return run / "wave10-initial/receipt.json"

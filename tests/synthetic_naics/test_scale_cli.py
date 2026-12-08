@@ -1469,3 +1469,61 @@ def test_plan9_active_direct_reads_reject_unexpected_tranche(plan9_dispatch_inpu
 def test_wave8_execution_uses_dedicated_ledger_route(tmp_path):
     run_dir = tmp_path / "scale-2022-wave8-execution"
     assert scale_cli._ledger_stage(run_dir) == "wave8-execution"
+
+
+def test_wave10_initial_cli(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_cli,
+        scale_wave9_requalification_release,
+    )
+
+    dispatch = Mock(return_value=tmp_path / "receipt.json")
+    monkeypatch.setattr(
+        scale_wave9_requalification_release, "dispatch_wave10", dispatch
+    )
+    scale_cli.main(
+        [
+            "wave10-initial",
+            "--run-dir",
+            str(tmp_path),
+            "--replay-sha256",
+            "replay",
+            "--audit-sha256",
+            "audit",
+            "--reopen",
+        ]
+    )
+    dispatch.assert_called_once_with(
+        tmp_path, replay_sha256="replay", audit_sha256="audit", reopen=True
+    )
+
+
+def test_wave10_ordinary_requests_stop_at_wave9(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from labor_market_embeddings.synthetic_naics import scale_cli, scale_wave9_execution
+
+    execution_dir = tmp_path / scale_wave9_execution.RUN_NAME
+    ledger = object.__new__(scale_wave9_execution.Wave9Execution)
+    monkeypatch.setattr(
+        scale_wave9_execution, "verified_execution", lambda _: nullcontext(ledger)
+    )
+    design = tmp_path / "design.json"
+    design.write_text("{}")
+    with pytest.raises(ValueError, match="bounded"):
+        scale_cli.main(
+            [
+                "requests",
+                "--run-dir",
+                str(execution_dir),
+                "--wave",
+                "10",
+                "--round",
+                "1",
+                "--design",
+                str(design),
+            ]
+        )
+    assert not (execution_dir / "wave10-initial").exists()
