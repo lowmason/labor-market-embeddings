@@ -28,8 +28,8 @@ Choices made:
 | --- | --- | --- | --- | --- | --- |
 | O1 | A measured result on whether NAICS embeddings improve national private-employment growth forecasts alongside the hierarchy reference. | §3 | A | 1 | The predecessor’s reference panel had 2,940 code-year rows. The pilot measures runtime and the cost of qualifying additional years. |
 | O2 | A measured result on whether industry–place vectors improve local industry-employment growth forecasts beyond separate industry and place features. | §9 | B | 1 | Public annual QCEW files cover multiple aggregation levels. The pilot measures panel volume, disclosed coverage and runtime at the chosen grain. |
-| O3 | Versioned releases for artifacts that the pilot evidence supports. | none | B | After both pilots | Scope depends on the supported artifacts and their inputs. |
-| O4 | Automated reruns of the selected economic comparisons. | none | B | After both pilots | Scope depends on the measured run costs and data dependencies. |
+| O3 | Versioned releases for artifacts that the pilot evidence supports. | none | B | Deferred | Scope depends on the supported artifacts and their inputs. |
+| O4 | Automated reruns of the selected economic comparisons. | none | B | Deferred | Scope depends on the measured run costs and data dependencies. |
 
 Track A is national industry forecasting (research), ranked first. Track B is local
 industry forecasting (research), ranked second. A national industry result can stand on its own.
@@ -110,7 +110,7 @@ Source: [Approved industry specification](industry/industry-spec.md), §§1–6 
 
 The synthesis puts source qualification first. The order below follows that priority, then groups work by the evidence each decision consumes. Stages 4 and 6 can proceed independently once their respective source decisions exist. A missing optional training arm limits that comparison. A missing judge blocks scoring on that judge.
 
-- [ ] Stage 3: Establish successor evidence assignments
+- [x] Stage 3: Establish successor evidence assignments
   - **Objective** Determine which retrieval and shared-employer studies the successor can conduct.
   - **Spec** §§1–5, V1–V3.
   - **Gap closed** §1 for the proposed comparisons.
@@ -118,6 +118,9 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A source-by-study decision record with releases, hashes, consumer, eligible roles, exclusions, overlap evidence and freeze/opening terms.
   - **Exit** Each judge and training source has a documented disposition and permitted next action. Identify independent establishment text (including NY DBE authorship, authority and coverage), ITA filed labels, adjudication access, employer records and independent establishment counts separately. Record missing producer decisions. ITA area-mix training requires an R8.4 amendment and AM4 excludes the ACS workplace area-mix judge for that use.
   - **ROUTING** brainstorming
+
+> Stage 3: COMPLETE (2026-12-08) — implemented by plan 17 (specs/plans/completed/17-industry-successor-evidence-assignments.md). Its Handoff section names what Stages 4–7 consume.
+> Next: resume the roadmap.
 
 - [ ] Stage 4: Establish the owner-text benchmark and retrieval references
   - **Objective** Measure what exhaustive references retrieve for real establishment descriptions.
@@ -367,14 +370,13 @@ The order follows the spec’s rollout rule. Verify evidence before fitting and 
 
 ## Ranked list — Track A
 
-The shared follow-up is on Track B’s ranked list so it follows both pilots.
+The national growth pilot has no ranked follow-ups.
 
 ## Ranked list — Track B
 
-Approved for consideration after both pilots. Set the order from the pilot findings.
-
-1. O3 — Versioned releases for supported artifacts.
-2. O4 — Automated reruns of the selected comparisons.
+On December 8, 2026, the owner deferred O3 and O4 until a downstream study identifies
+an artifact to release or a comparison to rerun. The pilot track has no ranked work
+remaining. [Deferred items](deferred_items.md#labor-market-embeddings-roadmap--2026-12-08)
 
 ## Stage-spec stamp
 
