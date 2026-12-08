@@ -964,6 +964,7 @@ def test_byte_permit_validates_complete_projection_and_outputs(change, filed_rec
         a["projection"]["unused.zip"] = ["description"]
         if change == "archive_projection":
             f["adapted_models"] = {"adapted_synthetic": {"member": "unused.zip"}}
+            f["arms"]["adapted_synthetic"] = f["arms"]["original"].copy()
     _bind(a, f)
     with pytest.raises(ValueError):
         authorize_shortlist_read(a, f, purpose=f["purpose"], scorer_digest=public_inputs[0].digest)
