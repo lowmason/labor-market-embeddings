@@ -308,3 +308,98 @@ def test_null_binding_weights_match_expanded_histories():
     assert early.digest != late.digest
     expanded = rows.with_columns(pl.lit(2023, dtype=pl.Int64).alias("year"))
     assert rebuild_counts(expanded, scope).digest == early.digest
+
+
+def test_doubled_budget_proposal_counts_include_burn_and_spacing():
+    rows, scope, _ = portfolio()
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    edges = rows.height
+    primary = edges * (SMALL.burn + SMALL.states * SMALL.spacing)
+    for name, attempts in (("primary", primary), ("doubled", 2 * primary)):
+        assert [c["proposals"] for c in estimate.receipt[name]["chains"]] == [
+            attempts
+        ] * SMALL.chains
+
+
+def test_individually_unstable_cell_is_unavailable_at_global_stability_floor(
+    monkeypatch,
+):
+    from itertools import combinations
+
+    import pytest
+
+    from labor_market_embeddings.relatedness import employers
+
+    codes = (*CODES, "311213", "311221", "311224")
+    pairs = list(combinations(codes, 2))[:20]
+    rows, scope = fixture(
+        [(str(i), 2023, c) for i, pair in enumerate(pairs) for c in pair]
+    )
+    scope = replace(
+        scope,
+        leaf_codes=codes,
+        anchor_keys=frozenset(codes),
+        eligible_support_keys=frozenset(pairs),
+    )
+
+    def chain_means(initial, budget, seed, scale):
+        means = dict.fromkeys(pairs, 1.0)
+        if scale == 2:
+            means[pairs[0]] = 2.0
+        return means, {"chains": [{"accepted": 10, "proposals": 100}]}
+
+    monkeypatch.setattr(employers, "_run_chains", chain_means)
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    assert estimate.receipt["stable_positive_fraction"] == pytest.approx(0.95)
+    cells = {(a, b): (e, s) for a, b, e, s in estimate.cells.iter_rows()}
+    assert cells[pairs[0]] == (None, "unavailable")
+    assert all(cells[pair] == (1.0, "stable") for pair in pairs[1:])
+
+
+def test_paired_draw_quantiles_coverage_and_unequal_cluster_weights(monkeypatch):
+    import pytest
+
+    from labor_market_embeddings.relatedness import employers
+    from labor_market_embeddings.relatedness.scoring import Scorecard
+
+    # Condition on known judge scores to test inference independently of null Monte Carlo.
+    rows, scope = fixture(
+        [("wide", 2023, c) for c in CODES] + [("narrow", 2023, c) for c in (A, B)]
+    )
+    _, _, orders = portfolio()
+    positive_pairs = {(A, B), (A, C), (B, D)}
+    gains = pl.DataFrame(
+        [
+            (a, b, float(tuple(sorted((a, b))) in positive_pairs), "resolved")
+            for a, b in sorted(scope.eligible_support_keys)
+        ],
+        schema=["anchor", "partner", "gain", "gain_state"],
+        orient="row",
+    )
+
+    def scored_draw(rows, scope, orders, rule, seed, budget, **kwargs):
+        draw = budget.draw
+        # Draw 21 has one remaining positive anchor out of four and must be excluded.
+        retained = 1 if draw == 21 else len(CODES)
+        per_anchor = pl.DataFrame(
+            {"anchor": CODES, "idcg": [1.0] * retained + [0.0] * (4 - retained)}
+        )
+        means = pl.DataFrame({"arm": ["x", "y"], "ndcg": [draw / 25.0, 0.0]})
+        return (
+            None,
+            gains,
+            Scorecard(per_anchor, means, {"positive_ideal_anchors": retained}),
+        )
+
+    monkeypatch.setattr(employers, "_score", scored_draw)
+    result = paired_cluster_intervals(
+        rows, scope, orders, rule={"draws": 21, "budget": SMALL}, seed=6012022
+    )
+    # The two EINs contribute 3 and 1 distinct positive pairs.
+    assert result["effective_supporting_clusters"] == pytest.approx(16 / 10)
+    assert result["usable_draws"] == 20
+    assert result["invalid_draws"] == 1
+    interval = result["contrasts"][0]
+    # Linear interpolation on the 20 evenly spaced paired differences 1/25,...,20/25.
+    assert interval["lower"] == pytest.approx((1 + 19 * 0.025) / 25)
+    assert interval["upper"] == pytest.approx((1 + 19 * 0.975) / 25)
