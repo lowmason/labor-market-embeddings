@@ -1,6 +1,6 @@
 # Stage 5 design for the NAICS shortlist comparison
 
-**Status · December 8, 2026.** The owner selected the staged comparison. This design is for review. The acceptable-code panel, comparator, precision receipt and adaptation inputs await their respective decisions. [Stage 5 roadmap][roadmap] · [Stage 4 handoff][handoff]
+**Status · December 8, 2026.** The owner selected the staged comparison. The owner approved this design at `7cc627c`. Plan 19 completed the implementation and public verification. [Stage 5 findings][stage5] The acceptable-code panel, comparator, precision receipt and adaptation inputs await their respective decisions. [Stage 5 roadmap][roadmap] · [Stage 4 handoff][handoff]
 
 ## Purpose
 
@@ -69,12 +69,13 @@ Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 5
 
 Prepare the unadapted and fixed-list reranking comparison while the producer requests await private routing. Run each protected comparison only when its own evidence and freeze clear. Adaptation proceeds source by source under its fitting and overlap assignments.
 
-[roadmap]: labor-market-embeddings-roadmap.md#industry-stages
-[handoff]: findings/labor-market-embeddings-stage-4-findings.md#stage-5-handoff
-[findings]: findings/labor-market-embeddings-stage-4-findings.md
-[industry]: industry/industry-spec.md#requirements
-[config]: ../config/naics_retrieval_2022.json
-[decision]: ../src/labor_market_embeddings/retrieval/decision.py
-[scorecard]: ../src/labor_market_embeddings/retrieval/scorecard.py
-[roles]: findings/labor-market-embeddings-stage-3-findings.md#retrieval-dispositions
-[protocol]: industry/stage-4-benchmark-protocol.md
+[roadmap]: ../labor-market-embeddings-roadmap.md#industry-stages
+[handoff]: ../findings/labor-market-embeddings-stage-4-findings.md#stage-5-handoff
+[findings]: ../findings/labor-market-embeddings-stage-4-findings.md
+[industry]: ../industry/industry-spec.md#requirements
+[config]: ../../config/naics_retrieval_2022.json
+[decision]: ../../src/labor_market_embeddings/retrieval/decision.py
+[scorecard]: ../../src/labor_market_embeddings/retrieval/scorecard.py
+[roles]: ../findings/labor-market-embeddings-stage-3-findings.md#retrieval-dispositions
+[protocol]: ../industry/stage-4-benchmark-protocol.md
+[stage5]: ../findings/labor-market-embeddings-stage-5-findings.md

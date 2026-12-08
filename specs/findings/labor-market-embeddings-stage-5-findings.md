@@ -31,7 +31,7 @@ Timings below cover each whole fixture run on an arm64 CPU. Stage 4 recorded bat
 | Listwise added reranking | 337.39 ms | 228.59 ms |
 | Listwise full pipeline | 360.71 ms | 247.27 ms |
 
-Authored tests exercise exact candidate membership and ties, unequal input coverage for adapted endpoints, input, rank and action misses, accepted-case error, separation of filed labels from adjudicated outcomes, admission and group-overlap refusal, private phase timing, and the final decision paths. The locked suite at `a4a2913` ran with `uv run --locked --extra hf pytest -q` and recorded 1,396 passed and 35 skipped in 197.07 seconds. [Shortlist tests][shortlist-tests] · [Reranker tests][rerank-tests] · [Study tests][study-tests] · [Runner tests][runner-tests]
+Authored tests exercise exact candidate membership and ties, unequal input coverage for adapted endpoints, input, rank and action misses, accepted-case error, separation of filed labels from adjudicated outcomes, admission and group-overlap refusal, private phase timing, and the final decision paths. The final locked suite at `9c83a08` recorded 1,401 passed and 35 skipped in 173.05 seconds. [Shortlist tests][shortlist-tests] · [Reranker tests][rerank-tests] · [Study tests][study-tests] · [Runner tests][runner-tests]
 
 ## Pending comparisons and evidence handoff
 
@@ -58,7 +58,7 @@ Use a common case universe for each contrast. Compute the primary absolute paire
 
 The public evidence meets the reproducibility portion of Industry §§1–3, V2 and V5. The evidence inventory and runner record the gates for fitting and judging. The exact public reference and matched-list replays establish the versioned input universe, ordering, ties and blank-input behavior. The operational comparison, coverage, intervals, guardrails and deployment receipt remain pending. Any evaluated finalist requires a versioned record binding the actual model, code and manifest pins, NAICS edition and unique universe, ordering, action thresholds, ties, fallback and supported use. Activate each eligible purpose independently when its verified assignment and freeze arrive. [Industry requirements][industry] · [Run an admitted operation][activate]
 
-[design]: ../industry-naics-shortlist-comparison.md
+[design]: ../completed/industry-naics-shortlist-comparison.md
 [industry]: ../industry/industry-spec.md#requirements
 [config]: ../../config/naics_retrieval_2022.json
 [shortlist-config]: ../../config/naics_shortlist_2022.json

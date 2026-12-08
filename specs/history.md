@@ -69,3 +69,13 @@ Differences from the design:
 - Deviation (Task 6): The attached worktree resolves the predecessor Git object through the original naics-embedder checkout. Two offline locked CPU replays used the cached pinned MiniLM and matched on semantic and ranking digests. Source: plan, Task 6.
 - Deviation (Task 7): The owner kept both completed drafts ready for private routing. Successor admissions, operational scores and the adjudication precision and comparator freeze remain open. → item: 18-industry-owner-text-retrieval-benchmark. Source: plan, Task 7.
 - Deferred: 2 items. Source: specs/deferred_items.md, § 18-industry-owner-text-retrieval-benchmark.
+
+## 19-industry-naics-shortlist-comparison — 2026-12-08
+Plan: specs/plans/completed/19-industry-naics-shortlist-comparison.md · Spec: specs/completed/industry-naics-shortlist-comparison.md (retired) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 5
+
+Differences from the design:
+- Deviation (Task 2): The reranker shares a canonical content check with the Stage 4 candidate loader. The manifest binds workbook basenames, so public replay uses the established names. Source: plan, Task 2.
+- Deviation (Task 3): Stage 5 binds the selected Stage 4 reference with an optional case-level replay digest. The final review kept the attribution control outside challenger selection. Source: plan, Task 3.
+- Deviation (Task 5): The runner reuses the Stage 4 byte journal and supports assigned-only reference and learned-arm execution. Approved runtime stays in the private journal. A wholly unscorable calibration arm refers every case without aborting other arms. Source: plan, Task 5.
+- Deviation (Task 6): The Stage 4 and Stage 5 public paths replayed using cached model snapshots and authenticated workbooks. Operational fit and scoring had zero admitted operations, so the findings record the exact evidence still required. Both Plan 18 items remain open. → item: 19-industry-naics-shortlist-comparison. Source: plan, Task 6.
+- Deferred: 5 items. Source: specs/deferred_items.md, § 19-industry-naics-shortlist-comparison.

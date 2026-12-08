@@ -134,7 +134,7 @@ The synthesis puts source qualification first. The order below follows that prio
 > Stage 4: COMPLETE (2026-12-08) — implemented by plan 18 (specs/plans/completed/18-industry-owner-text-retrieval-benchmark.md). Its Handoff section names what Stage 5 consumes.
 > Next: resume the roadmap.
 
-- [ ] Stage 5: Decide whether adaptation or reranking improves the shortlist
+- [x] Stage 5: Decide whether adaptation or reranking improves the shortlist
   - **Objective** Determine which retrieval scorer earns deployment at the agreed workload.
   - **Spec** §§1–3, V2, V5.
   - **Gap closed** §2 candidate decision and §3 deployed-score comparison.
@@ -142,6 +142,9 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A paired comparison and a decision to advance a named scorer, retain a reference or withhold a claim.
   - **Exit** Compare the same encoder across available training arms and isolate reranking on identical candidate lists. Count acceptable labels lost before reranking and after it, paired gain including misses, accepted-case error, referrals and latency. Record the frozen scorer, depths and limits before any authorized sealed opening.
   - **ROUTING** brainstorming
+
+> Stage 5: COMPLETE (2026-12-08) — implemented by plan 19 (specs/plans/completed/19-industry-naics-shortlist-comparison.md). The [Stage 5 findings](findings/labor-market-embeddings-stage-5-findings.md) withhold advancement pending admitted evidence.
+> Next: resume the roadmap.
 
 - [ ] Stage 6: Qualify the shared-employer judge and its references
   - **Objective** Determine whether observed employer portfolios can discriminate among detailed industry peer rankings.
