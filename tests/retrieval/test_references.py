@@ -16,7 +16,7 @@ DIMENSIONS = 384
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "config/naics_retrieval_2022.json"
 
 
-def _manifest(*fields):
+def _manifest(*fields, codes=CODES):
     rows = [
         (code, field, text, f"fixture:{number}", number if field == "index" else None,
          "examples" if field == "index" else None)
@@ -24,8 +24,9 @@ def _manifest(*fields):
     ]
     return CandidateManifest(
         nodes=pl.DataFrame({
-            "code": [CODES[1], "11111", CODES[0]], "parent_code": ["11112", "1111", "11111"],
-            "level": [6, 5, 6],
+            "code": [*reversed(codes), "11111"],
+            "parent_code": [code[:-1] for code in reversed(codes)] + ["1111"],
+            "level": [6] * len(codes) + [5],
         }),
         fields=pl.DataFrame(
             rows, orient="row",
@@ -123,6 +124,37 @@ def test_lexical_exact_match_and_fusion_of_disagreeing_ranks(reference_set):
     assert _arm(result, "fusion")["score"].to_list() == pytest.approx([
         2 / 61 + 1 / 62, 1 / 61 + 2 / 62,
     ])
+
+
+def test_equal_fusion_scores_break_ties_by_code_and_replay(config):
+    first, second, third = (*CODES, "111130")
+    exact_match = "painting" + " unrelated" * 20
+    manifest = _manifest(
+        (first, "title", exact_match),
+        (second, "title", "paintingx"),
+        (third, "title", "painty"),
+        codes=(first, second, third),
+    )
+
+    def encode(texts):
+        vectors = np.zeros((len(texts), DIMENSIONS))
+        components = {"painting": (1, 0), exact_match: (0.6, 0.8), "paintingx": (0, 1), "painty": (1, 0)}
+        for vector, text in zip(vectors, texts, strict=True):
+            vector[:2] = components[text]
+        return vectors, 0
+
+    fitted = fit_references(manifest, config, encoder=encode)
+    queries = _queries(("match", "painting"))
+    result = fitted.rank(queries)
+
+    assert _arm(result, "bm25")["code"].to_list() == [first, second, third]
+    assert _arm(result, "char_trigram")["code"].to_list() == [second, third, first]
+    assert _arm(result, "frozen_dense")["code"].to_list() == [third, first, second]
+    fusion = _arm(result, "fusion")
+    assert fusion["code"].to_list() == [first, second, third]
+    assert fusion["score"].n_unique() == 1
+    assert fusion["score"][0] == pytest.approx(1 / 61 + 1 / 62 + 1 / 63)
+    assert result.rankings.equals(fitted.rank(queries).rankings)
 
 
 def test_fixed_field_denominator_and_bm25_document_length(config):
@@ -257,6 +289,20 @@ def test_receipt_and_telemetry_record_batch_size_coverage_and_aggregate_truncati
     assert result.telemetry["elapsed_seconds"] > 0
     assert result.telemetry["mean_query_latency_seconds"] > 0
     assert "Private query" not in json.dumps(result.telemetry)
+
+
+def test_latency_uses_the_observed_duration_for_each_scorable_query(config, monkeypatch):
+    config["scorer"]["batch_size"] = 2
+    manifest = _manifest((CODES[0], "title", "Bean growers"), (CODES[1], "title", "Ōil–seed"))
+    fitted = fit_references(manifest, config, encoder=_encode)
+    clock = iter([0, 2, 6, 8, 18, 20])
+    monkeypatch.setattr(references, "perf_counter", lambda: next(clock))
+
+    result = fitted.rank(_queries(("one", "first"), ("blank", None), ("two", "second"), ("three", "third")))
+
+    assert result.telemetry["elapsed_seconds"] == 20
+    assert result.telemetry["mean_batch_latency_seconds"] == 7
+    assert result.telemetry["mean_query_latency_seconds"] == 6
 
 
 def test_empty_rank_batches_keep_schema_and_skip_encoding(reference_set):

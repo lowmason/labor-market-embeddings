@@ -305,14 +305,17 @@ class ReferenceSet:
         rankings = []
         truncated = 0
         batch_elapsed = 0.0
+        query_latency_total = 0.0
         batches = 0
         for offset in range(0, len(cases), batch_size):
             batch_start = perf_counter()
-            stop = offset + batch_size
+            stop = min(offset + batch_size, len(cases))
             batch, count = self._rank_batch(cases[offset:stop], descriptions[offset:stop])
             rankings.extend(batch)
             truncated += count
-            batch_elapsed += perf_counter() - batch_start
+            duration = perf_counter() - batch_start
+            batch_elapsed += duration
+            query_latency_total += duration * (stop - offset)
             batches += 1
 
         ranked = pl.concat(rankings) if rankings else pl.DataFrame(schema=_RANK_SCHEMA)
@@ -323,7 +326,7 @@ class ReferenceSet:
             "batch_size": batch_size,
             "elapsed_seconds": perf_counter() - start,
             "mean_batch_latency_seconds": batch_elapsed / batches if batches else None,
-            "mean_query_latency_seconds": batch_elapsed / len(cases) if cases else None,
+            "mean_query_latency_seconds": query_latency_total / len(cases) if cases else None,
             "query_truncation_count": truncated,
         }
         return RankBatch(ranked, status, telemetry)
