@@ -75,6 +75,17 @@
     ],
     "precision_sample_fraction": 0.75
   },
+  "qualification": {
+    "min_j": [1, 2, 3],
+    "shrink": [2, 5],
+    "anchor_fraction": 0.60,
+    "partner_share": 0.80,
+    "recurrence": 0.50,
+    "effective_eins": 100,
+    "invalid_fraction": 0.05,
+    "half_width": 0.03,
+    "absolute_margin": null
+  },
   "pending": [
     "admitted_leaf_key_identity",
     "eligible_partner_coverage",
