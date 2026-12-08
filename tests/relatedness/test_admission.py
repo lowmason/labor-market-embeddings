@@ -278,6 +278,7 @@ def test_signed_partition_conflict_refuses_before_open(
 ):
     import json
     from dataclasses import replace
+
     from labor_market_embeddings.relatedness.cli import main
 
     a, f, enroll, calls = assigned
@@ -321,6 +322,7 @@ def test_signed_partition_conflict_refuses_before_open(
 )
 def test_admitted_cli_custodian_receipt(assigned, purpose):
     import json
+
     from labor_market_embeddings.relatedness.cli import main
 
     a, f, enroll, calls = assigned
