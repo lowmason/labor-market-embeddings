@@ -417,3 +417,31 @@ def test_opening_and_audit_directory_are_synced_before_source_access(
     monkeypatch.setattr(os, "fsync", observe_sync)
     run(permit, lambda handles: ())
     assert events[:3] == ["sync audit file", "sync audit directory", "source"]
+
+
+@pytest.mark.parametrize(
+    "requested",
+    [
+        ["case_id", "description", "unassigned_field"],
+        ["case_id", "unassigned_field"],
+        ["description", "case_id"],
+    ],
+    ids=["broader", "different", "reordered"],
+)
+def test_same_member_requires_the_exact_assigned_field_list(records, requested):
+    admission, freeze = records
+    member = "ita_text_pairs.parquet"
+    freeze["projection"] = {**admission["projection"], member: requested}
+    assert set(freeze["projection"]) == set(admission["projection"])
+    with pytest.raises(ValueError, match="frozen projection"):
+        permit_for(records)
+
+
+@pytest.mark.parametrize("missing", ["R-ADJ-LINK", "R-FILED-DEV"])
+def test_paired_filed_link_requires_each_prerequisite(records, missing):
+    admission, freeze = adj(records)
+    admission["scopes"].extend(["R-ADJ-LINK", "R-FILED-DEV"])
+    admission["scopes"].remove(missing)
+    freeze.update(uses=["linked_filed"], admission_digest=metadata_digest(admission))
+    with pytest.raises(ValueError, match="missing role-specific authority"):
+        permit_for(records, "adjudicated")
