@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import shutil
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -500,3 +501,367 @@ def test_replay_rejects_live_operator_or_implementer_even_if_configured(
 
     with pytest.raises(ValueError, match="independent replay reviewer"):
         release.independent_replay(stop, run, participant)
+
+
+@pytest.fixture
+def wave11(scope, release, monkeypatch, tmp_path):
+    from test_scale_ledger import plan
+
+    from labor_market_embeddings.synthetic_naics import scale_cli
+
+    stop, run, evidence = scope
+    codes = [str(code) for code in range(110012, 110000, -1)]
+    fresh = pl.DataFrame({"code": codes, "wave": [11] * 12})
+    manifest = pl.concat([stop.manifest, fresh]).with_columns(
+        pl.col("code").str.slice(0, 2).alias("sector_code")
+    )
+    refs = pl.DataFrame(
+        {
+            "code": manifest["code"],
+            "text": [f"Fictional source for {code}." for code in manifest["code"]],
+            "kind": ["definition"] * manifest.height,
+            "locator": manifest["code"],
+        }
+    )
+    config = scale_cli.SCALE_CONFIG.read_bytes()
+    design = _json(
+        {code: plan(code, codes[index - 1]) for index, code in enumerate(codes)}
+    )
+    plan_path = tmp_path / "approved-plan.md"
+    plan_path.write_bytes(b"Fictional Plan 16")
+    monkeypatch.setattr(release, "PLAN_PATH", plan_path, raising=False)
+    monkeypatch.setattr(source, "PLAN_SHA256", _hash(plan_path.read_bytes()))
+    pins = dict(source.PINS)
+    prepared = tmp_path / "scale-2022"
+    prepared.mkdir()
+    prepared.joinpath("config.json").write_bytes(config)
+    manifest.write_parquet(prepared / "manifest.parquet")
+    refs.write_parquet(prepared / "references.parquet")
+    for path in prepared.iterdir():
+        pins[f"scale-2022/{path.name}"] = _hash(path.read_bytes())
+    # Dispatch rechecks the original bytes represented by the continuation.
+    screen = tmp_path / source.SCREEN_PATH
+    screen.parent.mkdir(parents=True)
+    screen.write_bytes(stop.attempts.write_ndjson().encode())
+    pins[source.SCREEN_PATH] = _hash(screen.read_bytes())
+    for name in pins:
+        path = tmp_path / name
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(_json({"fictional_anchor": name}))
+            pins[name] = _hash(path.read_bytes())
+    monkeypatch.setattr(source, "PINS", pins)
+    monkeypatch.setattr(source, "UNOPENED_SLOTS", 300)
+    stop.manifest = manifest
+
+    inputs = run / source.SCOPE_INPUTS
+    inputs.mkdir()
+    decision = evidence.decision
+    (inputs / "source.json").write_bytes(
+        _json({**decision.source, "disposition": decision.disposition})
+    )
+    (inputs / "activity-audit.json").write_bytes(_json(decision.activity_audit))
+    source_pin = _hash((inputs / "source.json").read_bytes())
+    activity_pin = _hash((inputs / "activity-audit.json").read_bytes())
+    monkeypatch.setattr(source, "SCOPE_SOURCE_SHA256", source_pin)
+    monkeypatch.setattr(source, "SCOPE_ACTIVITY_SHA256", activity_pin)
+    decision = replace(decision, source_sha256=source_pin, audit_sha256=activity_pin)
+    target_sha = release._publish_node(
+        run,
+        source.TARGET_QUALIFICATION,
+        {
+            "outcome.json": _json(
+                {
+                    "schema_version": 1,
+                    "code": source.TARGET_CODE,
+                    "status": "pass",
+                    "disposition": "scope_exception",
+                    "reason": "scope_exception",
+                    "request_count": 0,
+                    "displaced_id": None,
+                }
+            ),
+            "crosswalk.json": _json(evidence.crosswalk),
+            "attempt.json": b"null\n",
+            "judgment.json": b"null\n",
+        },
+        source._scope_parents(decision),
+    )
+    evidence = replace(evidence, decision=decision, receipt_sha256=target_sha)
+    monkeypatch.setattr(source, "verify_scope_decision", lambda *_: decision)
+    monkeypatch.setattr(source, "_qualify_target", lambda *_, **__: evidence)
+    release.qualify_selection(stop, run, evidence)
+    replay_bytes = _json(release.independent_replay(stop, run, release.REPLAY_REVIEWER))
+    (run / "replay-approval.json").write_bytes(replay_bytes)
+    replay_pin = _hash(replay_bytes)
+    monkeypatch.setattr(release, "REPLAY_SHA256", replay_pin)
+    passed = release.scoped_pass(stop, run, replay_bytes)
+    pass_pin = _hash(passed.read_bytes())
+    monkeypatch.setattr(release, "PASS_SHA256", pass_pin, raising=False)
+    operator = run / "operator"
+    operator.mkdir()
+    operator.joinpath("wave11-design.json").write_bytes(design)
+    audit = _json(
+        {
+            "schema_version": 1,
+            "decision": "approved",
+            "designers": ["plan16-wave11-design-a", "plan16-wave11-design-b"],
+            "reviewer_id": "plan16-wave11-source-auditor",
+            "approved_codes": codes,
+            "run_dir": str(run),
+            "design_sha256": _hash(design),
+            "pass_sha256": pass_pin,
+            "plan_sha256": source.PLAN_SHA256,
+            "manifest_sha256": pins["scale-2022/manifest.parquet"],
+            "references_sha256": pins["scale-2022/references.parquet"],
+            "config_sha256": pins["scale-2022/config.json"],
+        }
+    )
+    operator.joinpath("wave11-design-audit.json").write_bytes(audit)
+    audit_pin = _hash(audit)
+    monkeypatch.setattr(release, "DESIGN_AUDIT_SHA256", audit_pin, raising=False)
+    return run, codes, {"replay_sha256": replay_pin, "audit_sha256": audit_pin}
+
+
+def test_wave11_dispatch_uses_manifest_order_and_reopens_existing_bytes(
+    wave11, release
+):
+    run, codes, approvals = wave11
+    dispatch = getattr(release, "dispatch_wave11", None)
+    assert callable(dispatch), "Wave 11 dispatch is unavailable"
+    with pytest.raises((OSError, ValueError)):
+        dispatch(run, **approvals, reopen=True)
+    stage = run / "wave11-initial"
+    assert not stage.exists()
+    receipt = dispatch(run, **approvals)
+    assert receipt == stage / "receipt.json"
+    initial = {path.name: path.read_bytes() for path in stage.iterdir()}
+    metadata = json.loads(initial["dispatch.json"])
+    assert metadata["manifest_order"] == codes
+    assert metadata["attempted"] == 300
+    assert set(metadata["batches"].values()) == set(codes)
+    for code in codes:
+        rows = [json.loads(line) for line in initial[f"{code}.jsonl"].splitlines()]
+        assert [(row["slot"], row["format"]) for row in rows] == list(
+            scale_release.SLOT_FORMAT.items()
+        )
+    assert dispatch(run, **approvals, reopen=True) == receipt
+    assert {path.name: path.read_bytes() for path in stage.iterdir()} == initial
+
+    (stage / f"{codes[0]}.jsonl").write_bytes(b"changed request")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        dispatch(run, **approvals, reopen=True)
+
+
+@pytest.mark.parametrize(
+    "drift", ["replay-approval.json", "operator/wave11-design-audit.json"]
+)
+def test_wave11_rejects_changed_approval_even_with_matching_caller_digest(
+    wave11, release, drift
+):
+    run, _, approvals = wave11
+    file = run / drift
+    changed = file.read_bytes() + b" "
+    file.write_bytes(changed)
+    approvals[
+        "replay_sha256" if drift == "replay-approval.json" else "audit_sha256"
+    ] = _hash(changed)
+    with pytest.raises(ValueError, match="independently pinned"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+@pytest.mark.parametrize(
+    "file", ["config.json", "manifest.parquet", "references.parquet"]
+)
+def test_wave11_checks_frozen_inputs(wave11, release, file):
+    run, _, approvals = wave11
+    root = run.parent / "scale-2022"
+    path = root / file
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_requires_scoped_pass(wave11, release):
+    run, _, approvals = wave11
+    (run / "scoped-pass").rename(run / "unissued")
+    with pytest.raises((OSError, ValueError)):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+@pytest.mark.parametrize("arm", ["baseline", "augmented"])
+@pytest.mark.parametrize("role", ["validation", "test"])
+@pytest.mark.parametrize("match", ["exact", "near_duplicate"])
+def test_wave11_rejects_each_nonzero_match_count(
+    wave11, release, monkeypatch, arm, role, match
+):
+    run, _, approvals = wave11
+    comparison_path = run / "qualification/comparison.json"
+    comparison = json.loads(comparison_path.read_bytes())
+    comparison[arm]["status"] = "issue"
+    comparison[arm]["match_counts"][role][match] = 1
+    changed = _json(comparison)
+    comparison_path.write_bytes(changed)
+
+    # Update the fictional trusted digests to exercise the comparison gate
+    # independently of seal drift.
+    qualification_path = run / "qualification/receipt.json"
+    qualification = json.loads(qualification_path.read_bytes())
+    qualification["files"]["comparison.json"] = _hash(changed)
+    qualification_path.write_bytes(_json(qualification))
+    replay_path = run / "replay-approval.json"
+    replay = json.loads(replay_path.read_bytes())
+    replay["files"]["qualification/comparison.json"] = _hash(changed)
+    replay["files"]["qualification/receipt.json"] = _hash(
+        qualification_path.read_bytes()
+    )
+    replay_path.write_bytes(_json(replay))
+    approvals["replay_sha256"] = _hash(replay_path.read_bytes())
+    monkeypatch.setattr(release, "REPLAY_SHA256", approvals["replay_sha256"])
+    pass_path = run / "scoped-pass/receipt.json"
+    passed = json.loads(pass_path.read_bytes())
+    passed["parents"].update(
+        comparison=_hash(changed),
+        qualification=_hash(qualification_path.read_bytes()),
+        replay=approvals["replay_sha256"],
+    )
+    pass_path.write_bytes(_json(passed))
+    pass_pin = _hash(pass_path.read_bytes())
+    monkeypatch.setattr(release, "PASS_SHA256", pass_pin)
+    design_audit_path = run / "operator/wave11-design-audit.json"
+    design_audit = json.loads(design_audit_path.read_bytes())
+    design_audit["pass_sha256"] = pass_pin
+    design_audit_path.write_bytes(_json(design_audit))
+    approvals["audit_sha256"] = _hash(design_audit_path.read_bytes())
+    monkeypatch.setattr(release, "DESIGN_AUDIT_SHA256", approvals["audit_sha256"])
+
+    with pytest.raises(ValueError, match="Census comparison held"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_rechecks_exact_approved_plan_bytes(wave11, release):
+    run, _, approvals = wave11
+    release.PLAN_PATH.write_bytes(release.PLAN_PATH.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        release.dispatch_wave11(run, **approvals)
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "qualification/report.json",
+        "assembly/continuation.json",
+        "target-qualification/crosswalk.json",
+        "scope-inputs/source.json",
+        "scope-inputs/activity-audit.json",
+        "operator/wave11-design.json",
+    ],
+)
+def test_wave11_reopen_rechecks_sealed_inputs(wave11, release, relative_path):
+    run, _, approvals = wave11
+    receipt = release.dispatch_wave11(run, **approvals)
+    original = receipt.read_bytes()
+    path = run / relative_path
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        release.dispatch_wave11(run, **approvals, reopen=True)
+    assert receipt.read_bytes() == original
+
+
+def test_wave11_rejects_auditor_overlap_with_normalized_roles(
+    wave11, release, monkeypatch
+):
+    run, _, approvals = wave11
+    path = run / "operator/wave11-design-audit.json"
+    record = json.loads(path.read_bytes())
+    record["reviewer_id"] = " PLAN16-TASK4-IMPLEMENTER "
+    path.write_bytes(_json(record))
+    approvals["audit_sha256"] = _hash(path.read_bytes())
+    monkeypatch.setattr(release, "DESIGN_AUDIT_SHA256", approvals["audit_sha256"])
+    monkeypatch.setattr(release, "DESIGN_AUDITOR", "plan16-task4-implementer")
+    with pytest.raises(ValueError, match="Independent Wave 11 design auditor"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_audit_must_bind_the_manifest_order_even_with_a_trusted_digest(
+    wave11, release, monkeypatch
+):
+    run, codes, approvals = wave11
+    path = run / "operator/wave11-design-audit.json"
+    record = json.loads(path.read_bytes())
+    record["approved_codes"] = sorted(codes)
+    path.write_bytes(_json(record))
+    approvals["audit_sha256"] = _hash(path.read_bytes())
+    monkeypatch.setattr(release, "DESIGN_AUDIT_SHA256", approvals["audit_sha256"])
+    with pytest.raises(ValueError, match="differs from the frozen release"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_rejects_ordinary_wave10_run_even_with_the_right_approvals(
+    wave11, release
+):
+    run, _, approvals = wave11
+    ordinary = run.with_name(source.RUN)
+    assert ordinary.is_dir()
+    with pytest.raises(ValueError, match="canonical Wave 10 requalification run"):
+        release.dispatch_wave11(ordinary, **approvals)
+    assert not (ordinary / "wave11-initial").exists()
+
+
+def test_wave11_reopen_rejects_extra_request_payload(wave11, release):
+    run, _, approvals = wave11
+    receipt = release.dispatch_wave11(run, **approvals)
+    receipt.with_name("unexpected.jsonl").write_bytes(b"{}\n")
+    with pytest.raises(ValueError, match="Unexpected inventory"):
+        release.dispatch_wave11(run, **approvals, reopen=True)
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_wave11_rejects_a_byte_identical_run_copied_to_a_different_root(
+    wave11, release, tmp_path_factory, reopen
+):
+    run, _, approvals = wave11
+    if reopen:
+        release.dispatch_wave11(run, **approvals)
+    copied_root = tmp_path_factory.mktemp("copied-wave11")
+    shutil.copytree(run.parent, copied_root, dirs_exist_ok=True)
+    copied = copied_root / run.name
+    with pytest.raises(ValueError, match="audit names a different run directory"):
+        release.dispatch_wave11(copied, **approvals, reopen=reopen)
+    if not reopen:
+        assert not (copied / "wave11-initial").exists()
+        assert release.dispatch_wave11(run, **approvals).is_file()
+    assert release.dispatch_wave11(run, **approvals, reopen=True).is_file()
+
+
+@pytest.mark.parametrize(
+    "held_input",
+    [
+        f"{source.HANDOFF}/comparison.json",
+        f"{source.RUN}/requests/{source.HELD_TRANCHES[0]}/receipt.json",
+        f"{source.RUN}/qualifications/{source.HELD_TRANCHES[0]}/receipt.json",
+    ],
+)
+def test_wave11_rejects_changed_ordinary_evidence(wave11, release, held_input):
+    run, _, approvals = wave11
+    path = run.parent / held_input
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        release.dispatch_wave11(run, **approvals)
+    assert not (run / "wave11-initial").exists()
+
+
+def test_wave11_reopen_rejects_missing_pinned_predecessor_pass(wave11, release):
+    run, _, approvals = wave11
+    receipt = release.dispatch_wave11(run, **approvals)
+    before = receipt.read_bytes()
+    (run.parent / source.PLAN15_PASS).unlink()
+    with pytest.raises(FileNotFoundError, match="receipt.json"):
+        release.dispatch_wave11(run, **approvals, reopen=True)
+    assert receipt.read_bytes() == before

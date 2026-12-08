@@ -11,8 +11,10 @@ from . import scale_release as release
 from . import scale_review as review
 from . import scale_wave10_requalification as source
 from .cli import _hash, _json
-from .scale_ledger import _generator_ids
+from .scale_design import validate_design
+from .scale_ledger import ReviewState, ScaleLedger, _dispatch, _generator_ids
 from .scale_resume import _owned_bytes
+from .scale_wave7_requalification import _receipt_files
 from .scale_wave7_requalification_qualification import _publish_node
 from .scale_wave8_requalification import _repeat_comparison
 from .scale_wave10_opening import _signed_corpus
@@ -21,6 +23,24 @@ REPLAY_REVIEWER = "plan16-independent-replay"
 REPLAY_INELIGIBLE = frozenset({"plan16-task3-implementer", "plan16-live-operator"})
 REPLAY_SHA256 = None
 REPLAY_APPROVAL = "replay-approval.json"
+REPLAY_CHECKS = (
+    "immutable_stop_replayed",
+    "independent_reviewer_eligible",
+    "sealed_scope_and_cumulative_selection_replayed",
+    "isolated_zero_comparison_reproduced",
+)
+PLAN_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "specs/plans/16-synthetic-naics-2022-wave-10-requalification.md"
+)
+PASS_SHA256 = None
+DESIGN_AUDIT_SHA256 = None
+DESIGNERS = ("plan16-wave11-design-a", "plan16-wave11-design-b")
+DESIGN_AUDITOR = "plan16-wave11-source-auditor"
+WAVE11_INELIGIBLE = REPLAY_INELIGIBLE | {"plan16-task4-implementer"}
+WAVE11_INITIAL = "wave11-initial"
+WAVE11_CODES = 12
+WAVE11_REQUESTS = 300
 ASSEMBLY = "assembly"
 QUALIFICATION = "qualification"
 COMPARISON_HOLD = "comparison-hold"
@@ -626,12 +646,7 @@ def _replay_packet(run, evidence, reviewer_id):
         "approved_plan_sha256": source.PLAN_SHA256,
         "held_qualification_sha256": source.PINS[_HELD_QUALIFICATION],
         "assembly_sha256": nodes[QUALIFICATION]["parents"]["assembly_identity"],
-        "checks": [
-            "immutable_stop_replayed",
-            "independent_reviewer_eligible",
-            "sealed_scope_and_cumulative_selection_replayed",
-            "isolated_zero_comparison_reproduced",
-        ],
+        "checks": list(REPLAY_CHECKS),
         "files": files,
     }
 
@@ -676,22 +691,347 @@ def scoped_pass(
             raise ValueError(
                 "Trusted replay approval differs from reconstructed selection"
             )
-        _publish_node(
-            root,
-            SCOPED_PASS,
-            {
-                "status.json": _json(
-                    {"decision": "pass", "wave": 10, "fitting_status": "out_of_scope"}
-                )
-            },
-            {
-                "approved_plan": source.PLAN_SHA256,
-                "replay": REPLAY_SHA256,
-                "qualification": packet["files"][f"{QUALIFICATION}/receipt.json"],
-                "assembly": packet["files"][f"{ASSEMBLY}/receipt.json"],
-                "comparison": packet["files"][f"{QUALIFICATION}/comparison.json"],
-                "continuation": packet["files"][f"{ASSEMBLY}/continuation.json"],
-            },
-            existing_only=existing_only,
-        )
+        _verify_or_seal_pass(root, packet, existing_only=existing_only)
         return root / SCOPED_PASS / "receipt.json"
+
+
+def _verify_or_seal_pass(run, packet, *, existing_only):
+    files = packet["files"]
+    return _publish_node(
+        run,
+        SCOPED_PASS,
+        {
+            "status.json": _json(
+                {"decision": "pass", "wave": 10, "fitting_status": "out_of_scope"}
+            )
+        },
+        {
+            "approved_plan": source.PLAN_SHA256,
+            "replay": REPLAY_SHA256,
+            "qualification": files[f"{QUALIFICATION}/receipt.json"],
+            "assembly": files[f"{ASSEMBLY}/receipt.json"],
+            "comparison": files[f"{QUALIFICATION}/comparison.json"],
+            "continuation": files[f"{ASSEMBLY}/continuation.json"],
+        },
+        existing_only=existing_only,
+    )
+
+
+def _dispatch_root(run, replay_sha256, audit_sha256):
+    if not all(
+        release._digest(pin)
+        for pin in (REPLAY_SHA256, PASS_SHA256, DESIGN_AUDIT_SHA256)
+    ) or (replay_sha256, audit_sha256) != (REPLAY_SHA256, DESIGN_AUDIT_SHA256):
+        raise ValueError(
+            "Wave 11 requires independently pinned approvals and scoped pass"
+        )
+    root = Path(run).absolute()
+    if root.name != source.RUN_NAME or root != root.resolve() or not root.is_dir():
+        raise ValueError("Expected the canonical Wave 10 requalification run")
+    _owned_bytes(PLAN_PATH.parent, PLAN_PATH.name, source.PLAN_SHA256)
+    return root
+
+
+def _signed_scope_participants(run, files):
+    if not all(
+        release._digest(pin)
+        for pin in (source.SCOPE_SOURCE_SHA256, source.SCOPE_ACTIVITY_SHA256)
+    ):
+        raise ValueError("Missing trusted scope approval pins")
+    source_record = source._scope_input(run, "source", source.SCOPE_SOURCE_SHA256)
+    activity = source._scope_input(run, "activity-audit", source.SCOPE_ACTIVITY_SHA256)
+    target, payloads = _receipt_files(
+        run,
+        source.TARGET_QUALIFICATION,
+        files[f"{source.TARGET_QUALIFICATION}/receipt.json"],
+    )
+    disposition = source_record["disposition"]
+    outcome = json.loads(payloads["outcome.json"])
+    if (
+        target["stage"] != source.TARGET_QUALIFICATION
+        or outcome["status"] != "pass"
+        or outcome["code"] != source.TARGET_CODE
+        or outcome["disposition"] != disposition
+        or any(
+            target["parents"].get(key) != pin
+            for key, pin in {
+                "approved_plan": source.PLAN_SHA256,
+                "scope_source": source.SCOPE_SOURCE_SHA256,
+                "activity_audit": source.SCOPE_ACTIVITY_SHA256,
+                "held_qualification": source.PINS[_HELD_QUALIFICATION],
+                "held_corpus": source.PINS[_HELD_CORPUS],
+            }.items()
+        )
+    ):
+        raise ValueError("Scoped qualification does not authorize Wave 11")
+    participants = {source_record["reviewer_id"], activity["auditor_id"]}
+    if disposition == "scope_exception":
+        if (
+            outcome["reason"] != "scope_exception"
+            or outcome["request_count"] != 0
+            or any(
+                source._owned_path(run, stage).exists()
+                for stage in (
+                    source.TARGET_REQUESTS,
+                    source.TARGET_RESPONSE_COMMITMENT,
+                    source.TARGET_RESPONSE,
+                    *source.TARGET_DESCENDANTS[:-1],
+                )
+            )
+        ):
+            raise ValueError("Scope exception requires zero target attempts")
+    elif disposition == "second_activity":
+        # This branch independently verifies the complete single-attempt graph,
+        # including blind packets that are not parents of its terminal receipt.
+        stop = source.verify_wave10_stop(run.parent)
+        evidence = _target_evidence(stop, run, None)
+        if (
+            evidence.receipt_sha256
+            != files[f"{source.TARGET_QUALIFICATION}/receipt.json"]
+        ):
+            raise ValueError("Scoped replacement seal changed")
+        design, audit, roles = source._target_design(stop, run, evidence.decision)
+        participants.update(
+            (
+                design["designer_id"],
+                design["generator_id"],
+                audit["auditor_id"],
+                *roles.values(),
+            )
+        )
+    else:
+        raise ValueError("Scoped qualification remains held")
+    return outcome, {review._identity(name) for name in participants}
+
+
+def _verified_replay(run):
+    _require_reviewer_id(REPLAY_REVIEWER)
+    raw = _owned_bytes(run, REPLAY_APPROVAL, REPLAY_SHA256)
+    packet = json.loads(raw)
+    files = packet["files"]
+    if raw != _json(
+        {
+            "schema_version": 1,
+            "reviewer_id": REPLAY_REVIEWER,
+            "decision": "pass",
+            "approved_plan_sha256": source.PLAN_SHA256,
+            "held_qualification_sha256": source.PINS[_HELD_QUALIFICATION],
+            "assembly_sha256": packet["assembly_sha256"],
+            "checks": list(REPLAY_CHECKS),
+            "files": files,
+        }
+    ):
+        raise ValueError("Replay approval differs from the approved plan")
+    if _verify_or_seal_pass(run, packet, existing_only=True) != PASS_SHA256:
+        raise ValueError("Scoped pass differs from its trusted pin")
+    nodes = {}
+    payloads = {}
+    bound = {
+        f"{source.TARGET_QUALIFICATION}/receipt.json": files[
+            f"{source.TARGET_QUALIFICATION}/receipt.json"
+        ],
+    }
+    for stage in (ASSEMBLY, QUALIFICATION):
+        path = f"{stage}/receipt.json"
+        receipt, payload = _receipt_files(run, stage, files[path])
+        nodes[stage] = receipt
+        payloads.update({f"{stage}/{name}": data for name, data in payload.items()})
+        bound[path] = files[path]
+        bound.update({f"{stage}/{name}": sha for name, sha in receipt["files"].items()})
+    if files != bound:
+        raise ValueError("Replay approval does not bind the complete qualification")
+    return packet, nodes, payloads
+
+
+def _verified_continuation(packet, nodes, payloads, outcome):
+    files = packet["files"]
+    assembly = packet["assembly_sha256"]
+    parents = {
+        "approved_plan": source.PLAN_SHA256,
+        "held_release": source.PINS[_HELD_RELEASE],
+        "held_qualification": source.PINS[_HELD_QUALIFICATION],
+        "target_qualification": files[f"{source.TARGET_QUALIFICATION}/receipt.json"],
+        "scope_source": source.SCOPE_SOURCE_SHA256,
+        "activity_audit": source.SCOPE_ACTIVITY_SHA256,
+    }
+    identity_files = {
+        name: digest
+        for name, digest in nodes[ASSEMBLY]["files"].items()
+        if name not in {"identity.json", "comparison-template.json"}
+    }
+    if (
+        nodes[ASSEMBLY]["stage"] != ASSEMBLY
+        or nodes[ASSEMBLY]["parents"] != parents
+        or nodes[QUALIFICATION]["stage"] != QUALIFICATION
+        or nodes[QUALIFICATION]["parents"]
+        != {
+            **parents,
+            "assembly": files[f"{ASSEMBLY}/receipt.json"],
+            "assembly_identity": assembly,
+        }
+        or assembly != files[f"{ASSEMBLY}/identity.json"]
+        or payloads[f"{ASSEMBLY}/identity.json"]
+        != _json({"parents": parents, "files": identity_files})
+    ):
+        raise ValueError(
+            "Scoped qualification, comparison and assembly linkage changed"
+        )
+    corpus = pl.read_parquet(payloads[f"{ASSEMBLY}/corpus.parquet"])
+    _clear_comparison(corpus, assembly, payloads[f"{QUALIFICATION}/comparison.json"])
+    continuation = json.loads(payloads[f"{ASSEMBLY}/continuation.json"])
+    report = json.loads(payloads[f"{QUALIFICATION}/report.json"])
+    summary = json.loads(payloads[f"{ASSEMBLY}/selection-qualification.json"])
+    if (
+        report["decision"] != "pass"
+        or report["scope_disposition"] != outcome["disposition"]
+        or report["scoped_requests"] != outcome["request_count"]
+        or report["comparison_status"] != "clear"
+        or report["assembly_sha256"] != assembly
+        or report["comparison_sha256"] != files[f"{QUALIFICATION}/comparison.json"]
+        or report["semantic_failures"] != 0
+        or report["fixed_rate_failures"] != 0
+        or report["opened_codes"] != source.OPENED_COUNT
+        or report["opened_quota_gaps"] != source.OPENED_GAPS
+        or report["unopened_slots"] != source.UNOPENED_SLOTS
+        or summary["decision"] != "pass"
+        or summary["dispatch"] != source.TARGET_QUALIFICATION
+        or report["first_round_sha256"] != _hash(_json(summary["first_round"]))
+        or report["wave_rates_sha256"] != _hash(_json(summary["wave_rates"]))
+        or corpus.height != source.ADMITTED_COUNT
+        or continuation["admitted"] != source.ADMITTED_COUNT
+        or continuation["held_attempt_count"] != source.ATTEMPT_COUNT
+        or continuation["attempt_count"]
+        != source.ATTEMPT_COUNT + report["scoped_requests"]
+        or continuation["attempt_history_path"] != source.SCREEN_PATH
+        or continuation["attempt_history_sha256"] != source.PINS[source.SCREEN_PATH]
+        or continuation["target_qualification_sha256"]
+        != parents["target_qualification"]
+        or continuation["opening_corpus_sha256"] != files[f"{ASSEMBLY}/corpus.parquet"]
+        or continuation["opening_selection_sha256"]
+        != files[f"{ASSEMBLY}/candidates.jsonl"]
+        or payloads[f"{ASSEMBLY}/candidates.jsonl"] != release.candidate_bytes(corpus)
+    ):
+        raise ValueError("Scoped pass does not bind the qualifying continuation")
+
+
+def _dispatch_design(run, participants):
+    raw = _owned_bytes(run, "operator/wave11-design-audit.json", DESIGN_AUDIT_SHA256)
+    audit = json.loads(raw)
+    if audit.get("run_dir") != str(run):
+        raise ValueError("Wave 11 design audit names a different run directory")
+
+    prepared = {}
+    binding = {"pass_sha256": PASS_SHA256, "plan_sha256": source.PLAN_SHA256}
+    prepared_paths = {
+        "scale-2022/config.json": "config",
+        "scale-2022/manifest.parquet": "manifest",
+        "scale-2022/references.parquet": "references",
+    }
+    for path, pin in source.PINS.items():
+        data = _owned_bytes(run.parent, path, pin)
+        if name := prepared_paths.get(path):
+            prepared[name] = data
+            binding[f"{name}_sha256"] = pin
+    manifest = pl.read_parquet(prepared["manifest"])
+    references = pl.read_parquet(prepared["references"])
+    codes = manifest.filter(pl.col("wave") == 11)["code"].to_list()
+    if len(codes) != WAVE11_CODES or len(set(codes)) != WAVE11_CODES:
+        raise ValueError("Invalid frozen Wave 11 code inventory")
+    design_bytes = _owned_bytes(
+        run, "operator/wave11-design.json", audit["design_sha256"]
+    )
+    design = validate_design(manifest, references, json.loads(design_bytes), wave=11)
+    if design_bytes != _json(design):
+        raise ValueError("Invalid canonical Wave 11 design")
+    auditor = review._identity(audit["reviewer_id"])
+    incompatible = participants | WAVE11_INELIGIBLE | {REPLAY_REVIEWER, *DESIGNERS}
+    if auditor != DESIGN_AUDITOR or auditor in incompatible:
+        raise ValueError("Independent Wave 11 design auditor required")
+    binding["design_sha256"] = _hash(design_bytes)
+    if raw != _json(
+        {
+            **binding,
+            "schema_version": 1,
+            "decision": "approved",
+            "designers": list(DESIGNERS),
+            "reviewer_id": auditor,
+            "approved_codes": codes,
+            "run_dir": str(run),
+        }
+    ):
+        raise ValueError("Wave 11 design audit differs from the frozen release")
+    return (
+        (json.loads(prepared["config"]), references, manifest),
+        codes,
+        design,
+        binding,
+    )
+
+
+def _initial_requests(run, files, prepared, codes, design, binding, *, reopen):
+    binding.update(
+        run=str(run),
+        replay_sha256=REPLAY_SHA256,
+        design_audit_sha256=DESIGN_AUDIT_SHA256,
+        target_qualification_sha256=files[
+            f"{source.TARGET_QUALIFICATION}/receipt.json"
+        ],
+        qualification_sha256=files[f"{QUALIFICATION}/receipt.json"],
+        assembly_sha256=files[f"{ASSEMBLY}/receipt.json"],
+        comparison_sha256=files[f"{QUALIFICATION}/comparison.json"],
+        continuation_sha256=files[f"{ASSEMBLY}/continuation.json"],
+        opening_corpus_sha256=files[f"{ASSEMBLY}/corpus.parquet"],
+        opening_selection_sha256=files[f"{ASSEMBLY}/candidates.jsonl"],
+    )
+    ledger = ScaleLedger(run, (*prepared, _hash(_json(binding))))
+    cohort = {code: design[code] for code in codes}
+    metadata, payloads = ledger._request_contents(
+        _dispatch(11, 1, "initial"),
+        11,
+        1,
+        "initial",
+        cohort,
+        ledger._initial_slots(cohort),
+        {},
+        ReviewState(evidence=(), released_wave=11),
+    )
+    batches = metadata["batches"]
+    if (
+        metadata["attempted"] != WAVE11_REQUESTS
+        or len(batches) != WAVE11_CODES
+        or set(batches.values()) != set(codes)
+    ):
+        raise ValueError("Invalid Wave 11 request allocation")
+    ordered_payloads = {name: payloads[name] for name in ("design.json", "slots.json")}
+    for code in codes:
+        name = f"{code}.jsonl"
+        raw = payloads[name]
+        rows = [json.loads(line) for line in raw.splitlines()]
+        if [(row["slot"], row["format"]) for row in rows] != list(
+            release.SLOT_FORMAT.items()
+        ):
+            raise ValueError("Invalid Wave 11 slot formats")
+        ordered_payloads[name] = raw
+    ordered_payloads["dispatch.json"] = _json(
+        {**metadata, **binding, "manifest_order": codes}
+    )
+    _publish_node(run, WAVE11_INITIAL, ordered_payloads, binding, existing_only=reopen)
+    return run / WAVE11_INITIAL / "receipt.json"
+
+
+def dispatch_wave11(
+    run: Path, *, replay_sha256: str, audit_sha256: str, reopen: bool = False
+) -> Path:
+    """Export or reopen initial Wave 11 requests after a pinned scoped pass."""
+    root = _dispatch_root(run, replay_sha256, audit_sha256)
+    with source._target_lock(root):
+        _require_no_hold(root)
+        if reopen:
+            source._owned_path(root, f"{WAVE11_INITIAL}/receipt.json").stat()
+        packet, nodes, payloads = _verified_replay(root)
+        outcome, participants = _signed_scope_participants(root, packet["files"])
+        _verified_continuation(packet, nodes, payloads, outcome)
+        prepared, codes, design, binding = _dispatch_design(root, participants)
+        return _initial_requests(
+            root, packet["files"], prepared, codes, design, binding, reopen=reopen
+        )

@@ -1527,3 +1527,65 @@ def test_wave10_ordinary_requests_stop_at_wave9(tmp_path, monkeypatch):
             ]
         )
     assert not (execution_dir / "wave10-initial").exists()
+
+
+def test_wave11_initial_cli(tmp_path, monkeypatch, capsys):
+    from unittest.mock import Mock
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave10_requalification_release,
+    )
+
+    receipt = tmp_path / "receipt.json"
+    dispatch_wave11 = Mock(return_value=receipt)
+    monkeypatch.setattr(
+        scale_wave10_requalification_release,
+        "dispatch_wave11",
+        dispatch_wave11,
+        raising=False,
+    )
+    scale_cli.main(
+        [
+            "wave11-initial",
+            "--run-dir",
+            str(tmp_path),
+            "--replay-sha256",
+            "replay",
+            "--audit-sha256",
+            "audit",
+            "--reopen",
+        ]
+    )
+    dispatch_wave11.assert_called_once_with(
+        tmp_path, replay_sha256="replay", audit_sha256="audit", reopen=True
+    )
+    assert capsys.readouterr().out.strip() == str(receipt)
+
+
+def test_wave11_ordinary_requests_stop_at_wave10(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from labor_market_embeddings.synthetic_naics import scale_wave10_execution
+
+    execution_dir = tmp_path / scale_wave10_execution.RUN_NAME
+    ledger = object.__new__(scale_wave10_execution.Wave10Execution)
+    monkeypatch.setattr(
+        scale_wave10_execution, "verified_execution", lambda _: nullcontext(ledger)
+    )
+    design = tmp_path / "design.json"
+    design.write_text("{}")
+    with pytest.raises(ValueError, match="bounded"):
+        scale_cli.main(
+            [
+                "requests",
+                "--run-dir",
+                str(execution_dir),
+                "--wave",
+                "11",
+                "--round",
+                "1",
+                "--design",
+                str(design),
+            ]
+        )
+    assert not (execution_dir / "wave11-initial").exists()
