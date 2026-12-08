@@ -140,11 +140,41 @@ def _sensitivity(pooled):
     return summaries
 
 
-def _view(row):
-    return {
-        "matched_anchors": _count(row["matched_anchors"]),
-        "scores": {arm: _number(row["scores"][arm], 0, 1) for arm in ARMS},
-    }
+def _gain_views(views):
+    result = {}
+    for frame in ("original", "matched"):
+        group = views[frame]
+        expected = None
+        result[frame] = {}
+        for gain in ("binary", "continuity", "successor"):
+            row = group[gain]
+            n = _count(row["matched_anchors"])
+            cells = _count(row["matched_peer_cells"])
+            identity = (_pin(row["support_digest"]), n, cells)
+            if expected is not None and identity != expected:
+                raise ValueError(
+                    "gain views need identical support identity and denominators"
+                )
+            expected = identity
+            if row["arms"] != list(ARMS) or set(row["scores"]) != set(ARMS):
+                raise ValueError("gain views require frozen arm order")
+            for value in row["scores"].values():
+                if n:
+                    _number(value, 0, 1)
+                elif value is not None:
+                    raise ValueError("zero anchors have undefined mean")
+            result[frame][gain] = row
+    return result
+
+
+def _bound_procedure(pre_score, frame_digest, criteria):
+    expected = {"criteria": asdict(criteria), "min_j": [1, 2, 3], "shrink": [2, 5]}
+    if metadata_digest(dict(pre_score)) != frame_digest or metadata_digest(
+        pre_score.get("qualification")
+    ) != metadata_digest(expected):
+        raise ValueError(
+            "qualification procedure differs from the authenticated pre-score freeze"
+        )
 
 
 def select_rule(
@@ -169,6 +199,7 @@ def select_rule(
             or any(_count(body[k]) for k in ("ein_overlap", "sealed_ein_overlap"))
         ):
             raise ValueError("selection frame or EIN separation unverified")
+        _bound_procedure(body["pre_score"], frame_digest, criteria)
         evidence.update(receipt=proof, groups=sorted(body["groups"]))
         candidates = []
         for j, shrink in product((1, 2, 3), (2, 5)):
@@ -208,10 +239,7 @@ def select_rule(
             scores=scores,
             rankings_digest=_pin(pooled["rankings_digest"]),
             sensitivities=_sensitivity(pooled),
-            views={
-                k: _view(pooled["views"][k])
-                for k in ("binary", "continuity", "matched")
-            },
+            views=_gain_views(pooled["views"]),
         )
         return Selection(
             "selected", (), grid, winner, reference, evidence, criteria, frame_digest
@@ -238,6 +266,7 @@ def freeze_selection(
         raise ValueError(
             "selection, pre-score frame and independent confirmation scope required"
         )
+    _bound_procedure(pre_score, selection.frame_digest, selection.criteria)
     body = deepcopy(
         {
             "selection": asdict(selection),
@@ -252,12 +281,31 @@ def clears_margin(lower_95: float, margin: float) -> bool:
     return _number(lower_95, -1, 1) > _number(margin, 0, 1)
 
 
-def _interval(data, reference, n):
+def _invalid_fraction(data):
+    bad, good = map(_count, (data["invalid_draws"], data["usable_draws"]))
+    if bad + good != 1999:
+        raise ValueError("incomplete draw budget")
+    return bad / (bad + good)
+
+
+def _paired_row(data, reference):
     alt = "tree" if reference == "popularity" else "popularity"
     rows = [r for r in data["contrasts"] if {r["left"], r["right"]} == {reference, alt}]
-    if len(rows) != 1 or data["clusters_per_draw"] != n or n <= 0:
+    if len(rows) != 1:
+        raise ValueError("missing fixed contrast")
+    return rows[0]
+
+
+def _paired_point(data, reference):
+    row = _paired_row(data, reference)
+    point = _number(row["point"], -1, 1)
+    return point if row["left"] == reference else -point
+
+
+def _interval(data, reference, n):
+    if data["clusters_per_draw"] != n or n <= 0:
         raise ValueError("missing fixed paired contrast or mismatched draw size")
-    row = rows[0]
+    row = _paired_row(data, reference)
     point, lo, hi = (
         Decimal(str(_number(row[k], -1, 1))) for k in ("point", "lower", "upper")
     )
@@ -322,6 +370,7 @@ def qualify(
             raise ValueError("selection freeze digest mismatch")
         selected = freeze["selection"]
         criteria = QualificationCriteria(**selected["criteria"])
+        _bound_procedure(freeze["pre_score"], selected["frame_digest"], criteria)
         conf = receipt(confirmation, "employer_confirmation")
         if (
             conf["group"] != freeze["confirmation_scope"]["group"]
@@ -332,38 +381,83 @@ def qualify(
         ):
             raise ValueError("missing independent EIN evidence or fixed rankings")
         reference = selected["reference"]
-        a, p = _coverage(conf["coverage"])
-        replication = _fraction(conf["replicated"], conf["common_selection_links"])
-        total = _count(conf["interval"]["total_clusters"])
-        full = _interval(conf["interval"], reference, total)
+        data = conf.get("interval", {})
+        # Each measurement remains evidence even if a different gate is unresolved.
+        pending = []
+        failed = []
+
+        def gate(label, measure):
+            try:
+                if not measure():
+                    failed.append(label)
+            except (KeyError, ValueError, TypeError):
+                pending.append(label)
+
+        coverage = conf.get("coverage", {})
+        gate(
+            "anchor coverage",
+            lambda: (
+                _fraction(coverage["positive_anchors"], coverage["anchors"])
+                >= criteria.anchor_fraction
+            ),
+        )
+        gate(
+            "partner coverage",
+            lambda: (
+                _number(coverage["observable_share"], 0, 1) >= criteria.partner_share
+            ),
+        )
+        gate(
+            "link recurrence",
+            lambda: (
+                _fraction(conf["replicated"], conf["common_selection_links"])
+                >= criteria.recurrence
+            ),
+        )
+        gate("null diagnostics", lambda: _checks([conf["null_checks_passed"]], 1))
+        gate(
+            "effective supporting EINs",
+            lambda: (
+                _number(
+                    data["effective_supporting_clusters"],
+                    0,
+                    _count(data["total_clusters"]),
+                )
+                >= criteria.effective_eins
+            ),
+        )
+        gate(
+            "invalid draw frequency",
+            lambda: _invalid_fraction(data) <= criteria.invalid_fraction,
+        )
+        full = {"point": None, "half_width": None, "maximum_deviation": None}
+        try:
+            total = _count(data["total_clusters"])
+            full = _interval(data, reference, total)
+        except (TypeError, KeyError, ValueError) as error:
+            pending.append(str(error))
+        findings.update(
+            interval=full,
+            coverage=coverage,
+            replicated=conf.get("replicated"),
+            common_selection_links=conf.get("common_selection_links"),
+        )
+        gate("paired point advantage", lambda: _paired_point(data, reference) > 0)
+        gate("paired half-width", lambda: full["half_width"] <= criteria.half_width)
+        if failed:
+            return result("unsupported", *failed)
+        if pending:
+            return result("pending", *pending)
         if (
             not isinstance(conf["scope_limits"], str)
             or not conf["scope_limits"].strip()
         ):
             raise ValueError("missing sensitivity scope limits")
         findings.update(
-            interval=full,
-            coverage=conf["coverage"],
-            replicated=conf["replicated"],
-            common_selection_links=conf["common_selection_links"],
             lost_pairs=_count(conf["lost_pairs"]),
             sensitivities=_sensitivity(conf),
             scope_limits=conf["scope_limits"],
         )
-        gates = {
-            "null diagnostics": _checks([conf["null_checks_passed"]], 1),
-            "anchor coverage": a >= criteria.anchor_fraction,
-            "partner coverage": p >= criteria.partner_share,
-            "link recurrence": replication >= criteria.recurrence,
-            "paired point advantage": full["point"] > 0,
-            "effective supporting EINs": full["effective_eins"]
-            >= criteria.effective_eins,
-            "invalid draw frequency": full["invalid_fraction"]
-            <= criteria.invalid_fraction,
-            "paired half-width": full["half_width"] <= criteria.half_width,
-        }
-        if failures := [k for k, passed in gates.items() if not passed]:
-            return result("unsupported", *failures)
         design = receipt(precision, "precision")
         if (
             design["confirmation_digest"]
