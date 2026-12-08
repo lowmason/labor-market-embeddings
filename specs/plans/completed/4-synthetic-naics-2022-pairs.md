@@ -12,7 +12,7 @@ The owner closed the scale run on 2026-12-08 after Wave 11 passed and replay ver
 
 **Tech Stack:** Python 3.12, uv, Polars, fastexcel, pytest, Parquet and JSONL. Use file-based handoffs for Codex generation and independent review, as in the pilot. Record actual runner identities and settings in each batch receipt.
 
-**Spec:** [Approved pilot design and scale target](../../completed/synthetic-naics-2022-pairs.md). **Evidence:** [Pilot findings](../../synthetic-naics-2022-pilot-findings.md).
+**Spec:** [Approved pilot design and scale target](../../completed/synthetic-naics-2022-pairs.md). **Evidence:** [Pilot findings](../../findings/synthetic-naics-2022-pilot-findings.md).
 
 ## Global Constraints
 

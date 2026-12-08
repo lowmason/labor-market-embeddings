@@ -1,6 +1,6 @@
 # Synthetic NAICS 2022 pairs pilot
 
-**Status · December 5, 2026.** Complete. [Pilot findings](../synthetic-naics-2022-pilot-findings.md)
+**Status · December 5, 2026.** Complete. [Pilot findings](../findings/synthetic-naics-2022-pilot-findings.md)
 
 Status — proposed specification following approval of the pilot approach in chat.
 

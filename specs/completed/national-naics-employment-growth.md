@@ -1,6 +1,6 @@
 # Stage 1 design for national NAICS employment growth
 
-**Status · December 5, 2026.** Complete. [Recorded findings](../labor-market-embeddings-stage-1-findings.md). The owner selected the longer stable-industry
+**Status · December 5, 2026.** Complete. [Recorded findings](../findings/labor-market-embeddings-stage-1-findings.md). The owner selected the longer stable-industry
 panel as the primary test and the 2022–2025 NAICS 2022 window as a coverage check. The primary
 challenger is a fresh NAICS code-text adaptation, with frozen MiniLM as the text control.
 

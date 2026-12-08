@@ -1,6 +1,6 @@
 # Synthetic NAICS 2022 pilot findings
 
-**Decision · December 5, 2026.** Scale synthetic generation using the revised activity plans. The second attempt met the 480-of-600 screening floor, 90% overall and 80% per-format exact-label thresholds, and the activity-diversity requirement. Fitting remains pending. [Approved pilot design](completed/synthetic-naics-2022-pairs.md)
+**Decision · December 5, 2026.** Scale synthetic generation using the revised activity plans. The second attempt met the 480-of-600 screening floor, 90% overall and 80% per-format exact-label thresholds, and the activity-diversity requirement. Fitting remains pending. [Approved pilot design](../completed/synthetic-naics-2022-pairs.md)
 
 ## Cohort and methods
 

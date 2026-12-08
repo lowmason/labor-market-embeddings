@@ -79,4 +79,4 @@ Directional worker mobility requires its own origin–destination model, opportu
 
 ## Rollout note
 
-Resolve V1 separately for each use. Retrieval can begin with the codebook and source qualification while the job benchmark is assembled. Relatedness can begin with profile references and independent criterion design while the OEWS scoring protocol is specified. Economic prediction can begin with the person-level assignment and panel feasibility check. A missing independent judge limits the claim for its own study. After owner review, derive one roadmap from this specification.
+Resolve V1 separately for each use. Retrieval can begin with the codebook and source qualification while the job benchmark is assembled. Relatedness can begin with profile references and independent criterion design while the OEWS scoring protocol is specified. Economic prediction can begin with the person-level assignment and panel feasibility check. A missing independent judge limits the claim for its own study. The occupation stages follow industry in the overall roadmap. [Occupation stages](../labor-market-embeddings-roadmap.md#occupation-stages)

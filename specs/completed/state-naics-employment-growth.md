@@ -106,10 +106,10 @@ Verify source and key parity with the qualification counts. On fixtures, check l
 [roadmap]: ../labor-market-embeddings-roadmap.md#stages
 [project]: ../labor-market-embeddings.md#9-investigate-industryplace-embeddings
 [domain-adr]: ../adr/0001-keep-embedding-spaces-separate-by-domain.md
-[coverage]: ../labor-market-embeddings-stage-2-findings.md
-[national]: ../labor-market-embeddings-stage-1-findings.md
-[national-text]: ../labor-market-embeddings-stage-1-findings.md#text-inputs-and-model-budget
-[national-width]: ../labor-market-embeddings-stage-1-findings.md#embedding-width
+[coverage]: ../findings/labor-market-embeddings-stage-2-findings.md
+[national]: ../findings/labor-market-embeddings-stage-1-findings.md
+[national-text]: ../findings/labor-market-embeddings-stage-1-findings.md#text-inputs-and-model-budget
+[national-width]: ../findings/labor-market-embeddings-stage-1-findings.md#embedding-width
 [levels]: https://www.bls.gov/cew/classifications/aggregation/agg-level-titles.htm
 [layout]: https://www.bls.gov/cew/about-data/downloadable-file-layouts/annual/naics-based-annual-layout.htm
 [schedule]: https://www.bls.gov/opub/hom/cew/presentation.htm#publications
