@@ -27,7 +27,12 @@ FORMATS = (
 
 
 def build_requests(
-    references: pl.DataFrame, config: dict, *, pilot_id: str, attempt: int
+    references: pl.DataFrame,
+    config: dict,
+    *,
+    pilot_id: str,
+    attempt: int,
+    slot_assignments: dict | None = None,
 ) -> pl.DataFrame:
     """Freeze 25 activity and format assignments for each cohort industry."""
     definitions = defaultdict(list)
@@ -38,6 +43,15 @@ def build_requests(
         elif row["kind"] == "index":
             indexes[row["code"]].append(row)
 
+    cited = (
+        {
+            row["locator"]: row
+            for group in (*definitions.values(), *indexes.values())
+            for row in group
+        }
+        if slot_assignments is not None
+        else {}
+    )
     rows = []
     for code, plan in config["cohort"].items():
         activities = list(plan["activities"])
@@ -48,12 +62,18 @@ def build_requests(
             for offset in range(count):
                 activity = activities[slot % len(activities)]
                 slot += 1
+                assignment = {}
+                if slot_assignments is not None:
+                    if (code, slot) not in slot_assignments:
+                        continue
+                    assignment = slot_assignments[code, slot]
+                    activity = assignment.get("activity_id") or activity
                 sources = list(definitions[code])
                 if indexes[code]:
                     sources.append(indexes[code][(slot - 1) % len(indexes[code])])
                 alternative = fact = None
                 if fmt == "close_code":
-                    contrast = plan["contrasts"][offset]
+                    contrast = assignment.get("contrast", plan["contrasts"][offset])
                     activity = contrast["activity_id"]
                     alternative = contrast["alternative_code"]
                     fact = contrast["distinguishing_fact"]
@@ -64,6 +84,16 @@ def build_requests(
                     ):
                         raise ValueError(f"Invalid contrast for {code}")
                     sources.extend(definitions[alternative])
+                if slot_assignments is not None:
+                    locators = list(plan["activity_locators"][activity])
+                    if fmt == "close_code":
+                        locators.extend(contrast["source_locators"])
+                    present = {row["locator"] for row in sources}
+                    sources.extend(
+                        cited[loc]
+                        for loc in dict.fromkeys(locators)
+                        if loc not in present
+                    )
                 revision = plan.get("prompt_revision", config["prompt_revision"])
                 prompt = (
                     f"Write {instruction}. Produce original wording for a plausible establishment. "

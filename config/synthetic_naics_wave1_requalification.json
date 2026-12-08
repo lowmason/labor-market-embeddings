@@ -1,0 +1,119 @@
+{
+  "run_id": "synthetic-naics-scale-2022-wave1-requalification",
+  "prompt_revision": "scale-w1-requal-v1",
+  "designer_ids": [
+    "requalification_design"
+  ],
+  "generator_ids": [
+    "water_generation",
+    "tour_generation"
+  ],
+  "parent": {
+    "prepare_sha256": "0f013224c58f57eb56b386ce678232185ae9aa48f991d6aa32e6afd3c0f98ed8",
+    "manifest_sha256": "baab91ca3dcfe053d6f40fefd58bd30f911a9fdcc14e1a13621711d37ce76195",
+    "stop_sha256": "5babc6691f1e9ce2eb98dd8620debb8b6152d214fa785b06f4326f4779731bfc",
+    "release_id": "437a5db8ff805fe1b473aecb8625703468804b336a6b8907ed6e10adcdcda2ae",
+    "snapshot_sha256": "a5f05ade258aa1681ced43bac0b3567f8c92dc1c5852fc7d77f6d84639246dfc",
+    "report_sha256": "b4495be4be58b03bc64e3ab126a412e680918e5ed2f016f1c3115a8a5aa961b3",
+    "corpus_sha256": "be724313796dfd0c934acbd93bf7270939046557f83620fa54f70ffc71dd7d8d",
+    "assembly_sha256": "771037f09b1aaf9d0ff96ebbb7e3e5f80266f3b6185909a7e786f32fe72596f1",
+    "assembly_receipt_sha256": "91b3d986ba685134da4d1d3c15098f558187a4d7dda25e9692368fc2cc7c1dea",
+    "comparison_sha256": "f4cca7ae388e159fb4a8d23fd6eb35bf9630539dbe0e4519aa16e52688f02e7f"
+  },
+  "design": {
+    "312112": {
+      "activities": {
+        "still": "Purify and bottle plain, unflavored drinking water that is affirmatively still or noncarbonated",
+        "naturally_carbonated": "Purify and bottle plain, unflavored water retaining its naturally occurring carbonation"
+      },
+      "activity_locators": {
+        "still": [
+          "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!351"
+        ],
+        "naturally_carbonated": [
+          "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!351",
+          "2022_NAICS_Index_File.xlsx:2022NAICS!3234",
+          "2022_NAICS_Index_File.xlsx:2022NAICS!3236"
+        ]
+      },
+      "prompt_guidance": "State both purification and bottling. Indicate the finished carbonation state or its natural origin. Spring, mineral and sparkling alone do not establish it.",
+      "contrasts": [
+        {
+          "activity_id": "naturally_carbonated",
+          "alternative_code": "312111",
+          "distinguishing_fact": "The bottled water retains naturally occurring carbonation through purification and bottling. No carbonation is added.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!351",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!350"
+          ]
+        },
+        {
+          "activity_id": "still",
+          "alternative_code": "312111",
+          "distinguishing_fact": "The establishment purifies and bottles still water that remains plain and unflavored.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!351",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!350"
+          ]
+        },
+        {
+          "activity_id": "still",
+          "alternative_code": "424490",
+          "distinguishing_fact": "The establishment itself purifies and bottles still water. A wholesaler bottles purchased purified water for resale.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!351",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1023"
+          ]
+        }
+      ]
+    },
+    "561520": {
+      "activities": {
+        "tour_assembly": "Arrange and assemble a complete tour from multiple travel services"
+      },
+      "activity_locators": {
+        "tour_assembly": [
+          "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1684",
+          "2022_NAICS_Index_File.xlsx:2022NAICS!17520",
+          "2022_NAICS_Index_File.xlsx:2022NAICS!17521"
+        ]
+      },
+      "scope_exception": "Travel and wholesale tour operators both arrange and assemble complete tours. Sales channels do not establish separate activities.",
+      "scope_exception_locators": [
+        "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1684",
+        "2022_NAICS_Index_File.xlsx:2022NAICS!17520",
+        "2022_NAICS_Index_File.xlsx:2022NAICS!17521"
+      ],
+      "prompt_guidance": "Affirm the establishment assembles the tour itself from multiple travel services.",
+      "contrasts": [
+        {
+          "activity_id": "tour_assembly",
+          "alternative_code": "561510",
+          "distinguishing_fact": "The establishment assembles its own tour. A travel agency sells tours or travel as an agent.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1684",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1682"
+          ]
+        },
+        {
+          "activity_id": "tour_assembly",
+          "alternative_code": "561599",
+          "distinguishing_fact": "The establishment assembles a complete tour from multiple services. The alternative provides stand-alone arrangements or reservations.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1684",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1687"
+          ]
+        },
+        {
+          "activity_id": "tour_assembly",
+          "alternative_code": "487110",
+          "distinguishing_fact": "The establishment assembles a tour that includes travel services beyond a scenic land ride.",
+          "source_locators": [
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1684",
+            "2022_NAICS_Descriptions.xlsx:2022_NAICS_Descriptions!1283"
+          ]
+        }
+      ]
+    }
+  }
+}
