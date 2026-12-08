@@ -183,11 +183,11 @@ def authorize_read(
         "decision",
     ):
         _text(freeze, field)
-    key_digest = rule_digest = None
-    if role == "R-ADJ-SAMPLE":
-        rule_digest = _digest(freeze.get("sampling_rule_digest"))
-    else:
-        key_digest = _digest(freeze.get("eligible_keys_digest"))
+    sampling = role == "R-ADJ-SAMPLE"
+    population_field = "sampling_rule_digest" if sampling else "eligible_keys_digest"
+    population_digest = _digest(admission.get(population_field))
+    if population_digest != freeze.get(population_field):
+        raise ValueError("case universe differs from the verified assignment")
     if role == "R-ADJ-DEV" or "secondary_context" in uses:
         _digest(freeze.get("judgments_digest"))
     roots = {}
@@ -199,8 +199,11 @@ def authorize_read(
     if len(set(roots.values())) != len(roots):
         raise ValueError("source, audit and output directories must be distinct")
     allowed = tuple(map(_filename, _strings(admission.get("allowed_outputs"))))
-    public = tuple(map(_filename, _strings(admission.get("public_outputs"))))
-    if not set(public) <= set(allowed) or bool(public) != ("publication" in uses):
+    publishable = set(map(_filename, _strings(admission.get("public_outputs"))))
+    public = tuple(map(_filename, _strings(freeze.get("public_outputs"))))
+    if not set(public) <= publishable <= set(allowed) or bool(public) != (
+        "publication" in uses
+    ):
         raise ValueError("publication scope differs from the frozen use")
     return ReadPermit(
         consumer=CONSUMER,
@@ -216,8 +219,8 @@ def authorize_read(
         manifest_digest=_digest(admission.get("manifest_digest")),
         members=pins,
         projection=projection,
-        eligible_keys_digest=key_digest,
-        sampling_rule_digest=rule_digest,
+        eligible_keys_digest=None if sampling else population_digest,
+        sampling_rule_digest=population_digest if sampling else None,
         grouping=_text(admission, "grouping"),
         scopes=scopes,
         uses=uses,
@@ -314,6 +317,13 @@ def run_admitted_read(
             reference_digest=permit.reference_digest,
         )
         try:
+            audit_fd = os.open(
+                permit.audit_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            )
+            try:
+                os.fsync(audit_fd)
+            finally:
+                os.close(audit_fd)
             with ExitStack() as stack:
                 directory = os.open(
                     permit.source_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

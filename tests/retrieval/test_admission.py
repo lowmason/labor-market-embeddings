@@ -40,6 +40,7 @@ def records(tmp_path):
     admission = dict(
         status="admitted",
         consumer="specs/industry-owner-text-retrieval-benchmark.md",
+        eligible_keys_digest="b" * 64,
         revision="fixture/revision",
         receipt="fixture/producer-assignment",
         verified_by="fixture reviewer",
@@ -76,6 +77,7 @@ def records(tmp_path):
         "output_terms": "internal aggregate only",
         "decision": "descriptive diagnostic",
         "uses": [],
+        "public_outputs": [],
     }
     return admission, freeze
 
@@ -190,6 +192,7 @@ def test_adjudicated_optional_uses_have_separate_scopes(records, use, scopes):
     admission, freeze = adj(records)
     if use == "publication":
         admission["public_outputs"] = ["scorecard.json"]
+        freeze["public_outputs"] = ["scorecard.json"]
     freeze["uses"] = [use]
     freeze["admission_digest"] = metadata_digest(admission)
     with pytest.raises(ValueError):
@@ -209,6 +212,8 @@ def test_adjudicated_scoring_requires_independent_judgments(records):
 def test_sampling_freezes_instruction_before_keys_exist(records):
     admission, freeze = adj(records)
     admission.update(role="R-ADJ-SAMPLE", scopes=["R-ADJ-SAMPLE"])
+    del admission["eligible_keys_digest"]
+    admission["sampling_rule_digest"] = "f" * 64
     del freeze["eligible_keys_digest"]
     del freeze["judgments_digest"]
     freeze.update(
@@ -341,3 +346,73 @@ def test_private_adjudication_scoring_uses_only_custodian_projection(records):
         )
         == ()
     )
+
+
+@pytest.mark.parametrize("sampling", [True, False])
+@pytest.mark.parametrize("assigned", [None, "d" * 64])
+def test_case_universe_must_match_verified_assignment(records, sampling, assigned):
+    admission, freeze = records
+    field = "eligible_keys_digest"
+    track = "filed"
+    if sampling:
+        admission, freeze = adj(records)
+        track, field = "adjudicated", "sampling_rule_digest"
+        admission.update(role="R-ADJ-SAMPLE", scopes=["R-ADJ-SAMPLE"])
+        freeze[field] = "f" * 64
+    if assigned:
+        admission[field] = assigned
+    else:
+        admission.pop(field, None)
+    freeze["admission_digest"] = metadata_digest(admission)
+    with pytest.raises(ValueError):
+        permit_for(records, track)
+
+
+@pytest.mark.parametrize("published", [[], ["aggregate.json"]])
+def test_freeze_can_narrow_the_admitted_public_output_policy(records, published):
+    admission, freeze = adj(records)
+    admission["allowed_outputs"] = admission["public_outputs"] = [
+        "aggregate.json",
+        "receipt.json",
+    ]
+    if published:
+        admission["scopes"].append("R-ADJ-PUBLISH")
+        freeze["uses"] = ["publication"]
+    freeze.update(public_outputs=published, admission_digest=metadata_digest(admission))
+    assert permit_for(records, "adjudicated").public_outputs == tuple(published)
+
+
+def test_freeze_cannot_publish_an_internal_only_artifact(records):
+    records[1].update(public_outputs=["scorecard.json"], uses=["publication"])
+    with pytest.raises(ValueError):
+        permit_for(records)
+
+
+def test_opening_and_audit_directory_are_synced_before_source_access(
+    records, monkeypatch
+):
+    import os
+    import stat
+
+    permit = permit_for(records)
+    events = []
+    open_file, sync = os.open, os.fsync
+
+    def observe_open(path, *args, **kwargs):
+        if path == permit.source_root:
+            events.append("source")
+        return open_file(path, *args, **kwargs)
+
+    def observe_sync(fd):
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISDIR(mode):
+            assert os.path.samestat(os.fstat(fd), os.stat(permit.audit_root))
+            events.append("sync audit directory")
+        else:
+            events.append("sync audit file")
+        return sync(fd)
+
+    monkeypatch.setattr(os, "open", observe_open)
+    monkeypatch.setattr(os, "fsync", observe_sync)
+    run(permit, lambda handles: ())
+    assert events[:3] == ["sync audit file", "sync audit directory", "source"]
