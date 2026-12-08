@@ -1,0 +1,44 @@
+{
+  "release": "stage10_ita_establishment_20261116_r1",
+  "contract_revision": "b89845901213961908c161349b8f0edcedf69e4c",
+  "source_pins": {
+    "outputs.json": "e19b0d58f61f106c3994aa6fe51f4fb71244188145dd90f8cccaa8dc8a8b09df",
+    "ita_co_ownership.parquet": "ef823b0c5134556f6d522a45578202b645b2296f26e3e4ab76282bf37cde564a",
+    "co_ownership_marginals.parquet": "7b4a832573ddf3f737f4146e04580dba325dffbb62259ea864ef038c7661e893"
+  },
+  "count_basis": "distinct_ein",
+  "population": "ITA filing employers with an eligible native NAICS 2022 record and usable unreconstructed EIN",
+  "filing_window": [2023, 2025],
+  "counts": {
+    "employers": 155436,
+    "official_leaves": 1012,
+    "directed_cells": 39152,
+    "unordered_positive_pairs": 19576,
+    "marginal_industries": 991,
+    "positive_gain_anchors": 909,
+    "historical_crossing": 9842,
+    "historical_both_sealed": 5159
+  },
+  "historical_split": {
+    "revision": "2b2029c",
+    "measurement_date": "2026-11-23",
+    "parts": ["validation", "sealed"],
+    "denominator": "unordered_positive_pairs"
+  },
+  "minimum_published_j": 1,
+  "definitions": {
+    "j": "Distinct eligible EINs with same-year presence in both industries in at least one filing year.",
+    "n": "Distinct eligible EINs with presence in the industry across the filing window.",
+    "m": "Distinct eligible EINs present in the industry alongside another eligible industry in at least one same year.",
+    "producer_share": "J(a,b)/n(a)",
+    "predecessor_gain": "J(a,b)/m(b)"
+  },
+  "universe": "ITA covers a program-selected filing population. Filing rules can over-represent designated industries. Self-reported native NAICS 2022 codes are unvalidated. The 2023–2025 count excludes 41.8% of 2024–2025 records. Industry portfolios can be partial and shared-employer counts can be understated. EINs identify tax-filing entities, so relationships across EINs within a firm are missed. Industry presence pools three filing years and a pair requires same-year co-presence.",
+  "pending": [
+    "admitted_leaf_key_identity",
+    "eligible_partner_coverage",
+    "sector_counts",
+    "projected_marginal_and_mirror_checks",
+    "padded_ein_sensitivity"
+  ]
+}
