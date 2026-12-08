@@ -296,16 +296,17 @@ def independent_replay(stop: source.Wave9Stop, run: Path, reviewer_id: str) -> d
 
     def replay():
         _require_reviewer(reviewer_id)
+        verified = source.verify_wave9_stop(run.parent)
         upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
         wire, exclusion = release.run_wave9_contributor_exclusion(
-            stop.assembly / "candidates.jsonl",
-            stop.assembly / "comparison-template.json",
+            verified.assembly / "candidates.jsonl",
+            verified.assembly / "comparison-template.json",
             upstream / "data",
             upstream / "conf/data/index_roles.csv",
             upstream,
-            stop=stop,
+            stop=verified,
         )
-        _qualify(stop, wire, exclusion, run, existing_only=True, repeat=True)
+        _qualify(verified, wire, exclusion, run, existing_only=True, repeat=True)
         return replay_packet(run, reviewer_id)
 
     return _gate(run, "independent_replay", replay, existing_only=False)
@@ -347,7 +348,9 @@ def scoped_pass(stop, run, approval: bytes, *, existing_only=False):
     return _gate(
         run,
         "independent_replay",
-        lambda: _authenticate_pass(stop, run, approval, existing_only),
+        lambda: _authenticate_pass(
+            source.verify_wave9_stop(run.parent), run, approval, existing_only
+        ),
         existing_only,
     )
 

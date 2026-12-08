@@ -140,6 +140,7 @@ def test_scoped_pass_requires_intact_replayed_files(
     from labor_market_embeddings.synthetic_naics.cli import _hash
 
     stop, run, approval = qualified_stop
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", lambda root: stop)
     with pytest.raises(ValueError, match="held"):
         scoped.scoped_pass(stop, run, approval, existing_only=True)
     monkeypatch.setattr(scoped, "REPLAY_SHA256", _hash(approval))
@@ -171,6 +172,7 @@ def test_independent_replay_records_fixed_hold_and_blocks_reopen(
         raise ValueError("private fixture diagnostic")
 
     monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", lambda root: stop)
     monkeypatch.setattr(release, "run_wave9_contributor_exclusion", failed)
     for _ in range(2):
         with pytest.raises(ValueError, match="^Wave 9 requalification held$"):
@@ -213,9 +215,14 @@ def test_independent_replay_reproduces_all_bound_evidence(
     scoped, qualified_stop, monkeypatch
 ):
     import json
+    from copy import copy
 
     stop, run, approval = qualified_stop
-    stop.assembly = run / "held"
+    verified = copy(stop)
+    verified.assembly = run / "held"
+    stop.assembly = run / "stale"
+    stop.corpus = stop.corpus.clear()
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", lambda root: verified)
     calls = []
     wire = (run / "exclusion/survivors.jsonl").read_bytes()
     counts = json.loads((run / "exclusion/counts.json").read_bytes())
@@ -229,12 +236,12 @@ def test_independent_replay_reproduces_all_bound_evidence(
     packet = scoped.independent_replay(stop, run, scoped.REPLAY_REVIEWER)
     assert calls == [
         (
-            stop.assembly / "candidates.jsonl",
-            stop.assembly / "comparison-template.json",
+            verified.assembly / "candidates.jsonl",
+            verified.assembly / "comparison-template.json",
             run / "upstream/data",
             run / "upstream/conf/data/index_roles.csv",
             run / "upstream",
-            stop,
+            verified,
         )
     ]
     assert scoped._json(packet) == approval
@@ -365,8 +372,8 @@ def wave10_inputs(scoped, qualified_stop, monkeypatch):
 
     stop, run, approval = qualified_stop
     monkeypatch.setattr(scoped, "REPLAY_SHA256", _hash(approval))
-    passed = scoped.scoped_pass(stop, run, approval)
     monkeypatch.setattr(scoped.source, "verify_wave9_stop", lambda root: stop)
+    passed = scoped.scoped_pass(stop, run, approval)
     monkeypatch.setattr(scoped, "PASS_SHA256", _hash(passed.read_bytes()))
     operator = run / "operator"
     operator.mkdir()
@@ -685,3 +692,42 @@ def test_wave10_rejects_inconsistent_pinned_audit(
     monkeypatch.setattr(scoped, "DESIGN_AUDIT_SHA256", pins["audit_sha256"])
     with pytest.raises(ValueError, match="held"):
         scoped.dispatch_wave10(run, **pins, reopen=cached)
+
+
+@pytest.mark.parametrize("stage", ["independent_replay", "scoped_pass"])
+def test_wave9_stale_pinned_request_never_authorizes_release(
+    scoped, qualified_stop, monkeypatch, stage
+):
+    from unittest.mock import Mock
+
+    stop, run, approval = qualified_stop
+    stop.assembly = run / "held"
+    request_receipt = f"{scoped.source.RUN}/requests/w009-r2-repair/receipt.json"
+    request = run.parent / request_receipt
+    request.parent.mkdir(parents=True)
+    expected = b"signed fixture"
+    monkeypatch.setattr(
+        scoped.source,
+        "PINS",
+        {
+            request_receipt: scoped._hash(expected),
+            **{k: v for k, v in scoped.source.PINS.items() if k != request_receipt},
+        },
+    )
+    request.write_bytes(b"changed fixture")
+    cold = Mock(wraps=scoped.source.verify_wave9_stop)
+
+    monkeypatch.setattr(scoped.source, "verify_wave9_stop", cold)
+    monkeypatch.setattr(scoped, "REPLAY_SHA256", scoped._hash(approval))
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(run))
+    worker = Mock()
+    monkeypatch.setattr(release, "run_wave9_contributor_exclusion", worker)
+    with pytest.raises(ValueError, match="held"):
+        if stage == "scoped_pass":
+            scoped.scoped_pass(stop, run, approval)
+        else:
+            scoped.independent_replay(stop, run, scoped.REPLAY_REVIEWER)
+    cold.assert_called_once_with(run.parent)
+    worker.assert_not_called()
+    assert (run / "hold/status.json").is_file()
+    assert not (run / "scoped-pass").exists()

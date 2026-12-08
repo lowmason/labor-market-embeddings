@@ -3,6 +3,7 @@
 import argparse
 import ast
 import fcntl
+import hashlib
 import importlib
 import io
 import json
@@ -1314,7 +1315,7 @@ def run_wave9_contributor_exclusion(
     )
 
 
-def _same_bound_artifacts(destination, payloads):
+def _same_bound_artifacts(destination, payloads, *, expected_digests=False):
     folder = os.open(destination, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if set(os.listdir(folder)) != set(payloads):
@@ -1329,14 +1330,21 @@ def _same_bound_artifacts(destination, payloads):
                 name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder
             )
             with os.fdopen(fd, "rb") as source:
-                if (
-                    not stat.S_ISREG(os.fstat(fd).st_mode)
-                    or source.read(len(expected) + 1) != expected
-                ):
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return False
+                if expected_digests:
+                    actual = hashlib.file_digest(source, "sha256").hexdigest()
+                else:
+                    actual = source.read(len(expected) + 1)
+                if actual != expected:
                     return False
         return True
     finally:
         os.close(folder)
+
+
+# Frozen Wave 8 release code imports this original name.
+_same_wave8_artifacts = _same_bound_artifacts
 
 
 def _store_bound_stage(root, payloads, run_name):
@@ -1400,10 +1408,63 @@ def publish_wave8_exclusion(stop: "Wave8Stop") -> int:
 
 
 def publish_wave9_exclusion(stop: "Wave9Stop") -> int:
-    """Atomically publish the protected selection and its bound aggregate receipt."""
-    from .scale_wave9_requalification import RUN_NAME
+    """Publish once under the Wave 9 release lock or verify the existing products."""
+    from . import scale_wave9_requalification_release as scoped
 
-    return _publish_bound_exclusion(stop, run_wave9_contributor_exclusion, RUN_NAME)
+    try:
+        run = Path(stop.artifact_root).absolute() / scoped.source.RUN_NAME
+        if run != run.resolve():
+            return 1
+        run.mkdir(exist_ok=True)
+        scoped._gate(
+            run,
+            "exclusion",
+            lambda: _wave9_exclusion_stage(stop, run),
+            existing_only=False,
+        )
+    except (Exception, pl.exceptions.PanicException):  # noqa: BLE001 - fixed public status
+        return 1
+    return 0
+
+
+def _wave9_exclusion_stage(stop, run):
+    """Operate on the immutable exclusion stage while holding the release lock."""
+    from . import scale_wave9_requalification_release as scoped
+    from .scale_resume import _owned_path
+
+    destination = _owned_path(run, "exclusion")
+    pins = {
+        "counts.json": scoped.COUNTS_SHA256,
+        "survivors.jsonl": scoped.SURVIVOR_SHA256,
+    }
+    if destination.exists():
+        if not _same_bound_artifacts(destination, pins, expected_digests=True):
+            raise ValueError(_WAVE9_HOLD)
+        return
+    if any(
+        os.path.lexists(run / stage)
+        for stage in ("assembly", "qualification", "scoped-pass")
+    ):
+        raise ValueError(_WAVE9_HOLD)
+    with _suppress_comparison_output():
+        upstream = Path(os.environ["NAICS_EMBEDDER_REPO"])
+        wire, receipt = run_wave9_contributor_exclusion(
+            stop.assembly / "candidates.jsonl",
+            stop.assembly / "comparison-template.json",
+            upstream / "data",
+            upstream / "conf/data/index_roles.csv",
+            upstream,
+            stop=stop,
+        )
+    payloads = {"counts.json": _json(receipt), "survivors.jsonl": wire}
+    if any(_hash(raw) != pins[name] for name, raw in payloads.items()):
+        raise ValueError(_WAVE9_HOLD)
+    with TemporaryDirectory(dir=run) as temporary:
+        stage = Path(temporary) / "exclusion"
+        stage.mkdir()
+        for name, raw in payloads.items():
+            (stage / name).write_bytes(raw)
+        stage.rename(destination)
 
 
 def _publish_wave8_stage(root):

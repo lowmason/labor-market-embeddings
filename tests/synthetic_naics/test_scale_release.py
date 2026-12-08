@@ -1616,13 +1616,24 @@ def test_publish_verified_wave9_stop_without_repeating_cold_replay(
         wave, "verify_wave9_stop", lambda root: pytest.fail("unexpected repeat")
     )
     monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification_release as scoped,
+    )
+
     receipt = {"fixture": 1}
+    monkeypatch.setattr(scoped, "COUNTS_SHA256", _hash(_json(receipt)))
+    monkeypatch.setattr(scoped, "SURVIVOR_SHA256", _hash(b"selection"))
     monkeypatch.setattr(
         release,
         "run_wave9_contributor_exclusion",
         lambda *a, **k: (b"selection", receipt),
     )
     assert release.publish_wave9_exclusion(stop) == 0
+    monkeypatch.setattr(
+        release,
+        "run_wave9_contributor_exclusion",
+        lambda *a, **kw: pytest.fail("repeated live exclusion"),
+    )
     assert release.publish_wave9_exclusion(stop) == 0
     folder = tmp_path / wave.RUN_NAME / "exclusion"
     assert (folder / "survivors.jsonl").read_bytes() == b"selection"
@@ -1632,3 +1643,109 @@ def test_publish_verified_wave9_stop_without_repeating_cold_replay(
     counts.symlink_to(alternative)
     assert release.publish_wave9_exclusion(stop) == 1
     assert counts.is_symlink()
+    assert (folder.parent / "hold/status.json").read_bytes() == _json(
+        {"stage": "exclusion", "decision": "hold"}
+    )
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_wave9_exclusion_failure_persists_preexport_hold(tmp_path, monkeypatch, sealed):
+    import fcntl
+    import os
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification as wave,
+    )
+
+    run = tmp_path / wave.RUN_NAME
+    run.mkdir()
+    if sealed:
+        (run / "wave10-initial").mkdir()
+    stop = SimpleNamespace(artifact_root=tmp_path, assembly=tmp_path)
+    locks = []
+
+    def fail(*args, **kwargs):
+        fd = os.open(run, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                locks.append(True)
+            else:
+                locks.append(False)
+        finally:
+            os.close(fd)
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    monkeypatch.setattr(release, "run_wave9_contributor_exclusion", fail)
+    for _ in range(2):
+        assert release.publish_wave9_exclusion(stop) == 1
+    assert locks == ([] if sealed else [True])
+    assert (run / "hold").exists() == (not sealed)
+    if not sealed:
+        assert (run / "hold/status.json").read_bytes() == _json(
+            {"stage": "exclusion", "decision": "hold"}
+        )
+
+
+def test_wave9_missing_exclusion_after_assembly_is_held(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification as wave,
+    )
+
+    run = tmp_path / wave.RUN_NAME
+    (run / "assembly").mkdir(parents=True)
+    stop = SimpleNamespace(artifact_root=tmp_path, assembly=tmp_path)
+    monkeypatch.setenv("NAICS_EMBEDDER_REPO", str(tmp_path))
+    monkeypatch.setattr(
+        release,
+        "run_wave9_contributor_exclusion",
+        lambda *a, **kw: pytest.fail("retried after assembly"),
+    )
+    assert release.publish_wave9_exclusion(stop) == 1
+    assert (run / "hold/status.json").is_file()
+    assert not (run / "exclusion").exists()
+
+
+@pytest.mark.parametrize("filename", ["counts.json", "survivors.jsonl", "unexpected"])
+def test_wave9_conflicting_exclusion_preserves_bytes_and_holds(
+    tmp_path, monkeypatch, filename
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification as wave,
+    )
+    from labor_market_embeddings.synthetic_naics import (
+        scale_wave9_requalification_release as scoped,
+    )
+
+    run = tmp_path / wave.RUN_NAME
+    exclusion = run / "exclusion"
+    exclusion.mkdir(parents=True)
+    payloads = {"counts.json": _json({"fixture": 1}), "survivors.jsonl": b"selection"}
+    monkeypatch.setattr(scoped, "COUNTS_SHA256", _hash(payloads["counts.json"]))
+    monkeypatch.setattr(scoped, "SURVIVOR_SHA256", _hash(payloads["survivors.jsonl"]))
+    for name, raw in payloads.items():
+        (exclusion / name).write_bytes(raw)
+    changed = exclusion / filename
+    changed.write_bytes(b"altered")
+    worker = Mock()
+    monkeypatch.setattr(release, "run_wave9_contributor_exclusion", worker)
+    stop = SimpleNamespace(artifact_root=tmp_path, assembly=tmp_path)
+    assert release.publish_wave9_exclusion(stop) == 1
+    assert changed.read_bytes() == b"altered"
+    assert (run / "hold/status.json").read_bytes() == _json(
+        {"stage": "exclusion", "decision": "hold"}
+    )
+    if filename in payloads:
+        changed.write_bytes(payloads[filename])
+    else:
+        changed.unlink()
+    assert release.publish_wave9_exclusion(stop) == 1
+    worker.assert_not_called()
