@@ -22,7 +22,7 @@ LEAVES = (A, B, C, "311212", "311213", "311221", "311224", "311225", "311230",
           "311421", "311422", "311423", "311511")
 
 
-def _inputs(*, reverse=False):
+def _inputs(*, reverse=False, redirect_group=False):
     leaf_parents = ["31111", "31111", "31121", "31121", "31121", "31122", "31122",
                     "31122", "31123", "31131", "31131", "31134", "31135", "31135",
                     "31141", "31141", "31142", "31142", "31142", "31151"]
@@ -32,8 +32,10 @@ def _inputs(*, reverse=False):
         "31142": "3114", "31151": "3115",
     }
     nodes = [(leaf, parent, 6) for leaf, parent in zip(LEAVES, leaf_parents, strict=True)]
+    if redirect_group:
+        industry_groups["31111"] = "3112"
     nodes.extend((parent, group, 5) for parent, group in industry_groups.items())
-    nodes.extend((group, None, 4) for group in sorted(set(industry_groups.values())))
+    nodes.extend((group, None, 4) for group in sorted({"3111", *industry_groups.values()}))
     fields = [(leaf, "title", f"Sample {leaf}", None) for leaf in LEAVES]
     fields.extend([
         (A, "definition", "Ａ  definition", None), (A, "example", "An example", None),
@@ -43,8 +45,9 @@ def _inputs(*, reverse=False):
     manifest = CandidateManifest(
         pl.DataFrame(nodes, schema=["code", "parent_code", "level"], orient="row"),
         pl.DataFrame(fields, schema=["code", "field", "text", "role"], orient="row"),
-        pl.DataFrame(), "fixture",
+        pl.DataFrame(), "",
     )
+    manifest = replace(manifest, digest=manifest.content_digest())
     queries = pl.DataFrame({
         "case_id": ["first", "blank", "second"],
         "description": ["  Ａ\ndescription ", None, "Second description"],
@@ -162,13 +165,13 @@ def test_incompatible_inputs_refuse_before_scoring(invalid):
     if invalid == "config":
         config["model"]["revision"] = "main"
     elif invalid == "manifest":
-        manifest = replace(manifest, digest="different")
+        config["candidate_digest"] = "different"
     elif invalid == "list_content":
         candidates = replace(candidates, inputs=candidates.inputs.with_columns(pl.col("score") * 2))
     elif invalid == "query_status":
         queries = queries.with_columns(pl.lit("").alias("description"))
     else:
-        queries = queries.head(2)
+        queries = queries.filter(pl.col("case_id") != "blank")
 
     def should_not_score(pairs):
         pytest.fail("incompatible inputs reached the scorer")
@@ -201,12 +204,8 @@ def test_empty_case_remains_unscorable_without_scoring():
 
 
 def test_listwise_reads_official_parent_links():
-    queries, candidates, manifest, config = _inputs()
     # Redirect the fixture link so string-prefix grouping and tree grouping disagree.
-    nodes = manifest.nodes.with_columns(
-        pl.when(pl.col("code") == "31111").then(pl.lit("3112")).otherwise(pl.col("parent_code")).alias("parent_code"),
-    )
-    arms = _run((queries, candidates, replace(manifest, nodes=nodes), config), lambda pairs: _logits())
+    arms = _run(_inputs(redirect_group=True), lambda pairs: _logits())
     assert _ranks(arms[2])["code"].to_list()[:3] == [A, B, C]
     assert _ranks(arms[2])["score"].to_list()[:3] == pytest.approx([0.90, 0.70, 0.65])
 
@@ -318,3 +317,71 @@ def test_local_pair_tokenization_and_inference(change):
     model.assert_called_once_with(input_ids="encoded")
     batch.to.assert_called_once_with(device)
     selected.cpu.assert_called_once_with()
+
+
+@pytest.mark.parametrize("content", ["nodes", "fields"])
+def test_changed_manifest_content_refuses_original_pin(content):
+    queries, candidates, manifest, config = _inputs()
+    if content == "nodes":
+        changed = manifest.nodes.with_columns(
+            pl.when(pl.col("code") == "31111").then(pl.lit("3112"))
+            .otherwise(pl.col("parent_code")).alias("parent_code"),
+        )
+    else:
+        changed = manifest.fields.with_columns(
+            pl.when(pl.col("field") == "title").then(pl.lit("Changed title"))
+            .otherwise(pl.col("text")).alias("text"),
+        )
+    with pytest.raises(ValueError, match="manifest content"):
+        _run((queries, candidates, replace(manifest, **{content: changed}), config),
+             lambda pairs: pytest.fail("changed manifest reached the scorer"))
+
+
+def test_reranking_cost_includes_shared_preparation_and_output_assembly(monkeypatch):
+    ticks = []
+
+    def clock():
+        ticks.append(len(ticks))
+        return ticks[-1]
+
+    monkeypatch.setattr("labor_market_embeddings.retrieval.rerank.perf_counter", clock)
+    original, cross, listwise = _run(_inputs(), lambda pairs: _logits())
+    assert original.receipt["runtime"]["added_reranking_seconds"] == 0
+    for arm in (cross, listwise):
+        runtime = arm.receipt["runtime"]
+        assert runtime["rendering_seconds"] == 1
+        assert runtime["pair_construction_seconds"] == 2
+        assert runtime["output_assembly_seconds"] == 1
+        assert runtime["added_reranking_seconds"] == sum(
+            runtime[name] for name in (
+                "preparation_seconds", "rendering_seconds", "pair_construction_seconds",
+                "scoring_seconds", f"{arm.arm}_seconds", "output_assembly_seconds",
+            )
+        )
+    assert listwise.receipt["runtime"]["elapsed_seconds"] == ticks[-1] - ticks[0]
+
+
+def test_truncation_count_survives_local_out_of_memory():
+    from contextlib import nullcontext
+
+    from labor_market_embeddings.retrieval.rerank import _LocalPairScorer
+
+    fp32 = object()
+    torch = SimpleNamespace(float32=fp32, inference_mode=nullcontext, OutOfMemoryError=MemoryError)
+    batch = Mock()
+    batch.to.return_value = {"input_ids": "encoded"}
+    tokenizer = Mock(side_effect=[
+        {"length": [257] * 20}, batch, {"length": [256] * 20}, batch,
+    ])
+    logits = MagicMock(shape=(20, 1), dtype=fp32)
+    logits.__getitem__.return_value.cpu.return_value.tolist.return_value = _logits()
+    model = Mock(side_effect=[MemoryError("fixture OOM"), SimpleNamespace(logits=logits)])
+    scorer = _LocalPairScorer(model, tokenizer, SimpleNamespace(type="cpu"), torch)
+
+    original, cross, listwise = _run(_inputs(), scorer)
+    assert original.ranked.rankings.height == 40
+    for arm in (cross, listwise):
+        assert arm.ranked.rankings.height == 20
+        assert arm.receipt["runtime"]["pair_truncation_count"] == 20
+        assert arm.receipt["runtime"]["failed_case_count"] == 1
+    assert model.call_count == 2

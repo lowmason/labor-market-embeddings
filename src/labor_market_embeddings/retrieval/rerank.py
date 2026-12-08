@@ -56,6 +56,10 @@ _PINS = {
 class PairScoringError(RuntimeError):
     """Recognized scoring failure that applies only to the input pairs."""
 
+    def __init__(self, message: str = "Pair scoring failed", *, truncated: int = 0):
+        super().__init__(message)
+        self.truncated = truncated
+
 
 def _validate_config(config):
     recipe = {name: value for name, value in config.items() if name != "candidate_digest"}
@@ -88,6 +92,7 @@ class _LocalPairScorer:
         if len(pairs) > _BATCH_SIZE:
             raise ValueError("Pair batch exceeds the pinned batch size")
         queries, documents = map(list, zip(*pairs, strict=True))
+        truncated = 0
         try:
             lengths = self.tokenizer(
                 queries, documents, truncation=False, padding=False, return_length=True, verbose=False,
@@ -104,7 +109,7 @@ class _LocalPairScorer:
             # The device-to-host copy waits for the logits before the scoring timer stops.
             return logits[:, 0].cpu().tolist(), truncated
         except self.torch.OutOfMemoryError as exc:
-            raise PairScoringError("Pair scoring ran out of device memory") from exc
+            raise PairScoringError("Pair scoring ran out of device memory", truncated=truncated) from exc
 
 
 def load_pair_scorer(config: dict, *, device: str) -> PairScorer:
@@ -140,6 +145,8 @@ def _validated_inputs(queries, candidates, manifest, config):
     _validate_config(config)
     if manifest.digest != config["candidate_digest"] or candidates.candidate_digest != manifest.digest:
         raise ValueError("Incompatible candidate manifest digest pin")
+    if manifest.content_digest() != manifest.digest:
+        raise ValueError("Incompatible candidate manifest content")
     statuses, keys, ranked_keys = _statuses(candidates.query_status)
     inputs, _ = _validate_lists(candidates.inputs, ranked_keys, manifest.leaf_codes)
     if candidates.digest != _digest(
@@ -193,7 +200,9 @@ def _documents(manifest, codes):
 def _relevance(score_pairs, pairs):
     try:
         raw_logits, truncated = score_pairs(pairs)
-    except (PairScoringError, FloatingPointError):
+    except PairScoringError as exc:
+        return None, exc.truncated
+    except FloatingPointError:
         return None, 0
     try:
         logits = np.asarray(raw_logits)
@@ -226,21 +235,26 @@ def _listwise_order(relevance, groups):
 
 def _case_orders(inputs, descriptions, documents, groups, score_pairs):
     original, cross, listwise = {}, {}, {}
-    scoring_seconds = cross_seconds = listwise_seconds = 0.0
+    pair_seconds = scoring_seconds = cross_seconds = listwise_seconds = 0.0
     pair_count = truncated_total = 0
-    for (case,), ranks in inputs.partition_by("case_id", as_dict=True).items():
+    started = perf_counter()
+    partitions = inputs.partition_by("case_id", as_dict=True)
+    partition_seconds = perf_counter() - started
+    for (case,), ranks in partitions.items():
         original[case] = ranks.select("code", "score").rows()
+        started = perf_counter()
         codes = ranks["code"].to_list()
         pairs = [(descriptions[case], documents[code]) for code in codes]
         pair_count += len(pairs)
+        pair_seconds += perf_counter() - started
         started = perf_counter()
         relevance, truncated = _relevance(score_pairs, pairs)
+        by_code = dict(zip(codes, relevance.tolist(), strict=True)) if relevance is not None else None
         scoring_seconds += perf_counter() - started
         truncated_total += truncated
-        if relevance is None:
+        if by_code is None:
             continue
 
-        by_code = dict(zip(codes, relevance.tolist(), strict=True))
         started = perf_counter()
         cross[case] = sorted(by_code.items(), key=lambda item: (-item[1], item[0]))
         cross_seconds += perf_counter() - started
@@ -249,11 +263,12 @@ def _case_orders(inputs, descriptions, documents, groups, score_pairs):
         listwise_seconds += perf_counter() - started
 
     timings = {"scoring_seconds": scoring_seconds, "cross_encoder_seconds": cross_seconds,
-               "listwise_seconds": listwise_seconds}
+               "listwise_seconds": listwise_seconds, "pair_construction_seconds": pair_seconds,
+               "partition_seconds": partition_seconds}
     return (original, cross, listwise), pair_count, truncated_total, timings
 
 
-def _arm(name, orders, cases, candidates, pins, runtime, added_seconds):
+def _arm_frames(name, orders, cases):
     statuses = pl.DataFrame([
         (case, "ranked", orders[case][0][1] - orders[case][1][1]) if case in orders else (case, "unscorable", None)
         for case in cases
@@ -262,13 +277,21 @@ def _arm(name, orders, cases, candidates, pins, runtime, added_seconds):
         (case, name, code, rank, score)
         for case, order in orders.items() for rank, (code, score) in enumerate(order, 1)
     ], schema=_RANK_SCHEMA, orient="row")
+    return ranks, statuses
+
+
+def _arm(name, frames, candidates, pins, runtime, added_seconds, assembly_seconds):
+    ranks, statuses = frames
     scorer = {**deepcopy(pins), "arm": name}
     semantic = {
         **scorer,
         "scorer_digest": sha256(_canonical_json(scorer)).hexdigest(),
         "candidate_list_digest": candidates.digest,
     }
-    telemetry = {**runtime, "added_reranking_seconds": added_seconds, "ranked_case_count": len(orders)}
+    telemetry = {
+        **runtime, "added_reranking_seconds": added_seconds, "output_assembly_seconds": assembly_seconds,
+        "ranked_case_count": statuses.filter(pl.col("status") == "ranked").height,
+    }
     receipt = {**semantic, "semantic_digest": sha256(_canonical_json(semantic)).hexdigest(), "runtime": telemetry}
     return BoundedArm(name, candidates, RankBatch(ranks, statuses, telemetry), receipt)
 
@@ -280,19 +303,32 @@ def rerank(
     """Return the reference, cross-encoder, and listwise orders over the same candidates."""
     started = perf_counter()
     inputs, statuses, descriptions = _validated_inputs(queries, candidates, manifest, config)
+    validated = perf_counter()
     codes = inputs["code"].unique().to_list()
     groups = _group_codes(manifest, codes) if codes else {}
     documents = _documents(manifest, codes) if codes else {}
+    rendered = perf_counter()
 
     local = score_pairs if isinstance(score_pairs, _LocalPairScorer) else None
     score_with_counts = local.score_with_truncation if local else partial(_with_truncation, score_pairs)
     (original, cross, listwise), pair_count, truncated, timings = _case_orders(
         inputs, descriptions, documents, groups, score_with_counts,
     )
+    names = ("original", "cross_encoder", "listwise")
+    frames = {}
+    assembly = {}
+    for name, orders in zip(names, (original, cross, listwise), strict=True):
+        assembly_started = perf_counter()
+        frames[name] = _arm_frames(name, orders, statuses["case_id"])
+        assembly[name] = perf_counter() - assembly_started
     elapsed = perf_counter() - started
+    preparation = validated - started + timings["partition_seconds"]
+    rendering = rendered - validated
     runtime = {
         **timings,
         "elapsed_seconds": elapsed,
+        "preparation_seconds": preparation,
+        "rendering_seconds": rendering,
         "device": str(local.device) if local else "injected",
         "dtype": _PINS["model"]["dtype"] if local else None,
         "hardware": local.hardware.copy() if local else {
@@ -314,11 +350,11 @@ def rerank(
         "reference_scorer_digest": candidates.scorer_digest,
         "scorer_backend": "local_checkpoint" if local else "injected",
     }
-    cases = statuses["case_id"]
+    shared_seconds = preparation + rendering + timings["pair_construction_seconds"] + timings["scoring_seconds"]
     return (
-        _arm("original", original, cases, candidates, pins, runtime, 0.0),
-        _arm("cross_encoder", cross, cases, candidates, pins, runtime,
-             timings["scoring_seconds"] + timings["cross_encoder_seconds"]),
-        _arm("listwise", listwise, cases, candidates, pins, runtime,
-             timings["scoring_seconds"] + timings["listwise_seconds"]),
+        _arm("original", frames["original"], candidates, pins, runtime, 0.0, assembly["original"]),
+        _arm("cross_encoder", frames["cross_encoder"], candidates, pins, runtime,
+             shared_seconds + timings["cross_encoder_seconds"] + assembly["cross_encoder"], assembly["cross_encoder"]),
+        _arm("listwise", frames["listwise"], candidates, pins, runtime,
+             shared_seconds + timings["listwise_seconds"] + assembly["listwise"], assembly["listwise"]),
     )
