@@ -300,6 +300,7 @@ def test_member_symlink_escape_rejected(records, tmp_path):
     path.symlink_to(alternate)
     with pytest.raises((ValueError, OSError)):
         run(permit, lambda streams: pytest.fail("symlink consumed"))
+    assert [row["status"] for row in read_audit(permit)] == ["opening", "failed"]
 
 
 @pytest.mark.parametrize("failure", ["callback", "output", "filename"])
