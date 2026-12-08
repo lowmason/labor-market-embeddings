@@ -190,3 +190,34 @@ def test_d9_refuses_unpinned_snapshots_before_parsing():
 
     with pytest.raises(ValueError, match="pins"):
         verified_d9(b"unverified parquet bytes", b"unverified provenance")
+
+
+def test_absent_partner_rejects_positive_gain():
+    b = "311112"
+    panel = fixture_panel([A, b], [(A, b, 0, "absent")])
+    orders = frame([(A, b, "tree", 1)], "anchor partner arm tie_group")
+    gains = frame([(A, b, 1.0)], "anchor partner gain")
+    with pytest.raises(ValueError, match="absent"):
+        score_references(panel, orders, gains, anchor_codes=[A], partner_codes=[b])
+
+
+def test_matched_sensitivity_keeps_arms_when_restriction_loses_all_positive_ideals():
+    from labor_market_embeddings.relatedness.scoring import matched_anchor_sensitivity
+
+    b, c = "311112", "311113"
+    panel = fixture_panel([A, b, c], [(A, b, 1, "observed"), (A, c, 0, "absent")])
+    orders = frame(
+        [(A, p, arm, 1) for p in [b, c] for arm in ("text", "tree")],
+        "anchor partner arm tie_group",
+    )
+    gains = frame([(A, b, 1.0), (A, c, 0.0)], "anchor partner gain")
+    full = score_references(
+        panel, orders, gains, anchor_codes=[A], partner_codes=[b, c]
+    )
+    restricted = score_references(
+        panel, orders, gains, anchor_codes=[A], partner_codes=[c]
+    )
+    assert matched_anchor_sensitivity(full, restricted).rows() == [
+        ("text", 0, None, None),
+        ("tree", 0, None, None),
+    ]

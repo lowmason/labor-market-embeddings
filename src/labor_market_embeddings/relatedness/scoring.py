@@ -192,7 +192,7 @@ def score_references(
         return a in anchors and b in partners and a != b
 
     observable = {
-        (a, b)
+        (a, b): s
         for a, b, s in panel.pairs.select(
             "anchor", "partner", "support_state"
         ).iter_rows()
@@ -214,8 +214,10 @@ def score_references(
             raise ValueError("resolved gain must be finite and nonnegative")
         if state == "unavailable" and value is not None:
             raise ValueError("unavailable gain must be null")
+        if observable[key] == "absent" and value is not None and value > 0:
+            raise ValueError("an absent partner requires zero resolved gain")
         cells[key] = value
-    if cells.keys() != observable:
+    if cells.keys() != observable.keys():
         raise ValueError("incomplete observable gain table")
     resolved = {key: value for key, value in cells.items() if value is not None}
     arms = orders["arm"].unique().sort().to_list()
@@ -275,7 +277,7 @@ def score_references(
 
 def matched_anchor_sensitivity(left: Scorecard, right: Scorecard) -> pl.DataFrame:
     """Report equal-weight means on anchors with defined scores in both frames."""
-    return (
+    matched = (
         left.per_anchor.select("arm", "anchor", "ndcg")
         .join(
             right.per_anchor.select("arm", "anchor", "ndcg"),
@@ -289,6 +291,13 @@ def matched_anchor_sensitivity(left: Scorecard, right: Scorecard) -> pl.DataFram
             pl.col("ndcg").mean(),
             pl.col("ndcg_right").mean(),
         )
+    )
+    common_arms = left.summaries.select("arm").join(
+        right.summaries.select("arm"), on="arm"
+    )
+    return (
+        common_arms.join(matched, on="arm", how="left")
+        .with_columns(pl.col("matched_anchors").fill_null(0))
         .sort("arm")
     )
 
