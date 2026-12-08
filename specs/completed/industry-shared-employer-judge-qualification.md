@@ -1,6 +1,6 @@
 # Stage 6 design for shared-employer judge and reference qualification
 
-**Status · December 8, 2026.** The owner selected staged qualification. This design is ready for owner review. [Roadmap][roadmap]
+**Status: COMPLETE (2026-12-08)** — Stage 6 closed with a pending qualification. [Findings and Stage 7 handoff](../findings/labor-market-embeddings-stage-6-findings.md) · [Roadmap][roadmap].
 
 ## Purpose
 
@@ -65,8 +65,8 @@ Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 6
 
 Start documentary reconciliation, fixture verification and private request preparation in parallel. Run each protected operation under its own admission. Record unresolved gates at the Stage 6 checkpoint.
 
-[roadmap]: labor-market-embeddings-roadmap.md#industry-stages
-[industry]: industry/industry-spec.md#4-evaluate-shared-employer-relatedness-at-its-observed-resolution
-[roles]: findings/labor-market-embeddings-stage-3-findings.md#shared-employer-dispositions
+[roadmap]: ../labor-market-embeddings-roadmap.md#industry-stages
+[industry]: ../industry/industry-spec.md#4-evaluate-shared-employer-relatedness-at-its-observed-resolution
+[roles]: ../findings/labor-market-embeddings-stage-3-findings.md#shared-employer-dispositions
 [producer]: https://github.com/lowmason/embedding-data/blob/b89845901213961908c161349b8f0edcedf69e4c/specs/evaluation-protocol.md#section-3-ita-co-ownership
 [historical]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/completed/relatedness-artifact.md#44-scoring
