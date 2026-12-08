@@ -227,7 +227,7 @@ def _workload_met(rate: float, target: OperatingPoint) -> bool:
 
 def _split_evidence(scores, estimate_groups, calibration, target, weighting):
     private = scores.case_metrics
-    required = {"track", "case_id", "arm", "input_depth", "display_depth"}
+    required = {"track", "case_id", "arm", "input_depth", "display_depth", _PRIMARY_METRIC}
     if not required <= set(private.columns):
         return {}, ["missing_adjudicated_panel"]
     private = private.filter(pl.col("track") == "adjudicated")
@@ -246,7 +246,11 @@ def _split_evidence(scores, estimate_groups, calibration, target, weighting):
 
     design_columns = [column for column in _DESIGN_COLUMNS if column in estimate_groups]
     design_rows = estimate_groups.select(*_GROUP_KEYS, *design_columns).sort("case_id")
-    evidence = {"estimation_split_digest": metadata_digest({"groups": groups})}
+    contributing = set(private.filter(pl.col(_PRIMARY_METRIC).is_not_null())["case_id"])
+    evidence = {
+        "estimation_split_digest": metadata_digest({"groups": groups}),
+        "primary_contributing_clusters": len({cluster for case, cluster in groups if case in contributing}),
+    }
     try:
         evidence["estimation_design_digest"] = metadata_digest({
             "columns": design_rows.columns, "rows": design_rows.rows(),
@@ -280,11 +284,16 @@ def _split_evidence(scores, estimate_groups, calibration, target, weighting):
 
     methods = set(estimate_groups["design_method"]) if "design_method" in estimate_groups else set()
     replicates = _BOOTSTRAP_DRAWS
-    if methods == {"bootstrap_replicate_weights"} and "replicate_weights" in design_columns:
+    if methods == {"bootstrap_replicate_weights"}:
         # An admitted producer replicate design supplies the actual ordered draws.
+        if estimate_groups.schema.get("replicate_weights", pl.Null).base_type() not in (pl.List, pl.Array):
+            evidence["estimation_design_method"] = "bootstrap_replicate_weights"
+            return evidence, [*issues, "invalid_replicate_weights"]
         supplied = estimate_groups["replicate_weights"].drop_nulls()
-        if len(supplied):
-            replicates = len(supplied[0])
+        replicates = len(supplied[0]) if len(supplied) else 0
+        if replicates < 2:
+            evidence["estimation_design_method"] = "bootstrap_replicate_weights"
+            return evidence, [*issues, "invalid_replicate_weights"]
     probabilities = None
     if weighting == "population" and "estimation_weight_digest" in evidence:
         probabilities = weight_rows[weight_source].to_numpy()
@@ -292,11 +301,11 @@ def _split_evidence(scores, estimate_groups, calibration, target, weighting):
     evidence["estimation_design_method"] = design.method if design.method in _DESIGN_METHODS else "unsupported"
     if design.reason:
         issues.append(design.reason)
-    elif design.method == "bootstrap_replicate_weights" and (weighting != "population" or replicates < 2):
+    elif design.method == "bootstrap_replicate_weights" and weighting != "population":
         issues.append("unsupported_replicate_design")
     elif weighting == "population" and not design.explicit:
         issues.append("population_sampling_design_unspecified")
-    if design.method == "bootstrap_replicate_weights":
+    if design.method in _DESIGN_METHODS and not design.reason:
         evidence["estimation_design_replicates"] = replicates
     return evidence, issues
 
@@ -373,7 +382,9 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         reasons.append("missing_calibration")
     elif calibration.target != operating_point:
         reasons.append("calibration_operating_point_mismatch")
-    elif calibration.weighting is not None and calibration.weighting != primary_weighting:
+    elif calibration.weighting is None:
+        reasons.append("missing_calibration_weighting")
+    elif calibration.weighting != primary_weighting:
         reasons.append("calibration_weighting_mismatch")
 
     split, split_issues = _split_evidence(
@@ -391,6 +402,9 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         elif not eligible:
             reasons.append("no_eligible_comparator")
 
+    primary_clusters = split.get("primary_contributing_clusters")
+    if primary_clusters is not None and primary_clusters < 2:
+        reasons.append("insufficient_primary_clusters")
     comparator = None if reasons else min(eligible, key=lambda arm: (-arm_scores[arm][_PRIMARY_METRIC], arm))
     status = "pending" if reasons else "frozen"
     receipt = {
@@ -407,7 +421,8 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         "gain_units": "percentage_points",
         "guardrail_units": {"accepted_error": "fraction", "referrals_per_100": "per_100"},
         "interval": {"confidence": .95, "method": "paired_percentile_by_dependence_group_and_sampling_design",
-                     "bootstrap_draws": _BOOTSTRAP_DRAWS},
+                     "sampling_design": split.get("estimation_design_method"),
+                     "bootstrap_draws": split.get("estimation_design_replicates")},
         "comparator_selection": "highest_eligible_end_to_end_display_hit_then_ascending_arm_id",
         "candidate_selection_digest": _receipt_digest(candidate_selection_digest),
         "calibration": None if calibration is None else {

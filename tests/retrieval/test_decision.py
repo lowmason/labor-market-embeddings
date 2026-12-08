@@ -76,7 +76,7 @@ def panel(batch, calibrated, *, target=TARGET, track="adjudicated", **fields):
 @pytest.fixture
 def comparison_inputs():
     calibration_batch = ranks("cal", [.1, .2, .3, .4])
-    calibration = calibrate_actions(calibration_batch, groups(calibration_batch, "cal"), TARGET)
+    calibration = calibrate_actions(calibration_batch, groups(calibration_batch, "cal"), TARGET, weighting="pair")
     estimate_batch = ranks("est", [.15, .25, .35, .45])
     return panel(estimate_batch, calibration), {
         "operating_point": TARGET,
@@ -165,6 +165,7 @@ def test_frozen_comparator_ties_break_by_id_and_receipt_hides_split_keys(compari
     assert rule.receipt["primary_metric"] == "end_to_end_display_hit"
     assert rule.receipt["primary_weighting"] == "pair"
     assert rule.receipt["interval"]["confidence"] == .95
+    assert rule.receipt["interval"]["bootstrap_draws"] == 10_000
     receipt = json.dumps(rule.receipt, allow_nan=False)
     for prefix in ("cal-case", "cal-cluster", "est-case", "est-cluster"):
         assert prefix not in receipt
@@ -194,7 +195,7 @@ def test_freeze_records_both_deviations_when_no_arm_meets_fixed_workload(compari
     target = replace(TARGET, referrals_per_100=40.)
     calibration_batch = ranks("cal", [None, .1, .1, .2])
     calibrated = calibrate_actions(
-        calibration_batch, groups(calibration_batch, "cal", [1., 1.5, .5, 2.]), target,
+        calibration_batch, groups(calibration_batch, "cal", [1., 1.5, .5, 2.]), target, weighting="pair",
     )
     scores = panel(ranks("est", [.15, .2, .3, None]), calibrated, target=target)
     rule = freeze_comparison(scores, **(options | {"operating_point": target, "calibration": calibrated}))
@@ -264,7 +265,12 @@ def test_estimation_requires_exact_case_coverage_and_disjoint_groups(comparison_
 def test_filed_panel_does_not_select_an_adjudicated_reference(comparison_inputs):
     _, options = comparison_inputs
     estimate = ranks("est", [.15, .25, .35, .45])
-    rule = freeze_comparison(panel(estimate, options["calibration"], track="filed"), **options)
+    filed = panel(estimate, options["calibration"], track="filed")
+    # A shared scorecard schema can carry a null adjudicated metric on filed rows.
+    shared_schema = replace(filed, case_metrics=filed.case_metrics.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias("end_to_end_display_hit"),
+    ))
+    rule = freeze_comparison(shared_schema, **options)
     assert rule.comparator is None and "missing_adjudicated_panel" in rule.pending_reasons
 
 
@@ -347,7 +353,7 @@ def test_explicit_owner_workload_tolerance_changes_the_guardrail(comparison_inpu
     _, options = comparison_inputs
     target = replace(TARGET, workload_tolerance_per_100=2.)
     cal_batch = ranks("cal", [.1, .2, .3, .4])
-    calibrated = calibrate_actions(cal_batch, groups(cal_batch, "cal"), target)
+    calibrated = calibrate_actions(cal_batch, groups(cal_batch, "cal"), target, weighting="pair")
     scores = panel(ranks("est", [.15, .25, .35, .45]), calibrated, target=target)
     rule = freeze_comparison(scores, **(options | {"operating_point": target, "calibration": calibrated}))
     assert classify_comparison(
@@ -379,7 +385,7 @@ def test_selected_reference_maximizes_coverage_after_referral(comparison_inputs)
     target = replace(TARGET, referrals_per_100=100/3, max_accepted_error=.25)
     gaps = [.1, .2, .3, .4, .5, .6]
     batch = ranks("cal", gaps)
-    calibrated = calibrate_actions(batch, groups(batch, "cal"), target)
+    calibrated = calibrate_actions(batch, groups(batch, "cal"), target, weighting="pair")
     # The raw five-hit winner loses an accepted leaf, whereas the other arms
     # miss only on the two referred cases and display four acceptable leaves.
     estimate = ranks("est", gaps, misses=[(2, "bm25"), *((index, arm) for index in range(2) for arm in ARMS[1:])])
@@ -394,7 +400,7 @@ def test_undefined_accepted_error_excludes_an_all_referral_arm(comparison_inputs
     _, options = comparison_inputs
     target = replace(TARGET, referrals_per_100=100.)
     batch = ranks("cal", [.1, .2, .3, .4])
-    calibrated = calibrate_actions(batch, groups(batch, "cal"), target)
+    calibrated = calibrate_actions(batch, groups(batch, "cal"), target, weighting="pair")
     estimate = ranks("est", [None] * 4)
     scores = panel(estimate, calibrated, target=target)
     rule = freeze_comparison(scores, **(options | {"operating_point": target, "calibration": calibrated}))
@@ -422,3 +428,61 @@ def test_unrecognized_design_is_pending_without_disclosing_input_labels(comparis
     rule = freeze_comparison(scores, **(options | {"estimate_groups": unknown}))
     assert rule.status == "pending" and "unsupported_design" in rule.pending_reasons
     assert "private-identifier" not in json.dumps(rule.receipt)
+
+
+def test_undeclared_calibration_weighting_holds_comparison(comparison_inputs):
+    scores, options = comparison_inputs
+    batch = ranks("cal", [.1, .2, .3, .4])
+    calibrated = calibrate_actions(batch, groups(batch, "cal"), TARGET)
+    rule = freeze_comparison(scores, **(options | {"calibration": calibrated}))
+    assert rule.status == "pending" and rule.comparator is None
+    assert "missing_calibration_weighting" in rule.pending_reasons
+
+
+@pytest.fixture
+def producer_replicate_comparison(comparison_inputs):
+    _, options = comparison_inputs
+    batch = ranks("cal", [.1, .2, .3, .4])
+    calibrated = calibrate_actions(batch, groups(batch, "cal"), TARGET, weighting="population")
+    estimate = ranks("est", [.15, .25, .35, .45])
+    scores = panel(estimate, calibrated, inclusion_probability=[1.] * 4)
+    design = groups(estimate, "est").with_columns(
+        pl.lit("bootstrap_replicate_weights").alias("design_method"),
+        pl.Series("replicate_weights", [[1., 0., 1.], [1., 2., 0.], [1., 0., 2.], [1., 2., 1.]]),
+    )
+    return scores, options | {
+        "calibration": calibrated, "primary_weighting": "population", "estimate_groups": design,
+    }
+
+
+def test_producer_replicate_design_freezes_actual_draw_count(producer_replicate_comparison):
+    scores, options = producer_replicate_comparison
+    rule = freeze_comparison(scores, **options)
+    assert rule.status == "frozen"
+    assert rule.receipt["interval"]["bootstrap_draws"] == 3
+    assert rule.receipt["interval"]["sampling_design"] == "bootstrap_replicate_weights"
+
+
+def test_scalar_replicate_weights_are_pending_with_invalid_design_reason(producer_replicate_comparison):
+    scores, options = producer_replicate_comparison
+    bad = options["estimate_groups"].with_columns(pl.lit(1.).alias("replicate_weights"))
+    rule = freeze_comparison(scores, **(options | {"estimate_groups": bad}))
+    assert rule.status == "pending" and rule.comparator is None
+    assert "invalid_replicate_weights" in rule.pending_reasons
+
+
+def test_primary_coverage_needs_more_than_one_contributing_cluster(comparison_inputs):
+    _, options = comparison_inputs
+    estimate = ranks("est", [.15, .25, .35, .45])
+    scores = panel(
+        estimate, options["calibration"],
+        judgment=["insufficient", "leaf", "leaf", "leaf"], leaves=[[], [LEAF], [LEAF], [LEAF]],
+    )
+    design = options["estimate_groups"].with_columns(
+        pl.Series("cluster_id", ["no-leaf", "shared-leaf", "shared-leaf", "shared-leaf"]),
+    )
+    rule = freeze_comparison(scores, **(options | {"estimate_groups": design}))
+    assert rule.status == "pending" and rule.comparator is None
+    assert "insufficient_primary_clusters" in rule.pending_reasons
+    assert rule.receipt["primary_contributing_clusters"] == 1
+    assert rule.receipt["arms"]["bm25"]["end_to_end_display_hit"] == 1.
