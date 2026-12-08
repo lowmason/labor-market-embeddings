@@ -122,7 +122,7 @@ The synthesis puts source qualification first. The order below follows that prio
 > Stage 3: COMPLETE (2026-12-08) — implemented by plan 17 (specs/plans/completed/17-industry-successor-evidence-assignments.md). Its Handoff section names what Stages 4–7 consume.
 > Next: resume the roadmap.
 
-- [ ] Stage 4: Establish the owner-text benchmark and retrieval references
+- [x] Stage 4: Establish the owner-text benchmark and retrieval references
   - **Objective** Measure what exhaustive references retrieve for real establishment descriptions.
   - **Spec** §§2–3, V1–V2.
   - **Gap closed** §3 benchmark and reference scorecard, §2 exact-search references.
@@ -130,6 +130,9 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A documented sample and paired filed-code and adjudicated scorecard on authorized development data, plus a frozen candidate comparison rule.
   - **Exit** Reconcile the historical filed-code figures. Score matched-field BM25, character n-grams, full-width frozen vectors and fusion over 1,012 leaves. Show acceptable-leaf coverage at reranker input and display depths, ancestor-only and insufficient cases, and referral workload. Record sampling weights, copy and employer/template strata, effective clusters, uncertainty and the owner's practical margin. If adjudication or power is unavailable, identify exactly which claim remains pending.
   - **ROUTING** brainstorming
+
+> Stage 4: COMPLETE (2026-12-08) — implemented by plan 18 (specs/plans/completed/18-industry-owner-text-retrieval-benchmark.md). Its Handoff section names what Stage 5 consumes.
+> Next: resume the roadmap.
 
 - [ ] Stage 5: Decide whether adaptation or reranking improves the shortlist
   - **Objective** Determine which retrieval scorer earns deployment at the agreed workload.

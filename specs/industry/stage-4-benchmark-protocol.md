@@ -22,6 +22,8 @@ For either comparison, the owner supplies the input and display depths, referral
 
 ## Operator and runner contract
 
+The consumer identifier is the original study path `specs/industry-owner-text-retrieval-benchmark.md` at approved spec commit `b6b0e2c`. Use that identifier in producer assignments. The design is available in the [archived Stage 4 spec](../completed/industry-owner-text-retrieval-benchmark.md).
+
 A local verifier checks the producer's original decision, release inventory and scope against the study, records their identity and timezone-aware verification time, and protects the resulting admission and study freeze against edits. A self-generated JSON receipt cannot substitute for the producer's decision. The gate verifies this trusted record and frozen metadata before reading bytes.
 
 | Admission key | Required value |

@@ -60,3 +60,12 @@ Plan: specs/plans/completed/5-synthetic-naics-2022-wave-1-requalification.md · 
 Plan: specs/plans/completed/17-industry-successor-evidence-assignments.md · Spec: specs/completed/industry-successor-evidence-assignments.md (retired) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 3
 
 No differences from the design.
+
+## 18-industry-owner-text-retrieval-benchmark — 2026-12-08
+Plan: specs/plans/completed/18-industry-owner-text-retrieval-benchmark.md · Spec: specs/completed/industry-owner-text-retrieval-benchmark.md (retired) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 4
+
+Differences from the design:
+- Deviation (Task 1): The pinned descriptions workbook had 932 cross-reference headings without destination clauses. The receipt records the coverage gap. Fixture clauses verified the directional parser. Source: plan, Task 1.
+- Deviation (Task 6): The attached worktree resolves the predecessor Git object through the original naics-embedder checkout. Two offline locked CPU replays used the cached pinned MiniLM and matched on semantic and ranking digests. Source: plan, Task 6.
+- Deviation (Task 7): The owner kept both completed drafts ready for private routing. Successor admissions, operational scores and the adjudication precision and comparator freeze remain open. → item: 18-industry-owner-text-retrieval-benchmark. Source: plan, Task 7.
+- Deferred: 2 items. Source: specs/deferred_items.md, § 18-industry-owner-text-retrieval-benchmark.

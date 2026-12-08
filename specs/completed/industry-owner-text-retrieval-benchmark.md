@@ -1,6 +1,6 @@
 # Stage 4 design for the NAICS owner-text benchmark and retrieval references
 
-**Status · December 8, 2026.** The owner selected parallel benchmark preparation. Design for owner review. [Industry requirements][industry] · [Stage 3 findings][assignments] · [Roadmap][roadmap]
+**Status · December 8, 2026.** Complete. The owner-approved design was implemented by Plan 18. The two protected benchmark claims remain pending. [Industry requirements][industry] · [Stage 3 findings][assignments] · [Roadmap][roadmap]
 
 ## Purpose
 
@@ -71,7 +71,7 @@ Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 4
 
 Prepare the reference and benchmark workspaces together. Each protected development track can run once its own admissions and preread freeze clear. Stage 5 consumes the matched references and comparison rule and requires the applicable fitting and judging assignments. Any later sealed read requires separate admission, a pre-opening freeze and a logged opening. Stage 6 can proceed on its own source decisions.
 
-[industry]: industry/industry-spec.md#requirements
-[assignments]: findings/labor-market-embeddings-stage-3-findings.md#retrieval-dispositions
-[roadmap]: labor-market-embeddings-roadmap.md#industry-stages
+[industry]: ../industry/industry-spec.md#requirements
+[assignments]: ../findings/labor-market-embeddings-stage-3-findings.md#retrieval-dispositions
+[roadmap]: ../labor-market-embeddings-roadmap.md#industry-stages
 [history]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/text-to-code-gap.md
