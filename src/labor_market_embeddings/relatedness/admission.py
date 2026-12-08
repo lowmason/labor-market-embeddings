@@ -30,6 +30,15 @@ ROLES = {
     "employer_selection": "P-RECORDS-EMPLOYER",
     "employer_confirmation": "P-RECORDS-EMPLOYER",
 }
+PARTITIONS = MappingProxyType(
+    {
+        "historical_validation": "validation",
+        "development_selection": "development",
+        "support_receipt": "support",
+        "employer_selection": "selection",
+        "employer_confirmation": "confirmation",
+    }
+)
 Consumer = Callable[[Mapping[str, BinaryIO]], tuple[Path, ...]]
 
 
@@ -53,6 +62,7 @@ class VerifiedRoute:
     output_fields: Mapping[str, tuple[str, float, float]]
     table_keys: Mapping[str, tuple[tuple[str, ...], frozenset[tuple]]]
     receipt_digest: str
+    partition: str
 
 
 # Enroll only independently verified releases. There is no operational enrollment yet.
@@ -71,6 +81,12 @@ def authorize_stage6(
     if purpose not in ROLES or admission.get("role") != ROLES[purpose]:
         raise ValueError("wrong Stage 6 purpose or role")
     route = verified_route(purpose)
+    if (
+        route.partition != PARTITIONS[purpose]
+        or admission.get("partition") != route.partition
+        or freeze.get("partition") != route.partition
+    ):
+        raise ValueError("partition is outside the Stage 6 purpose-specific grant")
     if (
         metadata_digest(admission) != _digest(route.admission_digest)
         or metadata_digest(freeze) != _digest(route.freeze_digest)

@@ -90,15 +90,31 @@ def assigned(tmp_path, monkeypatch):
 
     def reduce(streams):
         called.append(tuple(streams))
+        if "receipt.json" in streams:
+            body, proof = streams["receipt.json"].read(a["purpose"])
+            assert proof == {"digest": a["receipt_digest"], "authority": h}
+            return {"approved_count": body["count"]}
         return {"approved_count": len(streams)}
 
     def enroll(purpose=purpose):
         a["purpose"] = f["purpose"] = purpose
         a["role"] = admission.ROLES[purpose]
+        partition = {
+            "historical_validation": "validation",
+            "development_selection": "development",
+            "support_receipt": "support",
+            "employer_selection": "selection",
+            "employer_confirmation": "confirmation",
+        }[purpose]
+        a["partition"] = f["partition"] = partition
         keys = {name: (("approved_column",), frozenset({(1,)})) for name in names}
-        if purpose.startswith("employer"):
+        if purpose.startswith("employer") or purpose == "support_receipt":
             keys = {}
-            a["members"] = {"receipt.json": h}
+            body = {"count": 7}
+            data = json.dumps(body).encode()
+            (roots["source_root"] / "receipt.json").write_bytes(data)
+            a["members"] = {"receipt.json": hashlib.sha256(data).hexdigest()}
+            a["receipt_digest"] = f["receipt_digest"] = admission.metadata_digest(body)
             a["projection"] = f["projection"] = {"receipt.json": ["count"]}
             a["projection_digest"] = f["projection_digest"] = admission.metadata_digest(
                 a["projection"]
@@ -128,7 +144,8 @@ def assigned(tmp_path, monkeypatch):
             reduce,
             {"approved_count": ("count", 1, 8)},
             keys,
-            h,
+            a["receipt_digest"],
+            partition,
         )
         monkeypatch.setattr(admission, "_ROUTES", {purpose: route})
         return route, load_permit(route, purpose, ap, fp)
@@ -148,14 +165,19 @@ def operate(route, permit, *, run_id="trial", source=None):
     )
 
 
-def test_authenticates_both_members_before_scoring(assigned):
+def test_authenticates_both_members_before_scoring(assigned, monkeypatch):
     import json
 
     _, _, enroll, calls = assigned
     route, permit = enroll()
+    from unittest.mock import Mock
+
+    parser = Mock(wraps=admission.project_table)
+    monkeypatch.setattr(admission, "project_table", parser)
     (permit.source_root / "co_ownership_marginals.parquet").write_bytes(b"changed")
     with pytest.raises(ValueError, match="authentication"):
         operate(route, permit)
+    parser.assert_not_called()
     assert not calls
     log = (permit.audit_root / "trial.jsonl").read_text().splitlines()
     assert [json.loads(line)["status"] for line in log] == ["opening", "failed"]
@@ -239,3 +261,99 @@ def test_receipt_parser_checks_recorded_verifier():
             "a" * 64,
             "b" * 64,
         )
+
+
+@pytest.mark.parametrize(
+    "grant,freeze,enrollment",
+    [
+        ("sealed", "sealed", "sealed"),
+        ("sealed", "sealed", "validation"),
+        ("validation", "confirmation", "validation"),
+        ("selection", "validation", "validation"),
+        ("selection", "selection", "selection"),
+    ],
+)
+def test_signed_partition_conflict_refuses_before_open(
+    assigned, monkeypatch, grant, freeze, enrollment
+):
+    import json
+    from dataclasses import replace
+    from labor_market_embeddings.relatedness.cli import main
+
+    a, f, enroll, calls = assigned
+    route, permit = enroll()
+    a["partition"], f["partition"] = grant, freeze
+    f["admission_digest"] = admission.metadata_digest(a)
+    route = replace(
+        route,
+        partition=enrollment,
+        admission_digest=f["admission_digest"],
+        freeze_digest=admission.metadata_digest(f),
+    )
+    route.admission_path.write_text(json.dumps(a))
+    route.freeze_path.write_text(json.dumps(f))
+    monkeypatch.setattr(admission, "_ROUTES", {permit.purpose: route})
+    monkeypatch.setattr(
+        admission, "run_admitted_read", lambda *args, **kwargs: pytest.fail("opened")
+    )
+    with pytest.raises(ValueError, match="partition"):
+        main(
+            [
+                "admitted",
+                "--purpose",
+                permit.purpose,
+                "--admission",
+                str(route.admission_path),
+                "--freeze",
+                str(route.freeze_path),
+                "--operator",
+                "fixture",
+                "--run-id",
+                "conflict",
+            ]
+        )
+    assert not calls
+    assert list(permit.audit_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "purpose", ["support_receipt", "employer_selection", "employer_confirmation"]
+)
+def test_admitted_cli_custodian_receipt(assigned, purpose):
+    import json
+    from labor_market_embeddings.relatedness.cli import main
+
+    a, f, enroll, calls = assigned
+    if purpose == "employer_confirmation":
+        for field in ("selection_digest", "disjointness_digest"):
+            a[field] = f[field] = "b" * 64
+    route, permit = enroll(purpose)
+    assert (
+        main(
+            [
+                "admitted",
+                "--purpose",
+                purpose,
+                "--admission",
+                str(route.admission_path),
+                "--freeze",
+                str(route.freeze_path),
+                "--operator",
+                "fixture",
+                "--run-id",
+                "flow",
+            ]
+        )
+        == 0
+    )
+    path = permit.output_root / "flow" / "receipt.json"
+    assert json.loads(path.read_bytes()) == {"approved_count": 7}
+    log = [
+        json.loads(line)
+        for line in (permit.audit_root / "flow.jsonl").read_text().splitlines()
+    ]
+    assert [entry["status"] for entry in log] == ["opening", "success"]
+    assert log[0]["purpose"] == purpose
+    assert log[0]["partition"] == route.partition
+    assert log[-1]["outputs"] == [str(path)]
+    assert calls == [("receipt.json",)]
