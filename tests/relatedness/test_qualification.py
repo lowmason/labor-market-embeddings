@@ -224,14 +224,16 @@ def test_shortened_draw_budget_cannot_qualify():
     conf["interval"].update(
         usable_draws=19, invalid_draws=1, draw_effective_support=[80] * 20
     )
-    assert assess(frozen, conf, *rest)["disposition"] == "pending"
+    result = assess(frozen, conf, *rest)
+    assert result["disposition"] == "pending"
+    assert "invalid draw frequency" in result["reasons"]
 
 
 def test_freeze_rejects_displaced_pre_score_metadata():
     with pytest.raises(ValueError):
         freeze_selection(
             selection(),
-            pre_score={"frame_digest": pin("frame"), "population": "changed"},
+            pre_score={**pre_score(), "population": "changed"},
             confirmation_scope={"group": "c", "purpose": "employer_confirmation"},
         )
 
