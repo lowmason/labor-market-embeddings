@@ -403,3 +403,48 @@ def test_paired_draw_quantiles_coverage_and_unequal_cluster_weights(monkeypatch)
     # Linear interpolation on the 20 evenly spaced paired differences 1/25,...,20/25.
     assert interval["lower"] == pytest.approx((1 + 19 * 0.025) / 25)
     assert interval["upper"] == pytest.approx((1 + 19 * 0.975) / 25)
+
+
+def test_precision_draws_freeze_confirmation_mobile_null(monkeypatch):
+    from labor_market_embeddings.relatedness import employers
+
+    rows, scope, orders = portfolio()
+    orders = orders.with_columns(
+        pl.when(pl.col("arm") == "x")
+        .then(pl.col("partner").rank("dense"))
+        .otherwise(pl.col("partner").rank("dense", descending=True))
+        .cast(pl.Int64)
+        .alias("tie_group")
+    )
+    score = employers._score
+    calls = []
+
+    def track(rows, scope, orders, rule, seed, budget, **frame):
+        panel, gains, card = score(rows, scope, orders, rule, seed, budget, **frame)
+        calls.append(
+            (budget.stage, budget.group, budget.draw, panel.scope.n_total, gains, frame)
+        )
+        return panel, gains, card
+
+    monkeypatch.setattr(employers, "_score", track)
+    rule = {
+        "draws": 2,
+        "min_j": 1,
+        "shrink": 2,
+        "budget": replace(SMALL, stage=3, group=1),
+    }
+    full = paired_cluster_intervals(rows, scope, orders, rule=rule, seed=6012022)
+    confirmation_calls = calls.copy()
+    calls.clear()
+    reduced_rule = dict(
+        rule, sample_fraction=0.75, budget=replace(SMALL, stage=4, group=1)
+    )
+    reduced = paired_cluster_intervals(
+        rows, scope, orders, rule=reduced_rule, seed=6012022
+    )
+    assert [call[:4] for call in calls] == [(3, 1, 0, 4), (4, 1, 1, 3), (4, 1, 2, 3)]
+    assert calls[0][4].equals(confirmation_calls[0][4])
+    assert calls[1][5]["frozen"] == confirmation_calls[1][5]["frozen"]
+    assert calls[1][5]["anchors"] == confirmation_calls[1][5]["anchors"]
+    assert reduced["full_positive_anchors"] == full["full_positive_anchors"] > 0
+    assert reduced["contrasts"][0]["point"] == full["contrasts"][0]["point"]

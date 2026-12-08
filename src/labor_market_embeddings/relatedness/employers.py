@@ -480,7 +480,12 @@ def paired_cluster_intervals(
     draws = rule.get("draws", 1999)
     if type(draws) is not int or draws < 1 or scope.n_total < 1:
         raise ValueError("paired intervals require positive draws and employers")
-    _, gains, card = _score(rows, scope, orders, rule, seed, budget)
+    fraction = rule.get("sample_fraction", 1.0)
+    if fraction not in (1.0, 0.75) or (fraction == 0.75 and budget.stage != 4):
+        raise ValueError("reduced 75% precision draws require stage 4")
+    # The precision sensitivity changes the draws around the frozen confirmation point.
+    baseline_budget = replace(budget, stage=3, draw=0) if fraction == 0.75 else budget
+    _, gains, card = _score(rows, scope, orders, rule, seed, baseline_budget)
     frozen = _resolved_keys(gains)
     anchors = set(card.per_anchor.filter(pl.col("idcg") > 0)["anchor"])
     hist = _histories(_mask_edges(rows, scope))
@@ -492,9 +497,6 @@ def paired_cluster_intervals(
     support = sum(weights)
     arms = orders["arm"].unique(maintain_order=True).to_list()
     contrasts = {pair: [] for pair in combinations(arms, 2)}
-    fraction = rule.get("sample_fraction", 1.0)
-    if fraction not in (1.0, 0.75) or (fraction == 0.75 and budget.stage != 4):
-        raise ValueError("reduced 75% precision draws require stage 4")
     sample_size = int(fraction * len(histories))
     if not sample_size:
         raise ValueError("precision sensitivity requires at least one sampled employer")
