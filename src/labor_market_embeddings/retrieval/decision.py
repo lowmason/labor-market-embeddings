@@ -373,12 +373,22 @@ def _receipt_digest(value: str | None) -> str | None:
     return value if isinstance(value, str) and _SHA256.fullmatch(value) else None
 
 
+def reference_replay_digest(scores: PanelScores, arm: str) -> str:
+    """Pin the selected arm's adjudicated primary outcomes and actions case by case."""
+    columns = ["case_id", _PRIMARY_METRIC, *_GUARDRAILS]
+    frame = scores.case_metrics.filter(
+        (pl.col("track") == "adjudicated") & (pl.col("arm") == arm)
+    ).select(columns).sort("case_id")
+    return metadata_digest({"columns": columns, "rows": frame.rows()})
+
+
 def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | None,
                       supported_precision: bool, reference_digest: str, calibration: Calibration | None,
                       estimate_groups: pl.DataFrame, primary_weighting: str,
                       precision_basis_digest: str | None = None,
                       candidate_selection_digest: str | None = None,
-                      bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED) -> ComparisonRule:
+                      bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+                      pin_reference_replay: bool = False) -> ComparisonRule:
     """Freeze the selected comparator and guardrails, or record the exact gaps.
 
     The reference pin binds the caller's scorer receipt, which includes its candidate
@@ -457,6 +467,8 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         },
         **split, "arms": arm_scores,
     }
+    if pin_reference_replay and comparator:
+        receipt["reference_replay_digest"] = reference_replay_digest(scores, comparator)
     return ComparisonRule(status, operating_point, comparator, tuple(reasons),
                           json.dumps(receipt, sort_keys=True, allow_nan=False))
 
