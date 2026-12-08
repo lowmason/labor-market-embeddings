@@ -44,21 +44,21 @@ def is_execution_dir(run):
     return run.name == RUN_NAME or run.resolve().name == RUN_NAME
 
 
-def _check_root(run):
-    if run.name != RUN_NAME or run != run.resolve():
-        raise ValueError(f"Expected the execution ledger at {RUN_NAME}")
+def _check_root(run, run_name=RUN_NAME, tranches=TRANCHES):
+    if run.name != run_name or run != run.resolve():
+        raise ValueError(f"Expected the execution ledger at {run_name}")
     _check_output_paths(run)
     for stage in ("requests", "responses", "screens", *REVIEW_STAGES):
         for path in (run / stage).glob("*"):
             name = path.name.split(".", 1)[0] if stage == "responses" else path.name
-            if name not in TRANCHES:
-                raise ValueError("Only bounded Wave 9 tranche artifacts are authorized")
+            if name not in tranches:
+                raise ValueError("Only bounded tranche artifacts are authorized")
 
 
-def _initial_receipt(root, key):
-    frozen, files = _receipt_files(root, key, INITIAL_SHA256)
+def _initial_receipt(root, key, initial_sha=INITIAL_SHA256, stage=SOURCE_INITIAL):
+    frozen, files = _receipt_files(root, key, initial_sha)
     metadata = json.loads(files["dispatch.json"])
-    if frozen["stage"] != SOURCE_INITIAL or any(
+    if frozen["stage"] != stage or any(
         metadata[name] != digest for name, digest in frozen["parents"].items()
     ):
         raise ValueError("Wave 9 dispatch differs from its signed parents")
@@ -93,16 +93,17 @@ def _source_proof(source, initial):
     return _owned_bytes(source, "scoped-pass/receipt.json", PASS_SHA256), prior_roles
 
 
-def _prepare(run, binding, proof, files):
+def _prepare(run, binding, proof, files, initial_key=INITIAL_KEY):
     if run.exists():
         return
     with TemporaryDirectory(dir=run.parent) as temporary:
-        stage = Path(temporary) / RUN_NAME
-        request = stage / INITIAL_KEY
+        stage = Path(temporary) / run.name
+        request = stage / initial_key
         request.mkdir(parents=True)
         for name, raw in files.items():
             (request / name).write_bytes(raw)
-        opening = stage / OPENING_PROOF
+        (proof_path,) = binding["files"]
+        opening = stage / proof_path
         opening.parent.mkdir(parents=True)
         opening.write_bytes(proof)
         (stage / "receipt.json").write_bytes(_json(binding))
@@ -114,6 +115,10 @@ class Wave9Execution(predecessor.Wave8Execution):
 
     wave = 9
     tranches = TRANCHES
+    initial_key = INITIAL_KEY
+    initial_stage = SOURCE_INITIAL
+    initial_sha = INITIAL_SHA256
+    approval_role = "Plan 14 design and opening"
 
     @cached_property
     def opening(self):
@@ -148,37 +153,39 @@ class Wave9Execution(predecessor.Wave8Execution):
 
     def _design(self, wave, supplied):
         if wave != self.wave or _hash(_json(supplied)) != self._design_digest:
-            raise ValueError("Wave 9 requires the signed design")
+            raise ValueError(f"Wave {self.wave} requires the signed design")
         return self.design
 
     def _verify(self, key, expected=None, *, seen=None):
-        if key != INITIAL_KEY:
+        if key != self.initial_key:
             return Wave4Dispatch._verify(self, key, expected, seen=seen)
         with self._current_dispatch() as current:
             if current is not self:
                 return current._verify(key, expected, seen=seen)
-            if expected not in (None, INITIAL_SHA256):
+            if expected not in (None, self.initial_sha):
                 raise ValueError(
-                    "Initial Wave 9 request differs from its expected digest"
+                    f"Initial Wave {self.wave} request differs from its expected digest"
                 )
             seen = {} if seen is None else seen
             if key not in seen:
                 self._check_current_evidence()
                 self._check_prepare(seen)
-                receipt, _ = _initial_receipt(self.root, key)
-                seen[key] = receipt, INITIAL_SHA256
+                receipt, _ = _initial_receipt(
+                    self.root, key, self.initial_sha, self.initial_stage
+                )
+                seen[key] = receipt, self.initial_sha
             return seen[key]
 
     def _publish_node(self, key, metadata, files):
-        if key == INITIAL_KEY:
+        if key == self.initial_key:
             raise ValueError(
-                "Initial Wave 9 requests originate in signed Plan 14 custody"
+                f"Initial Wave {self.wave} requests originate in a signed dispatch"
             )
         return super()._publish_node(key, metadata, files)
 
     def _prior_roles(self, evidence):
         roles = super()._prior_roles(evidence)
-        roles["Plan 14 design and opening"].update(self._passed)
+        roles[self.approval_role].update(self._passed)
         return roles
 
 

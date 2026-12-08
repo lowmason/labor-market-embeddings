@@ -845,3 +845,48 @@ The sealed `wave10-initial/` export in `artifacts/synthetic-naics/scale-2022-wav
 | Wave 10 initial request receipt | `b60099998781bb0209e1d04c69c54c56bf58322eb57baa09e7b5ff0d821dc4c6` |
 
 The final reviewed code at `7d09183` passed 728 synthetic NAICS tests and 908 project tests. Both whole-change reviews, Ruff and Git whitespace checks passed before export. The final regression checks cover exclusion retries, stale replay custody and Wave 8 release compatibility.
+
+## Wave 10 generation and qualification
+
+Wave 10 used all 2,500 sealed Plan 15 requests across 100 manifest-ordered batches. The execution ledger verified the request bytes, the independently approved design and the scoped pass. The 22,230 approved predecessor descriptions formed the opening selection, and all 24,379 historical attempts went into global screening. The two excluded descriptions remained in the attempt history outside selection eligibility.
+
+| Tranche | Attempted | Generated | Mechanically eligible | Reconciled exact | Opened quota gaps | Qualification |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Initial | 2,500 | 2,500 | 2,498 | 2,465 | 437 | `needs_repair` |
+| First repair | 152 | 152 | 152 | 145 | 305 | `needs_repair` |
+| Final repair | 26 | 26 | 26 | 26 | 284 | `stop` |
+
+Initial mechanical yield was 99.92% and the exact-label rate was 98.68% of eligible descriptions. Exact counts by format were 783/798 short, 890/900 compact, 492/500 owner-style and 300/300 close-code. All fixed first-round rates passed. The independent blind secondary pass covered 400 initial, 77 first-repair and 18 final-repair descriptions. The independent adjudicator resolved seven initial and five first-repair disagreements. The final repair had no disagreements.
+
+The final repair resolved both recurring pairs with fresh, independently exact, activity-confirmed witnesses. The `333242`–`333994` witness describes manufacture of complete electric furnaces for wafer batch annealing. The `335931`–`336320` witness describes manufacture of a discrete automotive disconnect switch. All 16 recurring pairs are resolved.
+
+Code `334418` exhausted both authorized repair rounds. The memory and plotter controller descriptions establish component mounting on printed circuit boards. The new plotter descriptions establish that same assembly operation for different circuitry. The activity audit could confirm both assigned activity IDs while holding the distinct-activity gate. This is the only exhausted semantic hold. Wave 11 remains closed.
+
+The held candidate snapshot contains 24,716 descriptions across 1,000 opened codes. It has 284 opened quota gaps, consisting of 270 inherited gaps and 14 from Wave 10. Wave 11 has 12 unopened codes and 300 further slots. The corpus remains partial, with 584 slots outstanding across the full 25,300-slot target.
+
+| Census comparison arm | Role | Records | Exact matches | Near duplicates |
+| --- | --- | ---: | ---: | ---: |
+| Baseline | Validation | 4,042 | 0 | 0 |
+| Baseline | Test | 3,013 | 0 | 0 |
+| Augmented | Validation | 4,042 | 0 | 0 |
+| Augmented | Test | 3,013 | 0 | 0 |
+
+The isolated comparison is clear. Wave 11 remains closed on the `334418` activity-diversity requirement. Model fitting remained out of scope.
+
+The checkpoint retains all 22,230 Plan 15 descriptions field for field, including the two protected `623990` witnesses, and adds 2,486 Wave 10 descriptions. The attempt history contains 27,057 entries. The ledger contains the initial Wave 10 tranche and its two repairs.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Initial request receipt | `b60099998781bb0209e1d04c69c54c56bf58322eb57baa09e7b5ff0d821dc4c6` |
+| First repair request receipt | `c56ba1d81baf4536423a1b1bb27adda8dc16cfd5908078ae57e1316a7425c55c` |
+| Final repair request receipt | `a8441dd7894294a6ab8d5a42a4f653d690ee488f0bb297fdf6be3522fa4535ae` |
+| Terminal qualification receipt | `1dcf635f8601e07a193cb153c64850cfcd22e9532e71ebe18650601863ba3cd0` |
+| Assembly receipt | `d2dc4cd475c5c8ad070795ccf4c09396233119cf83497a7c079e93917a55d190` |
+| Held checkpoint receipt | `a0b8bce32dfd602851ff3497cc810c29881dd44c36eed0ca213d21fe1d3fb476` |
+| Counts-only Census comparison | `b87d8a8eb3ae304a0713c3217a82c58e28b13b5e2d6a9539e3f81c38037bd244` |
+
+The execution ledger is under `artifacts/synthetic-naics/scale-2022-wave10-execution/`. The terminal qualification is `qualifications/w010-r3-repair/`. The held checkpoint is at `releases/009ecdd7af16aca2597648103ddbe7a7d9ede180524498488e4b24d4cc0e7ce8/`. The counts-only comparison is under `artifacts/synthetic-naics/scale-2022-wave10-handoffs/round-3/`.
+
+The project test suite passed 912 tests. The Wave 10 adapter passed independent whole-change review, Ruff and Git whitespace checks. The live opening verified the full signed history against the archived attempt frame.
+
+The verified-ledger replay reproduced the assembly, held corpus, report and receipt bytes. A fresh isolated comparator process reproduced the counts-only comparison byte for byte. The replay confirmed all 22,230 predecessor rows and the 2,486 Wave 10 additions.

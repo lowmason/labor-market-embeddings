@@ -60,11 +60,10 @@ def _signed_corpus(run, pass_sha):
     return pl.read_parquet(assembly["corpus.parquet"]), report
 
 
-def _wave8_stages(root):
-    """Follow the two ordinary tranches from the pinned terminal qualification."""
-    qualification_pin = source.PINS[f"{source.QUALIFICATION}/receipt.json"]
+def _historical_stages(root, tranches, qualification_pin, parent_pin):
+    """Follow ordinary tranches from the pinned terminal qualification."""
     stages = []
-    for name in reversed(source.HELD_TRANCHES):
+    for name in reversed(tranches):
         receipt, files = source._receipt_files(
             root, f"qualifications/{name}", qualification_pin
         )
@@ -89,9 +88,19 @@ def _wave8_stages(root):
             )
         )
         qualification_pin = receipt["prior_qualification"]
-    if qualification_pin != predecessor.PASS_SHA256:
-        raise ValueError("Wave 8 parent qualification changed")
+    if qualification_pin != parent_pin:
+        raise ValueError("Historical parent qualification changed")
     return list(reversed(stages))
+
+
+def _wave8_stages(root):
+    """Replay the Wave 8 tranches for the existing Wave 9 operator."""
+    return _historical_stages(
+        root,
+        source.HELD_TRANCHES,
+        source.PINS[f"{source.QUALIFICATION}/receipt.json"],
+        predecessor.PASS_SHA256,
+    )
 
 
 def _survivor_screen(screen, corpus):
@@ -143,13 +152,19 @@ class Wave9Opening(Wave8Opening):
 
     wave = 8
     bounded_wave = 9
+    opening_name = OPENING_NAME
+    held_tranches = source.HELD_TRANCHES
+    held_qualification = source.PINS[f"{source.QUALIFICATION}/receipt.json"]
+    held_parent = predecessor.PASS_SHA256
+    corpus_reader = staticmethod(_signed_corpus)
+    expected_counts = (19_833, 21_637, 800)
 
     def __init__(self, parent_root, source_root, initial_sha, *, opening_proof):
         with predecessor.verified_execution(parent_root) as parent:
             self._load(parent, source_root, initial_sha, opening_proof)
 
     def _load(self, parent, source_root, initial_sha, opening_proof):
-        self.corpus, self.report = _signed_corpus(source_root, opening_proof[1])
+        self.corpus, self.report = self.corpus_reader(source_root, opening_proof[1])
         self.prior_opening = previous = parent.opening
         self.original_request = previous.original_request
         self.history = previous.review_history()
@@ -159,9 +174,11 @@ class Wave9Opening(Wave8Opening):
         self.fresh_reviews = previous.fresh_reviews.copy()
         activities = {r["code"]: r for r in self.history.activities.to_dicts()}
         all_judgments = []
-        stages = _wave8_stages(parent.root)
+        stages = _historical_stages(
+            parent.root, self.held_tranches, self.held_qualification, self.held_parent
+        )
         for name, (rec, _, summary, judgments, changed) in zip(
-            source.HELD_TRANCHES, stages, strict=True
+            self.held_tranches, stages, strict=True
         ):
             request = rec["parents"][f"requests/{name}"]
             sequence = rec["sequence"]
@@ -181,15 +198,15 @@ class Wave9Opening(Wave8Opening):
         self.request_order[initial_sha] = (self.sequence + 1, self.sequence)
         self.historical_wave_rates = summary["wave_rates"]
         self.history.original_eligible.update(
-            initial.filter((pl.col("wave") == 8) & pl.col("mechanically_eligible"))[
-                "example_id"
-            ]
+            initial.filter(
+                (pl.col("wave") == self.wave) & pl.col("mechanically_eligible")
+            )["example_id"]
         )
         self.history.judged = review._combine(self.history.judged, all_judgments)
         self.incumbents = set(self.corpus["example_id"])
         self.retired = set(terminal["example_id"]) - self.incumbents
         self.screen = _survivor_screen(terminal, self.corpus)
-        self.plans = {**previous.plans, **parent.read_requests(8, 1)[0]}
+        self.plans = {**previous.plans, **parent.read_requests(self.wave, 1)[0]}
         self._check_inventory(summary)
         _, reviewed = review._joined(self.screen, self.history.judged)
         self.selected_ids = defaultdict(set)
@@ -206,10 +223,11 @@ class Wave9Opening(Wave8Opening):
         )
         codes = set(self.corpus["code"])
         counts = self.report["counts"]
+        admitted, attempted, opened = self.expected_counts
         if (
-            (self.corpus.height, counts["admitted"]) != (19_833, 19_833)
-            or (self.screen.height, counts["attempted"]) != (21_637, 21_637)
-            or (len(codes), self.report["opened_codes"]) != (800, 800)
+            (self.corpus.height, counts["admitted"]) != (admitted, admitted)
+            or (self.screen.height, counts["attempted"]) != (attempted, attempted)
+            or (len(codes), self.report["opened_codes"]) != (opened, opened)
             or set(self.plans) != codes
             or not retained.equals(prior)
             or not set(self.screen["request_sha256"]) <= self.request_order.keys()
@@ -217,10 +235,12 @@ class Wave9Opening(Wave8Opening):
             or _hash(_json(self.historical_wave_rates))
             != self.report["wave_rates_sha256"]
             or summary["decision"] != "pass"
-            or set(self.historical_wave_rates) != set(map(str, range(1, 9)))
+            or set(self.historical_wave_rates) != set(map(str, range(1, self.wave + 1)))
             or not all(rate["passes"] for rate in self.historical_wave_rates.values())
         ):
-            raise ValueError("Wave 9 opening history differs from the signed inventory")
+            raise ValueError(
+                f"Wave {self.bounded_wave} opening history differs from the signed inventory"
+            )
 
     def _seal_history(self, summary, reviewed, opening_proof):
         boundary_ids = set(self.history.activities["boundary_review_ids"].explode())
@@ -233,7 +253,7 @@ class Wave9Opening(Wave8Opening):
             != [pair["codes"] for pair in summary["recurring_pairs"]]
             or any(pair["status"] != "resolved" for pair in pairs)
         ):
-            raise ValueError("Plan 14 recurring-pair evidence changed")
+            raise ValueError("Opening recurring-pair evidence changed")
         occupied = set(self.corpus.select("code", "slot").iter_rows())
         quota = [
             {"code": code, "slot": slot}
@@ -242,7 +262,7 @@ class Wave9Opening(Wave8Opening):
             if (code, slot) not in occupied
         ]
         if len(quota) != self.report["opened_quota_gaps"]:
-            raise ValueError("Invalid Plan 14 opening quota")
+            raise ValueError("Invalid signed opening quota")
         coverage = {
             audit["code"]: {
                 **summary["activity_coverage"][audit["code"]],
@@ -252,7 +272,7 @@ class Wave9Opening(Wave8Opening):
         }
         self.history.qualifications[-1] = {
             **summary,
-            "dispatch": OPENING_NAME,
+            "dispatch": self.opening_name,
             "activity_coverage": coverage,
             "recurring_pairs": pairs,
             "quota_deficits": quota,

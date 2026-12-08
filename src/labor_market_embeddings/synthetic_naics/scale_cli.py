@@ -161,7 +161,10 @@ def _ledger_stage(run):
     from .scale_wave7_execution import is_execution_dir as is_wave7_execution_dir
     from .scale_wave8_execution import is_execution_dir as is_wave8_execution_dir
     from .scale_wave9_execution import is_execution_dir as is_wave9_execution_dir
+    from .scale_wave10_execution import is_execution_dir as is_wave10_execution_dir
 
+    if is_wave10_execution_dir(run):
+        return "wave10-execution"
     if is_wave9_execution_dir(run):
         return "wave9-execution"
     if is_wave8_execution_dir(run):
@@ -184,6 +187,10 @@ def _ledger_stage(run):
 def open_ledger(run: Path) -> ScaleLedger:
     """Open a ledger rooted in the verified prepare inputs."""
     stage = _ledger_stage(run)
+    if stage == "wave10-execution":
+        from .scale_wave10_execution import open_execution
+
+        return open_execution(run)
     if stage == "wave9-execution":
         from .scale_wave9_execution import open_execution
 
@@ -245,7 +252,12 @@ def open_ledger(run: Path) -> ScaleLedger:
 @contextmanager
 def _batch_ledger(run):
     stage = _ledger_stage(run)
-    if stage == "wave9-execution":
+    if stage == "wave10-execution":
+        from .scale_wave10_execution import verified_execution
+
+        with verified_execution(run) as ledger:
+            yield ledger
+    elif stage == "wave9-execution":
         from .scale_wave9_execution import verified_execution
 
         with verified_execution(run) as ledger:
@@ -369,6 +381,7 @@ def _publish_report(args):
     from .scale_wave7_execution import is_execution_dir as is_wave7_execution_dir
     from .scale_wave8_execution import is_execution_dir as is_wave8_execution_dir
     from .scale_wave9_execution import is_execution_dir as is_wave9_execution_dir
+    from .scale_wave10_execution import is_execution_dir as is_wave10_execution_dir
 
     context = (
         _batch_ledger(args.run_dir)
@@ -379,6 +392,7 @@ def _publish_report(args):
                 is_wave7_execution_dir,
                 is_wave8_execution_dir,
                 is_wave9_execution_dir,
+                is_wave10_execution_dir,
             )
         )
         else nullcontext(open_ledger(args.run_dir))
@@ -519,6 +533,14 @@ def main(argv=None) -> None:
     wave8_execution.add_argument("--run-dir", type=Path, required=True)
     wave8_execution.set_defaults(
         handler=lambda args: prepare_wave8_execution(args.run_dir)
+    )
+
+    from .scale_wave10_execution import prepare_execution as prepare_wave10_execution
+
+    wave10_execution = commands.add_parser("execute-wave10")
+    wave10_execution.add_argument("--run-dir", type=Path, required=True)
+    wave10_execution.set_defaults(
+        handler=lambda args: prepare_wave10_execution(args.run_dir)
     )
 
     from .scale_wave9_execution import prepare_execution as prepare_wave9_execution
