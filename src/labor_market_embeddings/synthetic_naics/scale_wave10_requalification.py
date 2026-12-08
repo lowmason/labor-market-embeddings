@@ -284,16 +284,17 @@ def _protection(ledger, corpus, summary, history, selected):
     return protection
 
 
-def _read_history(ledger):
+def _read_history(ledger, *, stages=None):
     """Recover complete accepted evidence through the pinned qualification chain."""
     history = ledger.opening.review_history()
     activities = {row["code"]: row for row in history.activities.iter_rows(named=True)}
-    stages = _historical_stages(
-        ledger.root,
-        HELD_TRANCHES,
-        PINS[f"{QUALIFICATION}/receipt.json"],
-        PINS[PLAN15_PASS],
-    )
+    if stages is None:
+        stages = _historical_stages(
+            ledger.root,
+            HELD_TRANCHES,
+            PINS[f"{QUALIFICATION}/receipt.json"],
+            PINS[PLAN15_PASS],
+        )
     judgments = []
     for name, (screen, attempts, summary, rows, audits) in zip(
         HELD_TRANCHES, stages, strict=True

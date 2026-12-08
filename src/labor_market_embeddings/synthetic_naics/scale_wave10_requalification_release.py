@@ -2,6 +2,7 @@
 
 import io
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -364,6 +365,25 @@ def _qualify_history(stop, corpus, evidence):
     return opened, summary
 
 
+def _held_review_history_digest(history):
+    return _hash(
+        _json(
+            {
+                "judged": _hash(
+                    history.judged.sort("review_id").write_ndjson().encode()
+                ),
+                "activities": _hash(
+                    history.activities.sort("code").write_ndjson().encode()
+                ),
+                "qualifications": history.qualifications,
+                "evidence": history.evidence,
+                "sequences": history.sequences,
+                "original_eligible": sorted(history.original_eligible),
+            }
+        )
+    )
+
+
 def _attempt_history(stop, corpus, evidence, custody, wire, parquet):
     history = stop.review_history
     result = {
@@ -372,22 +392,7 @@ def _attempt_history(stop, corpus, evidence, custody, wire, parquet):
         "attempt_count": source.ATTEMPT_COUNT + evidence.request_count,
         "attempt_history_path": source.SCREEN_PATH,
         "attempt_history_sha256": source.PINS[source.SCREEN_PATH],
-        "held_review_history_sha256": _hash(
-            _json(
-                {
-                    "judged": _hash(
-                        history.judged.sort("review_id").write_ndjson().encode()
-                    ),
-                    "activities": _hash(
-                        history.activities.sort("code").write_ndjson().encode()
-                    ),
-                    "qualifications": history.qualifications,
-                    "evidence": history.evidence,
-                    "sequences": history.sequences,
-                    "original_eligible": sorted(history.original_eligible),
-                }
-            )
-        ),
+        "held_review_history_sha256": _held_review_history_digest(history),
         "target_qualification_sha256": evidence.receipt_sha256,
         "opening_selection_sha256": _hash(wire),
         "opening_corpus_sha256": _hash(parquet),
@@ -1083,10 +1088,9 @@ def _initial_requests(run, files, prepared, codes, design, binding, *, reopen):
     return run / WAVE11_INITIAL / "receipt.json"
 
 
-def dispatch_wave11(
-    run: Path, *, replay_sha256: str, audit_sha256: str, reopen: bool = False
-) -> Path:
-    """Export or reopen initial Wave 11 requests after a pinned scoped pass."""
+@contextmanager
+def _verified_wave11_dispatch(run, replay_sha256, audit_sha256, *, reopen):
+    """Authenticate the complete Plan 16 dispatch under its custodial lock."""
     root = _dispatch_root(run, replay_sha256, audit_sha256)
     with source._target_lock(root):
         _require_no_hold(root)
@@ -1097,6 +1101,17 @@ def dispatch_wave11(
         _verified_continuation(packet, nodes, payloads, outcome)
         prepared, codes, design, binding = _dispatch_design(root, participants)
         _verify_ordinary_payloads(root.parent)
-        return _initial_requests(
+        receipt = _initial_requests(
             root, packet["files"], prepared, codes, design, binding, reopen=reopen
         )
+        yield receipt, prepared, design, participants, outcome, payloads
+
+
+def dispatch_wave11(
+    run: Path, *, replay_sha256: str, audit_sha256: str, reopen: bool = False
+) -> Path:
+    """Export or reopen initial Wave 11 requests after a pinned scoped pass."""
+    with _verified_wave11_dispatch(
+        run, replay_sha256, audit_sha256, reopen=reopen
+    ) as (receipt, *_):
+        return receipt

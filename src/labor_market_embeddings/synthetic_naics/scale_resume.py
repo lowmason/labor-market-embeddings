@@ -1106,11 +1106,14 @@ class Wave4Dispatch(ScaleLedger):
                 self.root, previous / "summary.json", receipt["files"]["summary.json"]
             )
         )
+        return self._eligible_repair_slots(summary, slots), parents, state
+
+    def _eligible_repair_slots(self, summary, slots):
         if summary["decision"] != "needs_repair":
             raise ValueError(
                 f"Wave {self.wave} repair requires the preceding needs_repair qualification"
             )
-        return slots, parents, state
+        return slots
 
     def _request_contents(
         self, name, wave, round_no, tranche, cohort, slots, parents, state
