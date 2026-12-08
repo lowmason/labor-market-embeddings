@@ -34,5 +34,24 @@
     "tie": "ascending code for learned arms",
     "failure": "refer affected case for malformed logits or recognized scoring failure"
   },
-  "model_tuning_trials": 0
+  "model_tuning_trials": 0,
+  "adaptation": {
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "window": 256,
+    "dimensions": 384,
+    "pooling": "attention-mask mean",
+    "normalization": "L2",
+    "dtype": "float32",
+    "objective": "cross entropy on cosine logits",
+    "positive": "official title and definition",
+    "temperature": 0.05,
+    "batch_size": 32,
+    "updates": 500,
+    "seed": 0,
+    "optimizer": "AdamW",
+    "learning_rate": 2e-05,
+    "weight_decay": 0.01,
+    "max_grad_norm": 1.0
+  }
 }

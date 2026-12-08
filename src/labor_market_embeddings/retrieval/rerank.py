@@ -14,6 +14,7 @@ import polars as pl
 from scipy.special import expit
 
 from ..synthetic_naics.inputs import _ALLOWED_ROLES
+from .adapt import validate_recipe
 from .candidates import CandidateManifest, _canonical_json
 from .references import RankBatch, _FIELDS, _RANK_SCHEMA, _normalize
 from .scorecard import _hierarchy
@@ -62,9 +63,11 @@ class PairScoringError(RuntimeError):
 
 
 def _validate_config(config):
-    recipe = {name: value for name, value in config.items() if name != "candidate_digest"}
+    recipe = {name: value for name, value in config.items() if name not in {"candidate_digest", "adaptation"}}
     if _canonical_json(recipe) != _canonical_json(_PINS):
         raise ValueError("Incompatible NAICS reranking configuration")
+    if "adaptation" in config:
+        validate_recipe(config["adaptation"])
     digest = config.get("candidate_digest")
     if not isinstance(digest, str) or not digest.strip():
         raise ValueError("A candidate manifest digest pin is required")

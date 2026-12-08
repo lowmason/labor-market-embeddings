@@ -284,53 +284,56 @@ class ReferenceSet:
 
     def rank(self, queries: pl.DataFrame) -> RankBatch:
         """Rank each leaf for scorable rows and return status for every input case."""
-        start = perf_counter()
-        for column in ("case_id", "description"):
-            if queries.schema.get(column) not in (pl.String, pl.Null):
-                raise ValueError(f"queries must include a String {column} column")
-        case_keys = queries["case_id"]
-        if case_keys.null_count() or case_keys.n_unique() != queries.height:
-            raise ValueError("queries case_id values must be unique and nonnull")
+        return _rank_queries(queries, self._rank_batch, self._receipt["batch_size"], self._receipt["device"])
 
-        cases = []
-        descriptions = []
-        statuses = []
-        for case, description in queries.select("case_id", "description").iter_rows():
-            normalized = _normalize(description)
-            statuses.append((case, "ranked" if normalized else "unscorable"))
-            if normalized:
-                cases.append(case)
-                descriptions.append(normalized)
 
-        batch_size = self._receipt["batch_size"]
-        rankings = []
-        truncated = 0
-        batch_elapsed = 0.0
-        query_latency_total = 0.0
-        batches = 0
-        for offset in range(0, len(cases), batch_size):
-            batch_start = perf_counter()
-            stop = min(offset + batch_size, len(cases))
-            batch, count = self._rank_batch(cases[offset:stop], descriptions[offset:stop])
-            rankings.extend(batch)
-            truncated += count
-            duration = perf_counter() - batch_start
-            batch_elapsed += duration
-            query_latency_total += duration * (stop - offset)
-            batches += 1
+def _rank_queries(queries, rank_batch, batch_size, device):
+    start = perf_counter()
+    for column in ("case_id", "description"):
+        if queries.schema.get(column) not in (pl.String, pl.Null):
+            raise ValueError(f"queries must include a String {column} column")
+    case_keys = queries["case_id"]
+    if case_keys.null_count() or case_keys.n_unique() != queries.height:
+        raise ValueError("queries case_id values must be unique and nonnull")
 
-        ranked = pl.concat(rankings) if rankings else pl.DataFrame(schema=_RANK_SCHEMA)
-        status = pl.DataFrame(statuses, orient="row", schema=_STATUS_SCHEMA)
-        telemetry = {
-            "device": self._receipt["device"],
-            "hardware": {"machine": platform.machine(), "processor": platform.processor()},
-            "batch_size": batch_size,
-            "elapsed_seconds": perf_counter() - start,
-            "mean_batch_latency_seconds": batch_elapsed / batches if batches else None,
-            "mean_query_latency_seconds": query_latency_total / len(cases) if cases else None,
-            "query_truncation_count": truncated,
-        }
-        return RankBatch(ranked, status, telemetry)
+    cases = []
+    descriptions = []
+    statuses = []
+    for case, description in queries.select("case_id", "description").iter_rows():
+        normalized = _normalize(description)
+        statuses.append((case, "ranked" if normalized else "unscorable"))
+        if normalized:
+            cases.append(case)
+            descriptions.append(normalized)
+
+    rankings = []
+    truncated = 0
+    batch_elapsed = 0.0
+    query_latency_total = 0.0
+    batches = 0
+    for offset in range(0, len(cases), batch_size):
+        batch_start = perf_counter()
+        stop = min(offset + batch_size, len(cases))
+        batch, count = rank_batch(cases[offset:stop], descriptions[offset:stop])
+        rankings.extend(batch)
+        truncated += count
+        duration = perf_counter() - batch_start
+        batch_elapsed += duration
+        query_latency_total += duration * (stop - offset)
+        batches += 1
+
+    ranked = pl.concat(rankings) if rankings else pl.DataFrame(schema=_RANK_SCHEMA)
+    status = pl.DataFrame(statuses, orient="row", schema=_STATUS_SCHEMA)
+    telemetry = {
+        "device": device,
+        "hardware": {"machine": platform.machine(), "processor": platform.processor()},
+        "batch_size": batch_size,
+        "elapsed_seconds": perf_counter() - start,
+        "mean_batch_latency_seconds": batch_elapsed / batches if batches else None,
+        "mean_query_latency_seconds": query_latency_total / len(cases) if cases else None,
+        "query_truncation_count": truncated,
+    }
+    return RankBatch(ranked, status, telemetry)
 
 
 def fit_references(
@@ -373,3 +376,26 @@ def fit_references(
         "candidate_truncation_by_field": truncation,
     }
     return ReferenceSet(codes, tuple(indices), encoder, receipt, manifest)
+
+
+def rank_dense_arm(queries: pl.DataFrame, manifest: CandidateManifest, *, encoder: Encoder,
+                   arm: str, batch_size: int) -> RankBatch:
+    """Score the official leaves using the Stage 4 field and tie rules."""
+    batch_size = _batch_size({"scorer": {"batch_size": batch_size}})
+    codes = np.asarray(manifest.leaf_codes)
+    if manifest.content_digest() != manifest.digest or not len(codes) or len(set(codes)) != len(codes):
+        raise ValueError("Invalid dense candidate manifest")
+    matrices = [_dense_field(documents, encoder, batch_size)[0]
+                for documents in _field_documents(manifest, manifest.leaf_codes).values()]
+
+    def score(cases, descriptions):
+        vectors, truncated = _dense_vectors(descriptions, encoder)
+        scores = sum(np.einsum("qd,cd->qc", vectors, matrix) for matrix in matrices) / len(_FIELDS)
+        order = _ordered(scores)
+        return [pl.DataFrame({
+            "case_id": np.repeat(cases, len(codes)), "arm": arm,
+            "code": codes[order].ravel(), "rank": np.tile(np.arange(1, len(codes) + 1), len(cases)),
+            "score": np.take_along_axis(scores, order, axis=1).ravel(),
+        }, schema=_RANK_SCHEMA)], truncated
+
+    return _rank_queries(queries, score, batch_size, getattr(encoder, "device", "injected"))
