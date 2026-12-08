@@ -34,6 +34,47 @@
     "predecessor_gain": "J(a,b)/m(b)"
   },
   "universe": "ITA covers a program-selected filing population. Filing rules can over-represent designated industries. Self-reported native NAICS 2022 codes are unvalidated. The 2023–2025 count excludes 41.8% of 2024–2025 records. Industry portfolios can be partial and shared-employer counts can be understated. EINs identify tax-filing entities, so relationships across EINs within a firm are missed. Industry presence pools three filing years and a pair requires same-year co-presence.",
+  "employer_recipe": {
+    "seed": 6012022,
+    "seed_coordinates": [
+      "seed",
+      "stage",
+      "group",
+      "chain",
+      "budget",
+      "draw"
+    ],
+    "generator": "PCG64",
+    "stage_ids": {
+      "historical": 1,
+      "selection": 2,
+      "confirmation": 3,
+      "precision_sensitivity": 4
+    },
+    "null": {
+      "chains": 4,
+      "burn": 20,
+      "states": 32,
+      "spacing": 5,
+      "primary_budget_id": 1,
+      "doubled_budget_id": 2,
+      "diagnostic_effort_multiplier": 2,
+      "min_chain_acceptance": 0.01,
+      "min_stable_positive_fraction": 0.95,
+      "absolute_tolerance": 0.5,
+      "relative_tolerance": 0.1,
+      "constraints": "Fixed per-EIN and per-code year-mask degrees, unique EIN-code edges, and equal same-year multi-industry eligibility of switched edges."
+    },
+    "singleton_min_j": 2,
+    "high_breadth_selection_percentile": 0.99,
+    "cluster_draws": 1999,
+    "min_draw_anchor_fraction": 0.8,
+    "percentile_interval": [
+      0.025,
+      0.975
+    ],
+    "precision_sample_fraction": 0.75
+  },
   "pending": [
     "admitted_leaf_key_identity",
     "eligible_partner_coverage",

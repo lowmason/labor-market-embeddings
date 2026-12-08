@@ -1,0 +1,239 @@
+"""Custodian arithmetic on authored employer histories."""
+
+from dataclasses import replace
+from itertools import permutations
+
+import polars as pl
+
+from labor_market_embeddings.relatedness.employers import (
+    NullBudget,
+    NullEstimate,
+    estimate_expected,
+    paired_cluster_intervals,
+    rebuild_counts,
+    successor_gains,
+    support_sensitivities,
+)
+from labor_market_embeddings.relatedness.panel import PanelScope
+
+A, B, C, D = "311111", "311119", "311211", "311212"
+CODES = (A, B, C, D)
+SMALL = NullBudget(chains=2, burn=2, states=8, spacing=1)
+
+
+def fixture(histories):
+    rows = pl.DataFrame(histories, schema=["cluster_id", "year", "code"], orient="row")
+    keys = frozenset(permutations(CODES, 2))
+    scope = PanelScope(
+        "fixture",
+        "distinct_ein",
+        "authored",
+        rows["cluster_id"].n_unique(),
+        (2023, 2025),
+        CODES,
+        frozenset(CODES),
+        keys,
+        "a" * 64,
+        "b" * 64,
+    )
+    return rows, scope
+
+
+def portfolio():
+    rows, scope = fixture(
+        [
+            (str(i), 2023, b)
+            for i, pair in enumerate([(A, B), (C, D), (A, B), (C, D)])
+            for b in pair
+        ]
+    )
+    orders = pl.DataFrame(
+        [
+            (a, b, arm, 1)
+            for a, b in sorted(scope.eligible_support_keys)
+            for arm in ("x", "y")
+        ],
+        schema=["anchor", "partner", "arm", "tie_group"],
+        orient="row",
+    )
+    return rows, scope, orders
+
+
+def test_same_year_distinct_ein():
+    rows, scope = fixture(
+        [
+            ("x", 2023, A),
+            ("x", 2023, B),
+            ("x", 2024, A),
+            ("x", 2024, B),
+            ("y", 2023, A),
+            ("y", 2024, C),
+        ]
+    )
+    for weights, target in [(None, 1), ({"x": 2}, 2)]:
+        panel = rebuild_counts(rows, scope, multiplicity=weights)
+        counts = {(a, b): j for a, b, j, _ in panel.pairs.iter_rows()}
+        assert counts[A, B] == counts[B, A] == target and counts[A, C] == 0
+        assert panel.marginals.filter(pl.col("code") == A)["m"].item() == target
+        assert panel.scope.n_total == 2
+
+
+def test_null_preserves_degree_and_year_mask_marginals():
+    from collections import Counter
+
+    import numpy as np
+
+    from labor_market_embeddings.relatedness.employers import _mask_edges, _switch_sweep
+
+    rows, scope, _ = portfolio()
+    rows = pl.concat(
+        [rows, rows.head(3).with_columns(pl.lit(2024, dtype=pl.Int64).alias("year"))]
+    )
+    edges = _mask_edges(rows, scope)
+
+    def invariants():
+        return (
+            Counter((mask, e) for mask, group in edges.items() for e, _ in group),
+            Counter((mask, c) for mask, group in edges.items() for _, c in group),
+        )
+
+    initial = invariants()
+    rng = np.random.default_rng(22)
+    accepted = 0
+    for _ in range(10):
+        accepted += _switch_sweep(edges, rng, 1)[0]
+        assert initial == invariants()
+        pairs = [edge for group in edges.values() for edge in group]
+        assert len(pairs) == len(set(pairs))
+    assert accepted
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    assert estimate.cells.height == len(scope.eligible_support_keys)
+    assert estimate.receipt["primary"]["retained_states"] == 16
+
+
+def test_gain_edges():
+    rows, scope = fixture(
+        [(str(i), 2023, b) for i in range(4) for b in (A, B)] + [("0", 2023, C)]
+    )
+    panel = rebuild_counts(rows, scope)
+    cells = panel.pairs.select("anchor", "partner").with_columns(
+        pl.when(pl.col("partner") == A).then(0.0).otherwise(2.0).alias("expected"),
+        pl.lit("stable").alias("null_status"),
+    )
+    gains = successor_gains(panel, NullEstimate(cells, {}), min_j=1, shrink=2)
+    values = {(a, b): (g, s) for a, b, g, s in gains.iter_rows()}
+    assert values[A, B] == (0.5, "resolved")
+    assert values[A, C] == (0.0, "resolved")
+    assert values[B, A] == (None, "unavailable")
+
+
+def test_cluster_replay_and_invalid_draws():
+    rows, scope, orders = portfolio()
+    rule = {"budget": SMALL, "draws": 24, "min_j": 1, "shrink": 2}
+    result = paired_cluster_intervals(rows, scope, orders, rule=rule, seed=6012022)
+    assert result == paired_cluster_intervals(
+        rows.reverse(), scope, orders, rule=rule, seed=6012022
+    )
+    assert result["invalid_draws"] > 0 and result["usable_draws"] > 0
+    assert result["invalid_draws"] + result["usable_draws"] == 24
+    assert result["contrasts"][0]["lower"] == result["contrasts"][0]["upper"] == 0
+
+
+def test_singleton_and_high_breadth_sensitivity():
+    rows, scope, orders = portfolio()
+    result = support_sensitivities(
+        rows,
+        scope,
+        orders,
+        rule={"budget": SMALL, "min_j": 1, "shrink": 2},
+        seed=6012022,
+        breadth_cut=1,
+    )
+    assert result["high_breadth"]["removed_clusters"] == 4
+    assert result["singleton"]["min_j"] == 2
+    assert all(
+        len(result[key]["matched"]) == 2 for key in ("high_breadth", "singleton")
+    )
+
+
+def test_switch_preserves_same_year_multi_industry_marginal():
+    import numpy as np
+
+    from labor_market_embeddings.relatedness.employers import _mask_edges, _switch_sweep
+
+    rows, scope = fixture([("alone", 2023, A), ("multi", 2023, B), ("multi", 2023, C)])
+    edges = _mask_edges(rows, scope)
+    assert _switch_sweep(edges, np.random.default_rng(22), 20)[0] == 0
+    assert edges[1] == [("alone", A), ("multi", B), ("multi", C)]
+
+
+def test_reduced_sample_precision_and_mirror_certification():
+    rows, scope, orders = portfolio()
+    scope = replace(
+        scope,
+        anchor_keys=frozenset([A]),
+        eligible_support_keys=frozenset([(A, B), (A, C)]),
+    )
+    assert rebuild_counts(rows, scope).scope.hidden_mirror_keys == {(B, A), (C, A)}
+    rule = {
+        "budget": replace(SMALL, stage=4),
+        "draws": 4,
+        "min_j": 1,
+        "shrink": 2,
+        "sample_fraction": 0.75,
+    }
+    result = paired_cluster_intervals(rows, scope, orders, rule=rule, seed=6012022)
+    assert result["clusters_per_draw"] == 3
+    assert len(result["draw_effective_support"]) == 4
+
+
+def test_immobile_null_has_exact_expectation():
+    rows, scope = fixture(
+        [("x", 2023, A), ("x", 2023, B), ("y", 2023, A), ("y", 2023, B)]
+    )
+    estimate = estimate_expected(rows, scope, seed=6012022, budget=SMALL)
+    assert estimate.receipt["structurally_fixed"]
+    assert (
+        estimate.cells.filter((pl.col("anchor") == A) & (pl.col("partner") == B))[
+            "expected"
+        ].item()
+        == 2
+    )
+
+
+def test_nearest_rank_cut_and_tied_cutoff():
+    from labor_market_embeddings.relatedness.employers import selection_breadth_cut
+
+    rows, scope = fixture([(str(i), 2023, A) for i in range(100)] + [("0", 2023, B)])
+    assert selection_breadth_cut(rows, scope) == 1
+    rows, scope, orders = portfolio()
+    result = support_sensitivities(
+        rows,
+        scope,
+        orders,
+        rule={"budget": SMALL, "min_j": 1, "shrink": 2},
+        seed=6012022,
+        breadth_cut=selection_breadth_cut(rows, scope),
+    )
+    assert (
+        result["high_breadth"]["removed_pair_mass"]
+        == result["high_breadth"]["removed_clusters"]
+        == 0
+    )
+
+
+def test_sensitivity_reports_common_peers_and_lost_singletons():
+    rows, scope, orders = portfolio()
+    extra = pl.DataFrame(
+        [("extra", 2023, A), ("extra", 2023, C)], schema=rows.schema, orient="row"
+    )
+    result = support_sensitivities(
+        pl.concat([rows, extra]),
+        replace(scope, n_total=5),
+        orders,
+        rule={"budget": SMALL, "min_j": 1, "shrink": 2},
+        seed=6012022,
+        breadth_cut=2,
+    )
+    assert result["singleton"]["removed_pair_mass"] == 1
+    assert result["singleton"]["matched_peer_cells"] <= len(scope.eligible_support_keys)
