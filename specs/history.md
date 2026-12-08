@@ -55,3 +55,8 @@ Plan: specs/plans/completed/5-synthetic-naics-2022-wave-1-requalification.md · 
 - All 25 fresh `561450` requests were mechanically eligible and exactly labeled. The independent activity audit confirmed 12 reporting and 10 rating descriptions, all of which survived Census exclusion.
 - The isolated process excluded one synthetic row. The 9,950-row partial corpus and its zero-match Census comparison replayed byte for byte.
 - The standard dispatcher opened wave 5 with 100 initial batches and 2,500 request slots. Remaining scale execution stays on the existing backlog item. [Scale findings](synthetic-naics-2022-scale-findings.md#wave-4-requalification) · [Deferred work](deferred_items.md#4-synthetic-naics-2022-pairs--2026-12-06)
+
+## 17-industry-successor-evidence-assignments — 2026-12-08
+Plan: specs/plans/completed/17-industry-successor-evidence-assignments.md · Spec: specs/completed/industry-successor-evidence-assignments.md (retired) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 3
+
+No differences from the design.

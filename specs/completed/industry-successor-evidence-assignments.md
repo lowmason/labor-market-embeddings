@@ -1,6 +1,6 @@
 # Stage 3 design for industry evidence assignments
 
-**Status · December 8, 2026.** Draft for owner review. [Industry requirements][industry] · [Stage 3 roadmap][roadmap]
+**Status · December 8, 2026.** Complete. Owner-approved design implemented by Plan 17. [Industry requirements][industry] · [Stage 3 roadmap][roadmap]
 
 ## Purpose
 
@@ -62,11 +62,11 @@ Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 3
 
 Stages 4 and 6 can proceed independently once their respective source decisions allow the proposed work. Stage 5 consumes the applicable fitting and judging assignments. Stage 7 requires both a qualified judge and an independent training assignment.
 
-[industry]: industry/industry-spec.md
-[roadmap]: labor-market-embeddings-roadmap.md#industry-stages
-[project]: labor-market-embeddings.md#data-supplied-by-embedding-data
+[industry]: ../industry/industry-spec.md
+[roadmap]: ../labor-market-embeddings-roadmap.md#industry-stages
+[project]: ../labor-market-embeddings.md#data-supplied-by-embedding-data
 [protocol]: https://github.com/lowmason/embedding-data/blob/f6a74753dc7408f633f53e4043082afe6de3f3ec/specs/evaluation-protocol.md
 [retrieval]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/text-to-code-gap.md
 [relatedness]: https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/completed/relatedness-artifact.md
-[synthetic]: findings/synthetic-naics-2022-pilot-findings.md#source-and-receipt-checks
+[synthetic]: ../findings/synthetic-naics-2022-pilot-findings.md#source-and-receipt-checks
 [dbe]: https://github.com/lowmason/embedding-data/blob/67ccf2e1f79fea21f2a50356ab64ec251860129e/specs/findings/stage-34-new-york-dbe-naics-description-pilot.md

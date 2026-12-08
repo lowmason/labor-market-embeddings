@@ -110,7 +110,7 @@ Source: [Approved industry specification](industry/industry-spec.md), §§1–6 
 
 The synthesis puts source qualification first. The order below follows that priority, then groups work by the evidence each decision consumes. Stages 4 and 6 can proceed independently once their respective source decisions exist. A missing optional training arm limits that comparison. A missing judge blocks scoring on that judge.
 
-- [ ] Stage 3: Establish successor evidence assignments
+- [x] Stage 3: Establish successor evidence assignments
   - **Objective** Determine which retrieval and shared-employer studies the successor can conduct.
   - **Spec** §§1–5, V1–V3.
   - **Gap closed** §1 for the proposed comparisons.
@@ -118,6 +118,9 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A source-by-study decision record with releases, hashes, consumer, eligible roles, exclusions, overlap evidence and freeze/opening terms.
   - **Exit** Each judge and training source has a documented disposition and permitted next action. Identify independent establishment text (including NY DBE authorship, authority and coverage), ITA filed labels, adjudication access, employer records and independent establishment counts separately. Record missing producer decisions. ITA area-mix training requires an R8.4 amendment and AM4 excludes the ACS workplace area-mix judge for that use.
   - **ROUTING** brainstorming
+
+> Stage 3: COMPLETE (2026-12-08) — implemented by plan 17 (specs/plans/completed/17-industry-successor-evidence-assignments.md). Its Handoff section names what Stages 4–7 consume.
+> Next: resume the roadmap.
 
 - [ ] Stage 4: Establish the owner-text benchmark and retrieval references
   - **Objective** Measure what exhaustive references retrieve for real establishment descriptions.

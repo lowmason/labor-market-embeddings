@@ -1,6 +1,6 @@
 # Stage 3 findings for successor industry evidence assignments
 
-**Decision record · December 8, 2026.** This register covers the NAICS 2022 retrieval and shared-employer studies named by [the Stage 3 design](../industry-successor-evidence-assignments.md). The consumer in every disposition is `labor-market-embeddings`. Where a row is pending, its next action is a request or design step. An operational read requires the named release, role and permission.
+**Decision record · December 8, 2026.** This register covers the NAICS 2022 retrieval and shared-employer studies named by [the Stage 3 design](../completed/industry-successor-evidence-assignments.md). The consumer in every disposition is `labor-market-embeddings`. Where a row is pending, its next action is a request or design step. An operational read requires the named release, role and permission.
 
 ## Evidence reviewed
 
