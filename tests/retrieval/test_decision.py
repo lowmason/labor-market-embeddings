@@ -15,7 +15,7 @@ from labor_market_embeddings.retrieval.decision import (
     freeze_comparison,
 )
 from labor_market_embeddings.retrieval.references import RankBatch
-from labor_market_embeddings.retrieval.scorecard import score_panel
+from labor_market_embeddings.retrieval.scorecard import paired_intervals, score_panel
 
 ARMS = ("bm25", "char_trigram", "frozen_dense", "fusion")
 LEAF, MISS = "311111", "321111"
@@ -518,3 +518,60 @@ def test_producer_replicates_must_preserve_each_primary_denominator(producer_rep
     assert rule.receipt["primary_zero_weight_replicates"] == 1
     assert rule.receipt["interval"]["bootstrap_draws"] == 3
     assert rule.receipt["arms"]["bm25"]["end_to_end_display_hit"] == 1.
+
+
+@pytest.mark.parametrize(
+    "strata,expected_defined",
+    [
+        (None, 9348),
+        (["low", "low", "high", "high"], 10000),
+        (["a", "b", "a", "b"], None),
+        ("shared-clusters", 10000),
+    ],
+)
+def test_primary_support_matches_seeded_scorecard_draws(strata, expected_defined):
+    target = replace(TARGET, referrals_per_100=50.0)
+    cal = ranks("cal", [0.1, 0.2, 0.3, 0.4])
+    fitted = calibrate_actions(cal, groups(cal, "cal"), target, weighting="pair")
+    est = ranks("est", [0.1, 0.2, 0.3, 0.4])
+    scores = panel(
+        est,
+        fitted,
+        target=target,
+        judgment=["insufficient", "insufficient", "leaf", "leaf"],
+        leaves=[[], [], [LEAF], [LEAF]],
+    )
+    grouping = groups(est, "est")
+    if strata == "shared-clusters":
+        grouping = grouping.with_columns(pl.Series("cluster_id", ["g1", "g2", "g1", "g2"]))
+    elif strata:
+        grouping = grouping.with_columns(pl.Series("design_stratum", strata))
+    grouping = grouping.reverse()
+    scores = replace(scores, case_metrics=scores.case_metrics.reverse())
+    options = {
+        "operating_point": target,
+        "supported_precision": True,
+        "precision_basis_digest": "f" * 64,
+        "calibration": fitted,
+        "estimate_groups": grouping,
+        "primary_weighting": "pair",
+        "reference_digest": REFERENCE,
+    }
+    cells = paired_intervals(scores, comparator="bm25", cluster_by_case=grouping, seed=73)
+    primary = cells.filter(
+        (pl.col("metric") == "end_to_end_display_hit")
+        & (pl.col("weighting") == "pair")
+        & (pl.col("group") == "all")
+    )
+    (defined,) = primary["defined_replicates"].unique().to_list()
+    if expected_defined is not None:
+        assert defined == expected_defined
+    if defined < 10000:
+        assert freeze_comparison(scores, **options).status == "pending"
+    rule = freeze_comparison(scores, **options, bootstrap_seed=73)
+    assert rule.receipt["interval"]["seed"] == 73
+    assert rule.receipt["primary_zero_weight_replicates"] == 10000 - defined
+    if defined < 10000:
+        assert rule.comparator is None and "undefined_primary_replicate_denominator" in rule.pending_reasons
+    else:
+        assert rule.status == "frozen" and rule.comparator == "bm25"

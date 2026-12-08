@@ -420,6 +420,7 @@ def test_comparison_requires_frozen_precision_and_disjoint_groups(tmp_path, refs
     comparison = entry["comparison"]
     assert comparison["status"] == expected and not any(k in json.dumps(comparison) for k in keys)
     if with_basis:
+        assert comparison["interval"]["seed"] == 0
         assert comparison["comparator"] == "bm25" and comparison["precision"]["basis_digest"] == "d" * 64
         assert comparison["calibration"]["split_digest"] == f["comparison"]["calibration_groups_digest"]
         assert comparison["estimation_split_digest"] == f["comparison"]["estimation_groups_digest"]
@@ -833,6 +834,16 @@ def test_calibrated_action_counts_use_estimation_judgments_only(tmp_path, refs, 
         .otherwise(pl.col("ancestor"))
         .alias("ancestor"),
     )
+    # Each estimation cluster contributes a leaf, including the cluster with the ancestor packet.
+    df = df.with_columns(pl.col("cluster_id").replace("study-private-4", "study-private-3"))
+    f["comparison"]["estimation_groups_digest"] = metadata_digest(
+        {
+            "groups": df.filter(pl.col("split") == "estimation")
+            .select("case_id", "cluster_id")
+            .sort("case_id")
+            .rows()
+        }
+    )
     f["judgments_digest"] = metadata_digest({"judgments": df.select(FIELDS).to_dicts()})
     f["comparison"]["operating_point"]["max_accepted_error"] = 0.5
     action_names = ["action_display", "action_refer", "action_broader", "action_clarify", "broader_agreement"]
@@ -1007,3 +1018,104 @@ def test_interval_withholds_small_complement_of_paired_union(refs, count, compar
         }
     else:
         assert report["status"] == "complete" and len(report["rows"]) == 6
+
+
+@pytest.mark.parametrize("remove", ["design_method", "replicate_weights"])
+def test_short_resampling_plan_requires_both_producer_columns_before_opening(
+    tmp_path, refs, remove, monkeypatch
+):
+    a, f, _keys = comparison_fixture(tmp_path, refs, True)
+    name = "judged.parquet"
+    source = Path(a["source_root"]) / name
+    projected = (
+        pl.read_parquet(source).with_columns(pl.lit([2.0, 2.0]).alias("replicate_weights")).drop(remove)
+    )
+    a["allowed_outputs"].append("intervals.json")
+    a["output_policy"]["intervals.json"] = a["output_policy"]["scorecard.json"]
+    a["interval_plan"] = f["interval_plan"] = {"comparator": "bm25", "seed": 73, "replicates": 2}
+    f["uncertainty"] = "paired_intervals"
+    assign_member((a, f), name, projected)
+    monkeypatch.setattr(run, "run_admitted_read", lambda *args, **kwargs: pytest.fail("unexpected opening"))
+    with pytest.raises(ValueError, match="10,000"):
+        develop(refs, (a, f))
+    assert '"opening"' not in (tmp_path / "audit/fixture.jsonl").read_text()
+
+
+def test_guardrail_failure_keeps_calibrated_estimation_actions(tmp_path, refs):
+    a, f, keys = comparison_fixture(tmp_path, refs, True)
+    name = "judged.parquet"
+    source = Path(a["source_root"]) / name
+    projected = pl.read_parquet(source).with_columns(pl.lit([B]).alias("leaves"))
+    f["judgments_digest"] = metadata_digest({"judgments": projected.select(FIELDS).to_dicts()})
+    a["output_policy"]["scorecard.json"].update(
+        metrics=["action_display", "accepted_error", "end_to_end_display_hit"], weightings=["pair"]
+    )
+    a["allowed_outputs"].append("intervals.json")
+    a["output_policy"]["intervals.json"] = a["output_policy"]["scorecard.json"]
+    a["interval_plan"] = f["interval_plan"] = {"comparator": "bm25", "seed": 73, "replicates": 10000}
+    f["uncertainty"] = "paired_intervals"
+    assign_member((a, f), name, projected)
+    path = develop(refs, (a, f))
+    report = json.loads(path.read_text())
+    rule = json.loads((tmp_path / "audit/fixture.jsonl").read_text().splitlines()[-1])["comparison"]
+    assert rule["pending_reasons"] == ["no_eligible_comparator"] and rule["comparator"] is None
+    assert report["status"] == "complete" and report["comparison_status"] == "pending"
+    assert rule["interval"]["seed"] == 73
+    cells = {r["metric"]: (r["numerator"], r["denominator"]) for r in report["rows"] if r["arm"] == "bm25"}
+    assert cells == {"action_display": (3, 3), "accepted_error": (3, 3), "end_to_end_display_hit": (0, 3)}
+    assert len(keys) == 5
+
+
+def test_short_producer_draw_plan_accepts_verified_mapped_design(tmp_path, refs):
+    a, f, _keys = comparison_fixture(tmp_path, refs, True)
+    name = "judged.parquet"
+    table = (
+        pl.read_parquet(Path(a["source_root"]) / name)
+        .with_columns(
+            pl.lit("bootstrap_replicate_weights").alias("producer_method"),
+            pl.lit([2.0, 2.0]).alias("producer_draws"),
+        )
+        .drop("design_method")
+    )
+    a["allowed_outputs"].append("intervals.json")
+    a["output_policy"]["intervals.json"] = a["output_policy"]["scorecard.json"] | {
+        "weightings": ["population"]
+    }
+    f["uncertainty"] = "paired_intervals"
+    a["interval_plan"] = f["interval_plan"] = {"comparator": "bm25", "seed": 73, "replicates": 2}
+    a["column_map"] = {
+        name: {
+            key: {"producer_method": "design_method", "producer_draws": "replicate_weights"}.get(key, key)
+            for key in table.columns
+        }
+    }
+    assign_member((a, f), name, table)
+    path = develop(refs, (a, f))
+    report = json.loads((path.parent / "intervals.json").read_text())
+    assert report["status"] == "complete" and report["comparison_status"] == "frozen"
+    assert all(row["replicates"] == row["defined_replicates"] == 2 for row in report["rows"])
+
+
+def test_undefined_primary_draws_keep_admitted_estimation_point_scores(tmp_path, refs):
+    a, f, keys = comparison_fixture(tmp_path, refs, True)
+    name = "judged.parquet"
+    last = pl.col("case_id") == keys[-1]
+    frame = pl.read_parquet(Path(a["source_root"]) / name).with_columns(
+        pl.when(last).then(pl.lit("insufficient")).otherwise(pl.col("judgment")).alias("judgment"),
+        pl.when(last).then(pl.lit([]).cast(pl.List(pl.String))).otherwise(pl.col("leaves")).alias("leaves"),
+    )
+    f["judgments_digest"] = metadata_digest({"judgments": frame.select(FIELDS).to_dicts()})
+    f["comparison"]["operating_point"]["max_accepted_error"] = 0.5
+    a["output_policy"]["scorecard.json"].update(
+        metrics=["action_display", "end_to_end_display_hit"], weightings=["pair"]
+    )
+    assign_member((a, f), name, frame)
+    report = json.loads(develop(refs, (a, f)).read_text())
+    rule = json.loads((tmp_path / "audit/fixture.jsonl").read_text().splitlines()[-1])["comparison"]
+    assert (
+        rule["pending_reasons"] == ["undefined_primary_replicate_denominator"] and rule["comparator"] is None
+    )
+    assert rule["primary_zero_weight_replicates"] > 0
+    assert report["comparison_status"] == "pending"
+    cells = {r["metric"]: (r["numerator"], r["denominator"]) for r in report["rows"] if r["arm"] == "bm25"}
+    assert cells == {"action_display": (3, 3), "end_to_end_display_hit": (2, 2)}

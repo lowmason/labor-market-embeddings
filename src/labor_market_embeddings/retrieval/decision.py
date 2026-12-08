@@ -15,7 +15,7 @@ import polars as pl
 
 from .admission import metadata_digest
 from .references import RankBatch
-from .scorecard import PanelScores, _sampling_design
+from .scorecard import PanelScores, _bootstrap_totals, _sampling_design
 
 _PRIMARY_METRIC = "end_to_end_display_hit"
 _GUARDRAILS = ("accepted_error", "referrals_per_100")
@@ -27,6 +27,7 @@ _DESIGN_COLUMNS = ("design_method", "design_stratum", "replicate_weights")
 _ACTION_SCHEMA = dict.fromkeys(("case_id", "arm", "action", "broader_code"), pl.String)
 _DESIGN_METHODS = {"cluster", "stratified_cluster", "bootstrap_replicate_weights"}
 _BOOTSTRAP_DRAWS = 10_000
+DEFAULT_BOOTSTRAP_SEED = 0
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -228,7 +229,7 @@ def _workload_met(rate: float, target: OperatingPoint) -> bool:
     return abs(rate - target.referrals_per_100) <= tolerance + roundoff
 
 
-def _split_evidence(scores, estimate_groups, calibration, target, weighting):
+def _split_evidence(scores, estimate_groups, calibration, target, weighting, bootstrap_seed):
     private = scores.case_metrics
     required = {"track", "case_id", "arm", "input_depth", "display_depth", _PRIMARY_METRIC}
     if not required <= set(private.columns):
@@ -314,6 +315,15 @@ def _split_evidence(scores, estimate_groups, calibration, target, weighting):
         contributors = np.array([case in contributing for case in design.cases], dtype=bool)
         replicate_support = np.any(design.replicate_weights, axis=0, where=contributors[:, None])
         evidence["primary_zero_weight_replicates"] = int((~replicate_support).sum())
+    elif design.method in {"cluster", "stratified_cluster"} and not design.reason:
+        # Every admitted analysis weight is positive. One indicator per case suffices
+        # to check whether the scorecard's primary denominator vanishes in each draw.
+        empty_draws = 0
+        if contributing != cases:
+            support = np.array([case in contributing for case in design.cases], dtype=float)
+            draws = _bootstrap_totals(design, support[:, None], np.arange(len(support)), replicates, bootstrap_seed)
+            empty_draws = int(np.count_nonzero(draws[:, 0] == 0))
+        evidence["primary_zero_weight_replicates"] = empty_draws
     return evidence, issues
 
 
@@ -367,13 +377,16 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
                       supported_precision: bool, reference_digest: str, calibration: Calibration | None,
                       estimate_groups: pl.DataFrame, primary_weighting: str,
                       precision_basis_digest: str | None = None,
-                      candidate_selection_digest: str | None = None) -> ComparisonRule:
+                      candidate_selection_digest: str | None = None,
+                      bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED) -> ComparisonRule:
     """Freeze the selected comparator and guardrails, or record the exact gaps.
 
     The reference pin binds the caller's scorer receipt, which includes its candidate
     digest. Freezing requires the caller's prospective precision decision and the
     digest of its supporting assessment. Split identities remain private.
     """
+    if type(bootstrap_seed) is not int or bootstrap_seed < 0:
+        raise ValueError("Bootstrap seed must be a nonnegative integer")
     settings_issues = _operating_point_issues(operating_point)
     reasons = list(settings_issues)
     if supported_precision is not True:
@@ -395,7 +408,7 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         reasons.append("calibration_weighting_mismatch")
 
     split, split_issues = _split_evidence(
-        scores, estimate_groups, calibration, operating_point, primary_weighting,
+        scores, estimate_groups, calibration, operating_point, primary_weighting, bootstrap_seed,
     )
     reasons.extend(split_issues)
     arm_scores, eligible = {}, []
@@ -429,7 +442,7 @@ def freeze_comparison(scores: PanelScores, *, operating_point: OperatingPoint | 
         "estimation_weight_source": _WEIGHT_SOURCE.get(primary_weighting),
         "gain_units": "percentage_points",
         "guardrail_units": {"accepted_error": "fraction", "referrals_per_100": "per_100"},
-        "interval": {"confidence": .95, "method": "paired_percentile_by_dependence_group_and_sampling_design",
+        "interval": {"confidence": .95, "seed": bootstrap_seed, "method": "paired_percentile_by_dependence_group_and_sampling_design",
                      "sampling_design": split.get("estimation_design_method"),
                      "bootstrap_draws": split.get("estimation_design_replicates")},
         "comparator_selection": "highest_eligible_end_to_end_display_hit_then_ascending_arm_id",

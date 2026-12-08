@@ -16,6 +16,7 @@ import polars as pl
 from .admission import authorize_read, metadata_digest, run_admitted_read
 from .candidates import CandidateManifest
 from .decision import (
+    DEFAULT_BOOTSTRAP_SEED,
     OperatingPoint,
     _operating_point_issues,
     apply_calibration,
@@ -391,7 +392,7 @@ def _comparison_inputs(admission, freeze, permit, depths):
     return settings
 
 
-def _operating_panel(cases, batch, references, settings, depths):
+def _operating_panel(cases, batch, references, settings, depths, bootstrap_seed):
     if settings is None:
         return None, _pending("missing_comparison_freeze")
     raw_target = settings.get("operating_point")
@@ -468,8 +469,16 @@ def _operating_panel(cases, batch, references, settings, depths):
         primary_weighting=weighting,
         precision_basis_digest=settings["precision_basis_digest"],
         candidate_selection_digest=settings.get("candidate_selection_digest"),
+        bootstrap_seed=bootstrap_seed,
     )
-    return scores if rule.status == "frozen" else None, rule.receipt
+    # These decisions withhold the comparator after validating the calibrated
+    # actions and their estimation split. Its point estimates remain meaningful.
+    point_only = {
+        "no_eligible_comparator",
+        "insufficient_primary_clusters",
+        "undefined_primary_replicate_denominator",
+    }
+    return scores if set(rule.pending_reasons) <= point_only else None, rule.receipt
 
 
 def _coverage_status(cells, policy, arms):
@@ -510,7 +519,7 @@ def _artifact(scores, policy, track, depths, *, full_count=None, comparison_stat
     return result
 
 
-def _interval_plan(admission, freeze, policies):
+def _interval_plan(admission, freeze, policies, mappings):
     plan = freeze.get("interval_plan")
     if "intervals.json" not in policies:
         if plan is not None:
@@ -527,6 +536,10 @@ def _interval_plan(admission, freeze, policies):
         or plan["replicates"] < 2
     ):
         raise ValueError("Missing or unsupported interval plan")
+    if plan["replicates"] != 10_000 and not any(
+        {"design_method", "replicate_weights"} <= set(mapping.values()) for mapping in mappings.values()
+    ):
+        raise ValueError("Cluster comparison requires 10,000 frozen draws")
     return plan
 
 
@@ -668,7 +681,8 @@ def _stage_scores(
         )
         operating_panel, rule = (None, _pending("filed_diagnostic"))
         if kind == "adjudicated":
-            operating_panel, rule = _operating_panel(rows, batch, references, comparison, depths)
+            seed = intervals["seed"] if intervals else DEFAULT_BOOTSTRAP_SEED
+            operating_panel, rule = _operating_panel(rows, batch, references, comparison, depths, seed)
         for name, policy in policies.items():
             if (name == "linked-filed.json") == (kind == "linked"):
                 selected = operating_panel if operating_panel is not None else scores
@@ -789,7 +803,7 @@ def run_development(
         comparison = _comparison_inputs(admission, freeze, permit, depths)
         mappings = _normalization(admission, freeze, permit)
         policies = _policies(admission, freeze, permit)
-        intervals = _interval_plan(admission, freeze, policies)
+        intervals = _interval_plan(admission, freeze, policies, mappings)
         procedure = {
             "scoring": "calibrated-development" if comparison else "fixed-depth",
             "thresholds": "calibration" if comparison else "diagnostic",
