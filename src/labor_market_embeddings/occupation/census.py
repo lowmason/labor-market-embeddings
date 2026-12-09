@@ -110,6 +110,8 @@ def aggregate_predictions(
     predictions: pl.DataFrame, mappings: pl.DataFrame, *, native_edition: str
 ) -> pl.DataFrame:
     """Sum detailed SOC probabilities within a disjoint observed Census category."""
+    if predictions["observation_id"].null_count():
+        raise ValueError("Predictions require nonnull observation_id values")
     if predictions.select("observation_id", "soc_code").is_duplicated().any():
         raise ValueError("Duplicate prediction key (observation_id, soc_code)")
     if not predictions["probability"].is_finite().fill_null(False).all():

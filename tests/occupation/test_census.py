@@ -212,6 +212,20 @@ def test_keeps_observation_with_no_code_or_edition(census_inputs):
     ]
 
 
+def test_requires_observation_ids_for_predictions_in_a_shared_category(census_inputs):
+    mappings = load_census(*census_inputs)
+    predictions = _predictions(["11-2032", "11-2033"], [0.4, 0.8]).with_columns(
+        pl.Series("observation_id", ["a", "b"])
+    )
+    assert aggregate_predictions(predictions, mappings, native_edition=_EDITION).rows() == [
+        ("a", _EDITION, "0060", 0.4),
+        ("b", _EDITION, "0060", 0.8),
+    ]
+    missing = predictions.with_columns(pl.lit(None, dtype=pl.String).alias("observation_id"))
+    with pytest.raises(ValueError, match="nonnull observation_id"):
+        aggregate_predictions(missing, mappings, native_edition=_EDITION)
+
+
 def test_aggregates_same_soc_independently_for_each_observation_and_edition(census_inputs):
     mappings = load_census(*census_inputs)
     alternative = mappings.filter(pl.col("native_code") == "0060").with_columns(

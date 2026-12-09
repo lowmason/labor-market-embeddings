@@ -438,7 +438,7 @@ def test_published_roles_require_verified_evidence(tmp_path, fault):
 
 @pytest.mark.parametrize(
     "fault",
-    [None, "exposed", "overlap", "unknown", "release", "partition", "unchecked"],
+    [None, "denied", "exposed", "overlap", "unknown", "release", "partition", "unchecked"],
 )
 def test_scoped_ancestor_and_consumer_admissions(tmp_path, fault):
     config = published_fixture(tmp_path)
@@ -472,6 +472,8 @@ def test_scoped_ancestor_and_consumer_admissions(tmp_path, fault):
                 split="a" * 64,
             )
             if name == "parent" and consumer == "retrieval":
+                if fault == "denied":
+                    decision["assignment"] = "denied"
                 if fault == "exposed":
                     decision["exposure"] = "exposed"
                 if fault == "overlap":

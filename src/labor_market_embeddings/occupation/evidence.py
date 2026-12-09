@@ -370,6 +370,7 @@ def inventory_evidence(producer_root: Path, config: dict) -> list[dict]:
             if not matched or not all(
                 r["admission_status"] == "verified"
                 and r["exposure_status"] == "unexposed"
+                and r["decision"].get("assignment") == "approved"
                 and r["overlap_audit_status"] == "checked"
                 and r["upstream_verification_status"] == "verified"
                 for r in matched
