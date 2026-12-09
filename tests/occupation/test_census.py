@@ -1,4 +1,6 @@
 import hashlib
+import json
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -269,3 +271,79 @@ def test_refuses_invalid_mapping_structure(census_inputs, source_id, old, new, m
     pin["sha256"] = hashlib.sha256(payload).hexdigest()
     with pytest.raises(ValueError, match=message):
         load_census(*census_inputs)
+
+
+def _committed_config():
+    root = Path(__file__).resolve().parents[2]
+    config = json.loads((root / "config/occupation_stage9.json").read_text())
+    return root, config
+
+
+def test_committed_census_pins_and_observation_access():
+    _, config = _committed_config()
+    census = config["census"]
+    sources = census["sources"]
+    assert {source_id: pin["sha256"] for source_id, pin in sources.items()} == {
+        "census_workbook": "fca2818d691c32777a4cd733a9ab77c8c5bd47adcacd7ac3aa149bebd45b5f7f",
+        "census_categories": "a5a2c9b7958db114920068ef21aed205d5793c7cef99f012183c191eb813c2f7",
+        "census_soc_crosswalk": "a2355a4d470dfae408571d2a7c650558004c4193e9a73118ba54c57a164a3267",
+    }
+    coverage = census["observation_coverage"]
+    assert coverage["status"] == "unavailable"
+    assert coverage["observation_count"] is None
+    assert coverage["weight"] is None
+    assert coverage["reason"]
+
+
+def test_staged_census_files_cover_all_published_categories_and_soc_targets():
+    root, config = _committed_config()
+    references = root / "artifacts/occupation/reference-inputs"
+    structure = config["catalog"]["sources"]["soc_structure"]
+    paths = [references / pin["path"] for pin in [structure, *config["census"]["sources"].values()]]
+    if not all(path.is_file() for path in paths):
+        pytest.skip("Pinned public SOC and Census occupation files have not been staged")
+    structure_bytes = paths[0].read_bytes()
+    assert hashlib.sha256(structure_bytes).hexdigest() == structure["sha256"]
+    nodes = pl.read_csv(structure_bytes, infer_schema=False).select(
+        pl.col("code").alias("soc_code"), "level", pl.lit(2018).alias("soc_vintage")
+    )
+    mappings = load_census(references, config["census"], nodes)
+    assert mappings.height == mappings["native_code"].n_unique() == 570
+    assert set(mappings.filter(pl.col("status") == "special")["native_code"]) == {"9830", "9920"}
+    edges = mappings.explode("candidate_soc_codes").drop_nulls("candidate_soc_codes")
+    targets = edges["candidate_soc_codes"]
+    assert edges.height == targets.n_unique() == 867
+    assert set(targets) == set(nodes.filter(pl.col("level") == "detailed")["soc_code"])
+    assert dict(edges.group_by("mapping_path").len().iter_rows()) == {
+        "detailed": 430, "broad": 273, "minor": 50, "remainder": 114,
+    }
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [([None, None], None), ([7.0, None], None), ([0.0, 0.0], 0.0)],
+    ids=["all-null", "partial-null", "zero"],
+)
+def test_summary_preserves_unavailable_total_weight(census_inputs, weights, expected):
+    observations = pl.DataFrame(
+        {
+            "observation_id": ["a", "b"],
+            "native_edition": [_EDITION] * 2,
+            "native_code": ["0060"] * 2,
+            "weight": pl.Series(weights, dtype=pl.Float64),
+        }
+    )
+    assert summarize_mapping_weight(observations, load_census(*census_inputs)).rows() == [
+        (_EDITION, "0060", "ambiguous", 2, expected)
+    ]
+
+
+@pytest.mark.parametrize(
+    "unavailable",
+    [None, float("nan"), float("inf"), float("-inf")],
+    ids=["null", "nan", "positive-inf", "negative-inf"],
+)
+def test_aggregation_rejects_unavailable_probability(census_inputs, unavailable):
+    predictions = _predictions(["11-2032", "11-2033"], [0.1, unavailable])
+    with pytest.raises(ValueError, match="probabilities must be nonnull and finite"):
+        aggregate_predictions(predictions, load_census(*census_inputs), native_edition=_EDITION)

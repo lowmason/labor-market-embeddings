@@ -81,7 +81,7 @@ def load_census(reference_root: Path, config: dict, nodes: pl.DataFrame) -> pl.D
 
 
 def summarize_mapping_weight(observations: pl.DataFrame, mappings: pl.DataFrame) -> pl.DataFrame:
-    """Count observations and sum weights by the recorded edition, code, and mapping status."""
+    """Summarize each observed group, leaving its total weight null if any weight is missing."""
     identifiers = observations["observation_id"]
     if identifiers.null_count() or identifiers.n_unique() != observations.height:
         raise ValueError("Census observation rows require unique nonnull observation_id values")
@@ -91,13 +91,17 @@ def summarize_mapping_weight(observations: pl.DataFrame, mappings: pl.DataFrame)
         for key in _CATEGORY_KEYS
         if observations.schema[key] == pl.Null
     )
+    weight = pl.col("weight")
     return (
         observations.join(
             mappings.select(*_CATEGORY_KEYS, "status"), on=_CATEGORY_KEYS, how="left", validate="m:1"
         )
         .with_columns(pl.col("status").fill_null("unresolved"))
         .group_by(*_CATEGORY_KEYS, "status")
-        .agg(pl.len().alias("observation_count"), pl.col("weight").sum())
+        .agg(
+            pl.len().alias("observation_count"),
+            pl.when(weight.null_count() == 0).then(weight.sum()).alias("weight"),
+        )
         .sort(*_CATEGORY_KEYS, "status")
     )
 
@@ -108,6 +112,8 @@ def aggregate_predictions(
     """Sum detailed SOC probabilities within a disjoint observed Census category."""
     if predictions.select("observation_id", "soc_code").is_duplicated().any():
         raise ValueError("Duplicate prediction key (observation_id, soc_code)")
+    if not predictions["probability"].is_finite().fill_null(False).all():
+        raise ValueError("Prediction probabilities must be nonnull and finite")
     owners = (
         mappings.filter(pl.col("native_edition") == native_edition)
         .select(*_CATEGORY_KEYS, pl.col("candidate_soc_codes").alias("soc_code"))
