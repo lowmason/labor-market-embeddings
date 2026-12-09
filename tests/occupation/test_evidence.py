@@ -20,8 +20,55 @@ def rows_for(rows, source):
     return {row["role"]: row for row in rows if row["source_id"] == source}
 
 
-def test_consumer_roles_are_scoped(tmp_path):
+def save_decision(tmp_path, name, document):
+    path = Path("specs/receipts") / name
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(document).encode()
+    (tmp_path / path).write_bytes(data)
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(tmp_path), *args], text=True
+        ).strip()
+
+    git("init", "-q")
+    git("add", str(path))
+    git(
+        "-c",
+        "user.email=a@example.org",
+        "-c",
+        "user.name=A",
+        "commit",
+        "-qm",
+        "decision",
+    )
+    return {
+        "path": str(path),
+        "commit": git("rev-parse", "HEAD"),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def published_fixture(tmp_path):
     config = production()
+    raw = json.dumps({"table.parquet": {"sha256": "a" * 64}}).encode()
+    (tmp_path / "outputs.json").write_bytes(raw)
+    proof = save_decision(tmp_path, "public.md", {"document": "public decision"})
+    config["authorities"] = {k: proof.copy() for k in config["authorities"]}
+    for source in config["sources"].values():
+        if source["manifest"]:
+            source.update(
+                manifest={
+                    "path": "outputs.json",
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                },
+                members={"table.parquet": "a" * 64},
+            )
+    return config
+
+
+def test_consumer_roles_are_scoped(tmp_path):
+    config = published_fixture(tmp_path)
     rows = inventory(tmp_path, config)
     assert rows_for(rows, "oflc_titles")["training"]["effective_start"] == "2024-10-01"
     assert (
@@ -55,7 +102,7 @@ def test_consumer_roles_are_scoped(tmp_path):
 
 
 def test_transitive_oews_exclusion(tmp_path):
-    config = production()
+    config = published_fixture(tmp_path)
     for source, parent in [("renamed", "oews_naics3"), ("features", "renamed")]:
         config["sources"][source] = {
             **config["sources"]["job_duties"],
@@ -105,6 +152,11 @@ def test_transitive_oews_exclusion(tmp_path):
         "dev_partition",
         "dev_release",
         "dev_pin",
+        "unknown_dev",
+        "incomplete_dev",
+        "wrong_dev_release",
+        "unknown_survey",
+        "wrong_dev_partition",
         "pending_partition",
         "judge_sha256",
         "consumer_commit",
@@ -117,7 +169,11 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
     s = config["sources"]["oews_naics3"]
     config["sources"] = {"oews_naics3": s}
     s.update(
-        authorities=[], upstream_ids=[], lineage_complete=True, roles=["sealed_judge"]
+        authorities=[],
+        upstream_partitions=[],
+        upstream_ids=[],
+        lineage_complete=True,
+        roles=["sealed_judge"],
     )
     s["partitions"] = {"sealed_judge": "blind"}
     pin = "a" * 64
@@ -159,34 +215,6 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         },
     )
 
-    def save_decision(name, document):
-        path = Path("specs/receipts") / name
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        data = json.dumps(document).encode()
-        (tmp_path / path).write_bytes(data)
-
-        def git(*args):
-            return subprocess.check_output(
-                ["git", "-C", str(tmp_path), *args], text=True
-            ).strip()
-
-        git("init", "-q")
-        git("add", str(path))
-        git(
-            "-c",
-            "user.email=a@example.org",
-            "-c",
-            "user.name=A",
-            "commit",
-            "-qm",
-            "decision",
-        )
-        return {
-            "path": str(path),
-            "commit": git("rev-parse", "HEAD"),
-            "sha256": hashlib.sha256(data).hexdigest(),
-        }
-
     dev = receipt["independent_development"]
     if missing == "alias_development":
         config["sources"]["alias"] = dict(
@@ -199,7 +227,56 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         dev["release"] = "unassigned"
     dev["consumer"] = s["consumer"]
     dev["role"] = "development"
-    dev["receipt"] = save_decision("development.json", dev)
+    dev.update(
+        exposure="unexposed",
+        overlap={"checked": True, "cases": []},
+        consumer_commit="1" * 40,
+        split=pin,
+    )
+    dev["receipt"] = save_decision(tmp_path, "development.json", dev)
+    survey_receipt = dict(
+        source_id="survey",
+        consumer=s["consumer"],
+        release="s1",
+        partition="survey-part",
+        role="development",
+        assignment="approved",
+        exposure="unexposed",
+        overlap={"checked": True, "cases": []},
+        consumer_commit="1" * 40,
+        split=pin,
+    )
+    survey_pin = save_decision(tmp_path, "survey.json", survey_receipt)
+    config["sources"]["survey"] = {
+        **s,
+        "policy": "unassigned",
+        "release": "s1",
+        "roles": ["development"],
+        "partitions": {"development": "survey-part"},
+        "admissions": {"development": survey_pin},
+    }
+    config["sources"]["independent"] = {
+        **s,
+        "policy": "unassigned",
+        "release": "v2",
+        "roles": ["development"],
+        "partitions": {"development": "dev"},
+        "upstream_ids": ["survey"],
+        "upstream_partitions": [
+            {"source_id": "survey", "release": "s1", "partition": "survey-part"}
+        ],
+        "admissions": {"development": dev["receipt"]},
+    }
+    if missing == "unknown_dev":
+        del config["sources"]["independent"]
+    if missing == "unknown_survey":
+        del config["sources"]["survey"]
+    if missing == "incomplete_dev":
+        config["sources"]["survey"]["lineage_complete"] = False
+    if missing == "wrong_dev_release":
+        config["sources"]["independent"]["release"] = "older"
+    if missing == "wrong_dev_partition":
+        config["sources"]["independent"]["partitions"] = {"development": "other"}
     if missing == "dev_pin":
         del dev["receipt"]
     if missing in {
@@ -228,17 +305,30 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         s["partitions"]["sealed_judge"] = receipt["partition"] = "pending:sealed_judge"
     elif missing and missing not in {
         "receipt_hash",
+        "unknown_dev",
+        "incomplete_dev",
+        "wrong_dev_release",
+        "unknown_survey",
+        "wrong_dev_partition",
         "alias_development",
         "dev_partition",
         "dev_release",
         "dev_pin",
     }:
         del receipt[missing]
-    s["admissions"] = {"sealed_judge": save_decision("admission.json", receipt)}
+    s["admissions"] = {
+        "sealed_judge": save_decision(tmp_path, "admission.json", receipt)
+    }
     if missing == "receipt_hash":
         s["admissions"]["sealed_judge"]["sha256"] = "1" * 64
     row = inventory(tmp_path, config)[0]
     assert (row["disposition"] == "eligible") == (missing is None)
+    if missing == "lineage":
+        assert "incomplete_lineage" in row["blockers"]
+    if missing == "scope" or missing == "pending_partition":
+        assert row["admission_status"] == "scope_mismatch"
+    if missing == "dev_partition" or missing == "dev_release":
+        assert row["independent_development_status"] == "unresolved"
     if missing == "member":
         assert row["manifest_status"] == "member_mismatch"
     if missing == "exposed":
@@ -263,7 +353,7 @@ def test_rejects_non_manifest_reads(tmp_path, path):
 
 
 def test_public_catalog_and_independent_development_scopes(tmp_path):
-    rows = inventory(tmp_path, production())
+    rows = inventory(tmp_path, published_fixture(tmp_path))
     public = {
         r["consumer"]
         for r in rows
@@ -279,3 +369,105 @@ def test_public_catalog_and_independent_development_scopes(tmp_path):
         development["disposition"] == "unresolved"
         and development["partition"] == "pending:development"
     )
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing_manifest", "bad_manifest", "missing_authority", "bad_authority"]
+)
+def test_published_roles_require_verified_evidence(tmp_path, fault):
+    config = published_fixture(tmp_path)
+    if fault == "missing_manifest":
+        (tmp_path / "outputs.json").unlink()
+    elif fault == "bad_manifest":
+        (tmp_path / "outputs.json").write_text("{}")
+    elif fault == "missing_authority":
+        for a in config["authorities"].values():
+            a["commit"] = "1" * 40
+    else:
+        for a in config["authorities"].values():
+            a["sha256"] = "0" * 64
+    rows = inventory(tmp_path, config)
+    for source, role in [
+        ("soc_catalog", "reference"),
+        ("oews_naics4", "diagnostic"),
+        ("cps_flows", "descriptive"),
+    ]:
+        row = rows_for(rows, source)[role]
+        assert row["disposition"] == "unresolved" and row["blockers"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "exposed", "overlap", "unknown", "release", "partition", "unchecked"],
+)
+def test_scoped_ancestor_and_consumer_admissions(tmp_path, fault):
+    config = published_fixture(tmp_path)
+    base = config["sources"]["soc_catalog"]
+    sources = config["sources"] = {}
+    for name in ["parent", "child"]:
+        s = sources[name] = {
+            **base,
+            "policy": "unassigned",
+            "lineage_complete": True,
+            "upstream_ids": [],
+            "upstream_partitions": [],
+            "release": "v1",
+            "roles": ["development"],
+            "consumers": ["relatedness", "retrieval"],
+            "partitions": {},
+            "admissions": {},
+        }
+        for consumer in s["consumers"]:
+            partition = consumer + "-dev"
+            decision = dict(
+                consumer=consumer,
+                source_id=name,
+                release="v1",
+                partition=partition,
+                role="development",
+                assignment="approved",
+                consumer_commit="1" * 40,
+                exposure="unexposed",
+                overlap={"checked": True, "cases": []},
+                split="a" * 64,
+            )
+            if name == "parent" and consumer == "retrieval":
+                if fault == "exposed":
+                    decision["exposure"] = "exposed"
+                if fault == "overlap":
+                    decision["overlap"]["cases"] = ["template:x"]
+                if fault == "unchecked":
+                    del decision["overlap"]
+            s["partitions"][consumer] = {"development": partition}
+            s["admissions"][consumer] = {
+                "development": save_decision(
+                    tmp_path, name + consumer + ".json", decision
+                )
+            }
+    child = sources["child"]
+    child["upstream_ids"] = ["parent"]
+    child["upstream_partitions"] = [
+        dict(
+            source_id="parent",
+            consumer=c,
+            release="v0" if c == "retrieval" and fault == "release" else "v1",
+            partition="wrong"
+            if c == "retrieval" and fault == "partition"
+            else c + "-dev",
+        )
+        for c in child["consumers"]
+    ]
+    if fault == "unknown":
+        del sources["parent"]["admissions"]["retrieval"]
+    rows = {
+        r["consumer"]: r
+        for r in inventory(tmp_path, config)
+        if r["source_id"] == "child"
+    }
+    assert rows["relatedness"]["disposition"] == "eligible"
+    child = rows["retrieval"]
+    assert (child["disposition"] == "eligible") == (fault is None)
+    if fault == "overlap":
+        assert "template:x" in child["known_overlap"]
+    if fault == "exposed":
+        assert child["exposure_status"] == "exposed"
