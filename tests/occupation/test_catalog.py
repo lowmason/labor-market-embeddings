@@ -258,3 +258,15 @@ def test_catalog_rejects_unpinned_reference_bytes(catalog_case):
     path.write_bytes(path.read_bytes() + b"changed")
     with pytest.raises(ValueError, match="SHA-256 mismatch.*definitions.xlsx"):
         load_catalog(producer_root, reference_root, config)
+
+
+@pytest.mark.parametrize("name", ["soc_nodes.parquet", "soc_edges.parquet"])
+def test_catalog_rejects_wrong_member_digest_with_valid_size(catalog_case, name):
+    producer_root, reference_root, config, _, _ = catalog_case
+    manifest = producer_root / "outputs.json"
+    members = json.loads(manifest.read_bytes())
+    members[name]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(members))
+    config["producer_manifest"]["sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match=rf"SHA-256 mismatch.*{name}"):
+        load_catalog(producer_root, reference_root, config)
