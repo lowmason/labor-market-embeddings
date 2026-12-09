@@ -1,0 +1,70 @@
+{
+  "catalog": {
+    "producer_manifest": {
+      "source_id": "stage4_soc",
+      "path": "data/derived/codes/stage4_v11_20261013_r2/outputs.json",
+      "sha256": "15b958467f22a06efcfa4fbd968e1e4c9a37ab490a3ec1d670709ca6fcfe9c3a",
+      "release": "stage4_v11_20261013_r2",
+      "taxonomy_edition": "SOC 2018",
+      "locator": "https://github.com/lowmason/embedding-data/blob/997cd2e/specs/findings/stage-38-oews-soc-staffing.md#candidate-taxonomy-reference",
+      "eligible_population": "All published SOC 2018 groups and detailed occupations",
+      "release_date": "2026-10-13",
+      "effective_start": null,
+      "effective_end": null,
+      "date_precision": "day",
+      "date_reason": "Release date is the run label date. The producer catalog has no program-specific effective interval.",
+      "source_authority": "embedding-data Stage 4",
+      "lineage_ids": ["bls_soc_2018"]
+    },
+    "sources": {
+      "soc_structure": {
+        "path": "soc_2018.csv",
+        "sha256": "61b156bef08783f1bae6d9adaa3f2ad0fa7a3742c6685262ff34c5b2c85a9b39",
+        "release": "SOC 2018 structure (classification-codes normalized snapshot)",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_structure_2018.xlsx",
+        "acquisition_uri": "classification-codes/data/soc_2018.csv",
+        "eligible_population": "All published SOC 2018 groups and detailed occupations",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot does not document its release day. SOC adoption dates vary by program.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": ["bls_soc_2018"]
+      },
+      "soc_definitions": {
+        "path": "soc_2018_definitions.xlsx",
+        "sha256": "7964149d42616b83b5712c8de01fac437dbc88c7372f5713881595ace4760a68",
+        "release": "SOC 2018 definitions",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_2018_definitions.xlsx",
+        "acquisition_uri": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/soc_2018_definitions.xlsx",
+        "eligible_population": "Detailed SOC 2018 occupations",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The workbook does not document a release date or a program-specific effective interval.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": ["bls_soc_2018"]
+      },
+      "soc_direct_match_titles": {
+        "path": "soc_2018_direct_match_title_file.xlsx",
+        "sha256": "3c31ae833aeb960dbe366c358fe57cf9b05cd5ca693dc89d5ba709ec4f42606d",
+        "release": "SOC 2018 Direct Match Title file (April 15, 2020)",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_2018_direct_match_title_file.xlsx",
+        "acquisition_uri": "https://huggingface.co/spaces/butterswords/nlc-explorer/resolve/03287bcd0a8ccedf996aa5c475b66c9eec84ba07/Assets/Professions/soc_2018_direct_match_title_file.xlsx",
+        "eligible_population": "Detailed SOC 2018 occupations represented in the title workbook",
+        "release_date": "2020-04-15",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "BLS dates the title file on its SOC 2018 landing page. It gives no program-specific effective interval.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": ["bls_soc_2018"]
+      }
+    }
+  }
+}
