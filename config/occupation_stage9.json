@@ -165,5 +165,80 @@
         "license_evidence": "The O*NET Resource Center site license applies to its publisher crosswalk listing and directly hosted CSV."
       }
     }
+  },
+  "census": {
+    "sources": {
+      "census_workbook": {
+        "path": "2018-occupation-code-list-and-crosswalk.xlsx",
+        "sha256": "fca2818d691c32777a4cd733a9ab77c8c5bd47adcacd7ac3aa149bebd45b5f7f",
+        "release": "2018 Census Occupation Code List with Crosswalk",
+        "eligible_population": "Published categories of the 2018 Census Occupation Code List",
+        "lineage_ids": [
+          "census_occ_2018"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": "2019-09-26",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "The workbook overview and summary give the publication date. Program-specific effective intervals must be confirmed separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "workbook_modified_date": "2025-11-20",
+        "workbook_modified_date_precision": "day",
+        "workbook_modified_date_evidence": "The workbook core properties and Census download directory identify the revision date of the pinned workbook.",
+        "acquisition_uri": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx"
+      },
+      "census_categories": {
+        "path": "census_occ_2018.csv",
+        "sha256": "a5a2c9b7958db114920068ef21aed205d5793c7cef99f012183c191eb813c2f7",
+        "release": "2018 Census Occupation Code List (classification-codes normalized snapshot)",
+        "acquisition_uri": "classification-codes/data/census_occ_2018.csv",
+        "eligible_population": "All 570 published Census OCC 2018 categories, including special categories",
+        "lineage_ids": [
+          "census_workbook"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot gives no release date or program-specific effective interval. The upstream workbook records its publication date separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "normalization_receipt": "classification-codes/MANIFEST.md"
+      },
+      "census_soc_crosswalk": {
+        "path": "census_occ_2018_to_soc_2018.csv",
+        "sha256": "a2355a4d470dfae408571d2a7c650558004c4193e9a73118ba54c57a164a3267",
+        "release": "2018 Census occupation to SOC 2018 candidate expansion (classification-codes normalized snapshot)",
+        "acquisition_uri": "classification-codes/data/census_occ_2018_to_soc_2018.csv",
+        "target_taxonomy_edition": "SOC 2018",
+        "eligible_population": "Detailed SOC 2018 occupations assigned to published Census OCC 2018 categories",
+        "lineage_ids": [
+          "census_workbook",
+          "census_categories",
+          "bls_soc_2018"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot gives no release date or program-specific effective interval. The upstream workbook records its publication date separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "normalization_receipt": "classification-codes/MANIFEST.md"
+      }
+    },
+    "observation_coverage": {
+      "status": "unavailable",
+      "observation_count": null,
+      "weight": null,
+      "reason": "Stage 9 has no assigned observation access. Confirm the survey coding edition and any category collapses in Stage 12."
+    }
   }
 }
