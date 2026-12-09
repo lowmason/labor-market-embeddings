@@ -511,3 +511,20 @@ def test_scoped_ancestor_and_consumer_admissions(tmp_path, fault):
         assert "template:x" in child["known_overlap"]
     if fault == "exposed":
         assert child["exposure_status"] == "exposed"
+
+
+def test_related_occupations_named_release(tmp_path):
+    row = rows_for(inventory(tmp_path, production()), "onet_related")["reference"]
+    assert (row["release"], row["release_date"]) == ("26.3", "2022-05")
+    assert row["locator"].endswith("/26.3/text/related_occupations.html")
+    assert row["disposition"] == "reference_only"
+    assert row.get("archive_sha256") is None
+    assert (
+        row["study_payload_sha256"] is None
+        and row["study_payload_assignment"] == "unassigned"
+    )
+    assert "shared_source:onet_program" in row["known_overlap"]
+    assert (
+        row["reference_member"]["sha256"]
+        == "5c64770f6c23b2f7fd6c779f042e2633a1bfabab741a8d7d974f346aafbceb43"
+    )

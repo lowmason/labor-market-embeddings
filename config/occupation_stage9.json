@@ -415,14 +415,17 @@
       "onet_related": {
         "consumer": "relatedness",
         "policy": "reference_only",
-        "eligible_population": "O*NET-SOC Related Occupations",
-        "role_basis": "Shared O*NET source reference.",
-        "release": "25.1",
+        "eligible_population": "923 O*NET-SOC data-level occupations in the 26.3 Related Occupations release",
+        "role_basis": "Shared O*NET program reference. The named file first appeared in 26.3. Its work-content, knowledge and title inputs share a source family with the 25.1 profiles.",
+        "release": "26.3",
         "upstream_ids": [
-          "onet_archive"
+          "onet_program"
         ],
         "derived_fields": [
-          "related_occupation"
+          "O*NET-SOC Code",
+          "Related O*NET-SOC Code",
+          "Relatedness Tier",
+          "Index"
         ],
         "authorities": [],
         "roles": [
@@ -440,27 +443,37 @@
           "reference": "published"
         },
         "taxonomy_edition": "O*NET-SOC 2019",
-        "release_date": "2020-11",
+        "release_date": "2022-05",
         "effective_start": null,
         "effective_end": null,
         "date_precision": "month",
-        "date_reason": "The archive Read Me and release notice identify the release month. They give no program-specific effective interval. Dates printed in the content tables are retained as supplied.",
+        "date_reason": "Publisher release month. No program-specific effective interval is documented.",
         "source_authority": "U.S. Department of Labor Employment and Training Administration, O*NET database",
         "lineage_complete": false,
         "known_overlap": [
-          "shared_source:onet_archive_25.1"
+          "shared_source:onet_program"
         ],
-        "locator": "https://www.onetcenter.org/dl_files/database/db_25_1_text.zip",
-        "archive_sha256": "24c0097bc8eab49acc5e70863f65e81d36a582cfc40369a2587489912cc8c922",
+        "locator": "https://www.onetcenter.org/dictionary/26.3/text/related_occupations.html",
         "manifest": null,
         "members": {},
         "upstream_partitions": [
           {
-            "source_id": "onet_archive",
-            "release": "25.1",
+            "source_id": "onet_program",
+            "release": "26.3",
             "partition": null
           }
-        ]
+        ],
+        "release_history_locator": "https://www.onetcenter.org/dictionary/26.3/text/appendix_updates.html",
+        "study_payload_assignment": "unassigned",
+        "study_payload_sha256": null,
+        "release_archive_locator": "https://www.onetcenter.org/db_releases.html",
+        "reference_member": {
+          "name": "Related Occupations.txt",
+          "locator": "https://www.onetcenter.org/dl_files/database/db_26_3_text/Related%20Occupations.txt",
+          "sha256": "5c64770f6c23b2f7fd6c779f042e2633a1bfabab741a8d7d974f346aafbceb43",
+          "size_bytes": 716310,
+          "data_rows": 18460
+        }
       },
       "work_content": {
         "consumer": "relatedness",
