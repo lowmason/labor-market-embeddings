@@ -6,10 +6,10 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from test_catalog import catalog_case
-from test_census import _CATEGORY_HEADER, _CROSSWALK_HEADER, _pin
-from test_evidence import published_fixture
-from test_onet import release
+from .test_catalog import catalog_case
+from .test_census import _CATEGORY_HEADER, _CROSSWALK_HEADER, _pin
+from .test_evidence import published_fixture
+from .test_onet import release
 
 
 @pytest.fixture
