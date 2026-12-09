@@ -79,3 +79,14 @@ Differences from the design:
 - Deviation (Task 5): The runner reuses the Stage 4 byte journal and supports assigned-only reference and learned-arm execution. Approved runtime stays in the private journal. A wholly unscorable calibration arm refers every case without aborting other arms. Source: plan, Task 5.
 - Deviation (Task 6): The Stage 4 and Stage 5 public paths replayed using cached model snapshots and authenticated workbooks. Operational fit and scoring had zero admitted operations, so the findings record the exact evidence still required. Both Plan 18 items remain open. → item: 19-industry-naics-shortlist-comparison. Source: plan, Task 6.
 - Deferred: 5 items. Source: specs/deferred_items.md, § 19-industry-naics-shortlist-comparison.
+
+## 20-industry-shared-employer-judge-qualification — 2026-12-08
+Plan: specs/plans/completed/20-industry-shared-employer-judge-qualification.md · Spec: specs/completed/industry-shared-employer-judge-qualification.md (retired) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 6
+
+Differences from the design:
+- Ruling: Task 3 rejects additional null moves that change the multi-industry marginal m by code. Spec §2: “Use the development-qualified common count basis to estimate expected co-occurrence under an employer portfolio degree-conditioned null that preserves industry marginals.” The plan's collision-only proposal does not by itself implement this invariant. This can reduce switch acceptance or reachable state space. An operational result must demonstrate the existing mixing and budget screens or remain pending.
+- Deviation (Task 3): Same-mask proposals also reject swaps across different same-year multi-industry eligibility. This preserves the multi-industry marginal, reduces reachable states and can lower acceptance. The operational checks and feasibility requirement remain in force. Source: plan, Task 3.
+- Deviation (Task 5): Documentary replay and authored admission flows completed. Three producer request drafts are ready for private routing. No authority was available for dispatch or operational scoring. The independent live enrollment and reducer require the approved release scope. → item: 20-industry-shared-employer-judge-qualification. Source: plan, Task 5.
+- Deviation (Task 6): The findings and handoff carry a pending qualification because no authorized measurements, freeze or practical margin were available. The planned exit permits this disposition. → item: 20-industry-shared-employer-judge-qualification. Source: plan, Task 6.
+- Final review correction: The reduced precision design shares the full-sample confirmation point and frozen support. Only the reduced bootstrap draws use the separate seed stage. Source: Stage 6 findings.
+- Deferred: 3 items. Source: specs/deferred_items.md, § 20-industry-shared-employer-judge-qualification.

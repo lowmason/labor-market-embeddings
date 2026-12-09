@@ -146,7 +146,7 @@ The synthesis puts source qualification first. The order below follows that prio
 > Stage 5: COMPLETE (2026-12-08) — implemented by plan 19 (specs/plans/completed/19-industry-naics-shortlist-comparison.md). The [Stage 5 findings](findings/labor-market-embeddings-stage-5-findings.md) withhold advancement pending admitted evidence.
 > Next: resume the roadmap.
 
-- [ ] Stage 6: Qualify the shared-employer judge and its references
+- [x] Stage 6: Qualify the shared-employer judge and its references
   - **Objective** Determine whether observed employer portfolios can discriminate among detailed industry peer rankings.
   - **Spec** §§1, 4, V1, V3.
   - **Gap closed** §4 judge and reference decision.
@@ -154,6 +154,9 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A coverage and support finding, reference comparison and a decision on gain, eligible peers, split, uncertainty and practical margin.
   - **Exit** Reconcile counts on one employer or employer-year basis. Report singleton and diversified-employer influence, mirror-pair exposure and independent-employer replication where supported. Compare the historical tie-aware nDCG@10 references and gain with proposed popularity, tree/text and support-sensitive alternatives under approved roles. Record whether the available records support a successor comparison.
   - **ROUTING** brainstorming
+
+> Stage 6: COMPLETE (2026-12-08) — implemented by plan 20 (specs/plans/completed/20-industry-shared-employer-judge-qualification.md). Its Handoff section names what Stage 7 consumes. The [Stage 6 findings](findings/labor-market-embeddings-stage-6-findings.md) record qualification as pending.
+> Next: resume the roadmap.
 
 - [ ] Stage 7: Compare learned and simple peer rankings
   - **Objective** Test whether independent behavioral inputs improve recovery of the named shared-employer relation.
