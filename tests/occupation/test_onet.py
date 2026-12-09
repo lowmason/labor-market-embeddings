@@ -284,3 +284,53 @@ def test_rejects_duplicate_native_profile_keys(release):
     metadata["sha256"] = digest(path)
     with pytest.raises(ValueError, match="duplicate native profile keys"):
         load_onet(*release)
+
+
+@pytest.mark.parametrize(
+    "native_key",
+    [
+        pytest.param("", id="null"),
+        pytest.param('""', id="empty"),
+        pytest.param('"  "', id="whitespace"),
+    ],
+)
+def test_rejects_blank_publisher_native_key(release, native_key):
+    root, config, _ = release
+    metadata = config["sources"]["onet_soc_crosswalk"]
+    path = root / metadata["path"]
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(f"{native_key},Unidentified child,{TARGET},Chief\n")
+    metadata["sha256"] = digest(path)
+    with pytest.raises(ValueError, match=r"blank native code at source row 5\b"):
+        load_onet(*release)
+
+
+def test_preserves_occupation_description(release):
+    _, content, _ = load_onet(*release)
+    occupation = content.filter(
+        (pl.col("field") == "occupation_data") & (pl.col("native_code") == "13-1011.01")
+    ).row(0, named=True)
+    assert (occupation["title"], occupation["text"], occupation["source_row"]) == (
+        "Non-prefix child",
+        "Works.",
+        3,
+    )
+
+
+def test_preserves_task_link_date_and_domain_source(release):
+    _, content, _ = load_onet(*release)
+    link = content.filter(pl.col("field") == "tasks_to_dwas").row(0, named=True)
+    assert (link["date"], link["domain_source"]) == ("11/2020", "Analyst")
+
+
+def test_preserves_profile_date_and_native_flags(release):
+    _, _, profiles = load_onet(*release)
+    records = profiles.filter(
+        (pl.col("field") == "skills") & (pl.col("native_code") == "13-1011.01")
+    ).sort("scale_id")
+    assert records.select(
+        "scale_id", "date", "recommend_suppress", "not_relevant"
+    ).rows() == [
+        ("IM", "11/2020", "N", "n/a"),
+        ("LV", "11/2020", "Y", "Y"),
+    ]

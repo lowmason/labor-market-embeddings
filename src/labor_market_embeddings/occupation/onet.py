@@ -126,6 +126,12 @@ def _published_mapping(payload: bytes, nodes: pl.DataFrame) -> pl.DataFrame:
         )
         .with_row_index("crosswalk_source_row", offset=2)
     )
+    blank_keys = crosswalk.filter(
+        pl.col("native_code").str.strip_chars().fill_null("") == ""
+    )
+    if not blank_keys.is_empty():
+        row = blank_keys["crosswalk_source_row"][0]
+        raise ValueError(f"O*NET crosswalk has blank native code at source row {row}")
     assignments = crosswalk.unique(
         ["native_code", "soc_code"], keep="first", maintain_order=True
     )
