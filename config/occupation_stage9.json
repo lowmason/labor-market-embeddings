@@ -116,5 +116,54 @@
         ]
       }
     }
+  },
+  "onet": {
+    "sources": {
+      "onet_archive": {
+        "path": "db_25_1_text.zip",
+        "sha256": "24c0097bc8eab49acc5e70863f65e81d36a582cfc40369a2587489912cc8c922",
+        "release": "25.1",
+        "taxonomy_edition": "O*NET-SOC 2019",
+        "locator": "https://www.onetcenter.org/dl_files/database/db_25_1_text.zip",
+        "dictionary_locator": "https://www.onetcenter.org/dictionary/25.1/text/",
+        "release_date_locator": "https://www.onetcenter.org/db_releases.html",
+        "eligible_population": "O*NET-SOC 2019 occupations in release 25.1, with numeric data for the occupations covered by each content table",
+        "release_date": "2020-11",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "month",
+        "date_reason": "The archive Read Me and release notice identify the release month. They give no program-specific effective interval. Dates printed in the content tables are retained as supplied.",
+        "source_authority": "U.S. Department of Labor Employment and Training Administration, O*NET database",
+        "lineage_ids": [
+          "onet_soc_2019"
+        ],
+        "license": "CC BY 4.0",
+        "license_locator": "https://www.onetcenter.org/license_db.html",
+        "license_evidence": "The Read Me bundled with release 25.1 names Creative Commons Attribution 4.0 International."
+      },
+      "onet_soc_crosswalk": {
+        "path": "2019_to_SOC_Crosswalk.csv",
+        "sha256": "506fff0a3ca0d26137b9389322413022a4348bead559c4dd24edeb2cea86aa89",
+        "release": "O*NET-SOC 2019 to SOC 2018 publisher crosswalk",
+        "taxonomy_edition": "O*NET-SOC 2019",
+        "target_taxonomy_edition": "SOC 2018",
+        "locator": "https://www.onetcenter.org/taxonomy/2019/soc.html",
+        "acquisition_uri": "https://www.onetcenter.org/taxonomy/2019/soc/2019_to_SOC_Crosswalk.csv?fmt=csv",
+        "eligible_population": "Occupations in the published O*NET-SOC 2019 to SOC 2018 crosswalk",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The publisher's crosswalk listing and CSV give no release or effective dates. The archive release date applies to the O*NET database.",
+        "source_authority": "National Center for O*NET Development, O*NET Resource Center sponsored by U.S. Department of Labor Employment and Training Administration",
+        "lineage_ids": [
+          "onet_soc_2019",
+          "bls_soc_2018"
+        ],
+        "license": "CC BY 4.0",
+        "license_locator": "https://www.onetcenter.org/license.html",
+        "license_evidence": "The O*NET Resource Center site license applies to its publisher crosswalk listing and directly hosted CSV."
+      }
+    }
   }
 }
