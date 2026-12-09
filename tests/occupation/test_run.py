@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 from .test_catalog import catalog_case
 from .test_census import _CATEGORY_HEADER, _CROSSWALK_HEADER, _pin
-from .test_evidence import published_fixture
+from .test_evidence import published_fixture, save_decision
 from .test_onet import release
 
 
@@ -45,12 +45,41 @@ def bundle_inputs(tmp_path, catalog_case, release):
     return cfg, producer, refs
 
 
+def add_unfinished_judge_freeze(config_path, producer):
+    config = json.loads(config_path.read_bytes())
+    sources = config["evidence"]["sources"]
+    source = sources["oews_naics3"]
+    primary = dict(upstream_ids=[], upstream_partitions=[], lineage_complete=True,
+                   known_overlap=[], authorities=[])
+    common = dict(consumer=source["consumer"], assignment="approved",
+                  consumer_commit="1" * 40, exposure="unexposed",
+                  overlap={"checked": True, "cases": []}, split="a" * 64)
+    development = dict(**common, source_id="independent", release="v2",
+                       partition="dev", role="development", lineage_ids=[])
+    development["receipt"] = save_decision(producer, "development.json", development)
+    sources["independent"] = {
+        **source, **primary, "release": "v2", "policy": "unassigned",
+        "roles": ["development"], "partitions": {"development": "dev"},
+        "admissions": {"development": development["receipt"]},
+    }
+    judge = dict(**common, source_id="oews_naics3", release=source["release"],
+                 partition="blind", role="sealed_judge", signed_by="owner",
+                 judge_sha256="a" * 64, independent_development=development,
+                 freeze={key: "a" * 64 for key in (
+                     "candidate", "reference", "support_rules", "practical_margins"
+                 )})
+    source.update(**primary, roles=["sealed_judge"], partitions={"sealed_judge": "blind"},
+                  admissions={"sealed_judge": save_decision(producer, "judge.json", judge)})
+    config_path.write_text(json.dumps(config))
+
+
 def test_stage9_bundle_replays_with_protected_payloads_absent(bundle_inputs, tmp_path, monkeypatch):
     from labor_market_embeddings.occupation.run import build_stage9
 
     cfg, producer, refs = bundle_inputs
     from labor_market_embeddings.retrieval.admission import metadata_digest
 
+    add_unfinished_judge_freeze(cfg, producer)
     forbidden = producer / "evidence/table.parquet"
     assert not forbidden.exists()
     def guard(original):
@@ -75,7 +104,23 @@ def test_stage9_bundle_replays_with_protected_payloads_absent(bundle_inputs, tmp
     assert report["input_lock_digest"] == metadata_digest(json.loads(cfg.read_bytes()))
     assert report["config_sha256"] == hashlib.sha256(cfg.read_bytes()).hexdigest()
     assert set(first_manifest) == {f.name for f in first.iterdir()} - {"outputs.json"}
-    assert len(first_manifest) == 9
+    assert set(first_manifest) == {
+        "soc_catalog.parquet", "occupation_content.parquet", "onet_mappings.parquet",
+        "onet_content.parquet", "onet_child_profiles.parquet", "onet_soc_profiles.parquet",
+        "census_mappings.parquet", "source_roles.json", "report.json",
+    }
+    scope = ("consumer", "source_id", "release", "partition", "role", "disposition",
+             "blockers", "known_overlap", "exposure_status", "admission_status", "sealed_read_gate")
+    assert report["downstream_gates"] == [{k: row[k] for k in scope} for row in roles]
+    judge = next(row for row in roles if row["source_id"] == "oews_naics3"
+                 and row["role"] == "sealed_judge")
+    assert judge["blockers"] == ["missing_signed_scoring_freeze"]
+    assert judge["disposition"] == "blocked"
+    assert judge["sealed_read_gate"] == "closed"
+    assert report["mapping_counts"]["census"] == {
+        "exact": 269, "ambiguous": 299, "special": 2, "unmatched": 0,
+    }
+    assert set(report["mapping_counts"]["onet"]) == {"mapped", "unresolved"}
     for name, entry in first_manifest.items():
         data = (first / name).read_bytes()
         assert entry == {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -112,3 +157,21 @@ def test_refuses_invalid_bundle_inputs(bundle_inputs, tmp_path, failure):
         build_stage9(cfg, producer, refs, out)
     assert not out.exists()
     assert out.is_symlink() == (failure == "symlink")
+
+def test_concurrent_empty_destination_is_preserved(bundle_inputs, tmp_path, monkeypatch):
+    from labor_market_embeddings.occupation import run
+
+    cfg, producer, refs = bundle_inputs
+    out = tmp_path / "claimed"
+    write_json = run._json
+    claimed = []
+    def competing_writer(path, document):
+        write_json(path, document)
+        if path.name == "outputs.json":
+            out.mkdir()
+            claimed.append(out.stat().st_ino)
+    monkeypatch.setattr(run, "_json", competing_writer)
+    with pytest.raises(FileExistsError):
+        run.build_stage9(cfg, producer, refs, out)
+    assert claimed == [out.stat().st_ino]
+    assert list(out.iterdir()) == []

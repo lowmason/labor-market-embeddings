@@ -81,6 +81,10 @@ def build_stage9(config_path: Path, producer_root: Path, reference_root: Path, o
         field_counts[field] = {"rows": len(rows), "covered": covered,
                                "absent": len(detailed) - covered,
                                "unmatched_rows": rows["soc_code"].null_count()}
+    census_counts = Counter(dict.fromkeys(("exact", "ambiguous", "special", "unmatched"), 0))
+    census_counts.update(census["status"])
+    onet_counts = Counter(dict.fromkeys(("mapped", "unresolved"), 0))
+    onet_counts.update(mappings["status"])
     report = {
         "schema_version": 1,
         "config_sha256": hashlib.sha256(raw).hexdigest(),
@@ -89,7 +93,7 @@ def build_stage9(config_path: Path, producer_root: Path, reference_root: Path, o
         "detailed_soc_count": len(detailed),
         "census_2018": {"codes": len(census), "special_codes": (census["status"] == "special").sum(),
                        "mapped_soc": census["candidate_soc_codes"].explode().drop_nulls().n_unique()},
-        "mapping_counts": {"census": Counter(census["status"]), "onet": Counter(mappings["status"])},
+        "mapping_counts": {"census": census_counts, "onet": onet_counts},
         "row_counts": {name: len(table) for name, table in tables.items()},
         "bls_field_coverage": field_counts,
         "onet_socs_without_profiles": aggregate.filter(pl.col("field").is_null()).height,
