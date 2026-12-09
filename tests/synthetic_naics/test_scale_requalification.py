@@ -400,7 +400,7 @@ def test_audit_rejects_locator_only_change_in_new_freeze(stopped_parent, tmp_pat
 
 def test_prepare_uses_published_pins():
     project = scale_cli.SCALE_CONFIG.parent.parent
-    findings = (project / "specs/synthetic-naics-2022-scale-findings.md").read_text()
+    findings = (project / "specs/findings/synthetic-naics-2022-scale-findings.md").read_text()
     pins = json.loads(rq.POLICY.read_bytes())["parent"]
     labels = {
         "prepare_sha256": "Prepare receipt",
