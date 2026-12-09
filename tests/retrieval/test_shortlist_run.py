@@ -237,7 +237,7 @@ def _run(public_inputs, records, run_id="fixture-run"):
 
 
 def test_authorized_run_publishes_only_frozen_outputs(monkeypatch, filed_records, public_inputs):
-    import torch
+    torch = pytest.importorskip("torch")
 
     from labor_market_embeddings.retrieval.rerank import _LocalPairScorer
 
@@ -268,7 +268,7 @@ def test_authorized_run_publishes_only_frozen_outputs(monkeypatch, filed_records
 
 
 def _scorer(monkeypatch, *, fail_calibration=False):
-    import torch
+    torch = pytest.importorskip("torch")
 
     from labor_market_embeddings.retrieval.rerank import _LocalPairScorer
 
