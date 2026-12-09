@@ -204,7 +204,7 @@ Source: [Approved occupation specification](occupation/occupation-spec.md), §§
 
 The order follows the spec’s rollout. Shared SOC identity comes first. Stages 10–12 can then proceed independently, in the spec’s listed order when several are ready. Each produces a feasibility finding even if evidence is unavailable. Each comparison (Stages 13–15) consumes only its own qualifying finding and carries its own release decision. Before opening any sealed judge, freeze the candidate, strongest eligible reference, support, practical margins and uncertainty procedure under V1.
 
-- [ ] Stage 9: Fix SOC identity and evidence roles
+- [x] Stage 9: Fix SOC identity and evidence roles
   - **Objective** Give each study a reproducible occupation universe and a record of what evidence it may use.
   - **Spec** §1, V1
   - **Gap closed** §1 shared catalog and source lineage.
@@ -212,6 +212,9 @@ The order follows the spec’s rollout. Shared SOC identity comes first. Stages 
   - **Produces** Versioned SOC catalog, O*NET and Census mapping records, and a source-role inventory keyed by use, release and partition.
   - **Exit** The catalog reconciles to 867 detailed codes. Mapping coverage, ambiguous codes, shared upstream inputs and unresolved assignments are visible for each use.
   - **ROUTING** writing-plans
+
+> Stage 9: COMPLETE (2026-12-08) — implemented by [plan 21](plans/completed/21-occupation-spec.md). Its handoff names what Stages 10–15 consume.
+> Next: resume the roadmap.
 
 - [ ] Stage 10: Establish the real-job benchmark
   - **Objective** Determine which jobs can support an independent judgment of acceptable SOC codes.
