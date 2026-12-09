@@ -170,7 +170,9 @@ The synthesis puts source qualification first. The order below follows that prio
 
 > Resume decision (2026-12-08): The owner approved proceeding with Stage 8 while Stage 7 stays open pending a qualified shared-employer judge, a frozen comparison protocol and an authorized independent fitting source with the required support and overlap evidence.
 
-- [ ] Stage 8: Decide whether a new national economic study is warranted
+> Stage 7: DEFERRED (2026-12-08) — the owner approved proceeding to Stage 9 after the Stage 8 closeout. Resume Stage 7 when the shared-employer judge qualifies, the comparison protocol is frozen, and an independent fitting source is authorized with geographic support, suppression and employer-overlap evidence. [Stage 6 handoff](findings/labor-market-embeddings-stage-6-findings.md#stage-7-handoff)
+
+- [x] Stage 8: Decide whether a new national economic study is warranted
   - **Objective** Determine what could change the national decision and whether the available panel can resolve it.
   - **Spec** §6, V1, V4.
   - **Gap closed** §6 disposition of further economic work.
@@ -178,6 +180,12 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Produces** A written decision to retain the reference and close the question, or a scoped proposal for owner approval.
   - **Exit** Reconcile both recorded decisions. A proposal identifies changed information, target, population or measurable compression benefit, a matched-information reference, origin-available inputs, known-industry and transfer estimands, and a prespecified gain or loss margin the design can resolve. Historical as-of bytes are needed for a real-time claim. Add a fitting stage at resume only if the owner approves that distinct test.
   - **ROUTING** brainstorming
+
+> Stage 8: COMPLETE (2026-12-08) — the owner approved retaining the national forecasting reference and closing the question on existing evidence.
+
+  - **Replacement** The predecessor retained covariates plus ancestors. Across 980 detailed industries, 0 of 18 compact candidates met noninferiority for known industries. For withheld groups, 16 met noninferiority and none was superior. [Predecessor decision](https://github.com/lowmason/naics-embedder/blob/2b2029c9fb6c6a6b10b994ae9f1e99b2b6fc57e9/specs/findings/economic-decision.md)
+  - **Augmentation** Retain Stage 1's hierarchy-plus-industry ridge as the reference and report zero growth alongside it. On 888 stable industries across seven annual origins, adapted text reduced equal-industry RMSE by 0.0390% for known industries and 0.0668% for withheld groups. Each gain could reverse when one origin was omitted. The best known-industry width improved on ridge by 1.05% on the same origins, below the 2% threshold and behind zero growth. Stage 1 remains inconclusive. [Primary results](findings/labor-market-embeddings-stage-1-findings.md#forecast-performance) · [Transfer results](findings/labor-market-embeddings-stage-1-findings.md#transfer-recent-coverage-and-strata) · [Known-industry follow-ups](findings/labor-market-embeddings-stage-1-findings.md#known-industry-follow-ups)
+  - **Reopening criteria** Identify changed information, target, population or a measurable compression benefit. Before proposing a fitting stage for owner approval, verify evidence assignments and origin availability under V1, name a matched-information reference, and establish that fresh evaluation data can resolve a prespecified margin for known industries and withheld four-digit groups. A real-time claim requires historical as-of release files. [Industry specification](industry/industry-spec.md#6-distinguish-economic-replacement-augmentation-and-transfer)
 
 ## Occupation
 
