@@ -90,3 +90,13 @@ Differences from the design:
 - Deviation (Task 6): The findings and handoff carry a pending qualification because no authorized measurements, freeze or practical margin were available. The planned exit permits this disposition. → item: 20-industry-shared-employer-judge-qualification. Source: plan, Task 6.
 - Final review correction: The reduced precision design shares the full-sample confirmation point and frozen support. Only the reduced bootstrap draws use the separate seed stage. Source: Stage 6 findings.
 - Deferred: 3 items. Source: specs/deferred_items.md, § 20-industry-shared-employer-judge-qualification.
+
+## 21-occupation-spec — 2026-12-08
+Plan: specs/plans/completed/21-occupation-spec.md · Spec: specs/occupation/occupation-spec.md (live) · Roadmap: specs/labor-market-embeddings-roadmap.md, Stage 9
+
+Differences from the design:
+- Ruling (Task 1). The specification requires a pin for each content release. Direct BLS workbook downloads returned HTTP 403. The catalog pins the Census-hosted definitions and published April 2020 BLS corrections, plus the dated archived Direct Match Title workbook. Publisher errata checks support the pinned releases. Byte equivalence with the current canonical downloads remains unresolved. → item: 21-occupation-spec.
+- Deviation (Task 4): The pinned producer protocol at `bfc7fb1` supplies sections 8–10. The Related Occupations reference uses the publisher's 26.3 release metadata. The 25.1 archive supplies the separate O*NET profiles. Consumer assignments for Stages 10–12 remain open. → item: 21-occupation-spec. Source: plan, Task 4.
+- Deviation (Task 5): The attached worktree used an absolute producer root. The verified replay uses a fixed 65,536-row Parquet group size and dedicated output paths. The occupation test package gives its runner tests a distinct import name. Source: plan, Task 5.
+- Final review. The inventory requires an approved scoped ancestor assignment when checking eligibility. Census aggregation rejects null observation IDs before grouping. The regressions passed on the final implementation, and the public bundle manifest stayed identical.
+- Deferred: 4 items. Source: specs/deferred_items.md, § 21-occupation-spec.

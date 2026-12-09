@@ -1,0 +1,1046 @@
+{
+  "catalog": {
+    "producer_manifest": {
+      "source_id": "stage4_soc",
+      "path": "data/derived/codes/stage4_v11_20261013_r2/outputs.json",
+      "sha256": "15b958467f22a06efcfa4fbd968e1e4c9a37ab490a3ec1d670709ca6fcfe9c3a",
+      "release": "stage4_v11_20261013_r2",
+      "taxonomy_edition": "SOC 2018",
+      "locator": "https://github.com/lowmason/embedding-data/blob/997cd2e/specs/findings/stage-38-oews-soc-staffing.md#candidate-taxonomy-reference",
+      "eligible_population": "All published SOC 2018 groups and detailed occupations",
+      "release_date": "2026-10-13",
+      "effective_start": null,
+      "effective_end": null,
+      "date_precision": "day",
+      "date_reason": "Release date is the run label date. The producer catalog has no program-specific effective interval.",
+      "source_authority": "embedding-data Stage 4",
+      "lineage_ids": [
+        "bls_soc_2018"
+      ]
+    },
+    "sources": {
+      "soc_structure": {
+        "path": "soc_2018.csv",
+        "sha256": "61b156bef08783f1bae6d9adaa3f2ad0fa7a3742c6685262ff34c5b2c85a9b39",
+        "release": "SOC 2018 structure (classification-codes normalized snapshot)",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_structure_2018.xlsx",
+        "acquisition_uri": "classification-codes/data/soc_2018.csv",
+        "eligible_population": "All published SOC 2018 groups and detailed occupations",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot does not document its release day. SOC adoption dates vary by program.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": [
+          "bls_soc_2018"
+        ]
+      },
+      "soc_definitions": {
+        "path": "soc_2018_definitions.xlsx",
+        "sha256": "7964149d42616b83b5712c8de01fac437dbc88c7372f5713881595ace4760a68",
+        "release": "SOC 2018 definitions (original workbook)",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_2018_definitions.xlsx",
+        "acquisition_uri": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/soc_2018_definitions.xlsx",
+        "eligible_population": "Detailed SOC 2018 occupations",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The workbook does not document a release date or a program-specific effective interval.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": [
+          "bls_soc_2018"
+        ],
+        "errata": {
+          "source_id": "bls_soc_2018_errata_2020",
+          "release": "Chronological list of changes to the 2018 SOC Downloadable Materials",
+          "locator": "https://www.bls.gov/soc/2018/soc_2018_chronological_list_of_changes_materials.pdf",
+          "release_date": "2020-04",
+          "date_precision": "month",
+          "replacements": {
+            "17-2031": {
+              "before": "heath management",
+              "after": "health management",
+              "notice_item": 2
+            },
+            "21-1011": {
+              "before": "(19-3031 through 19-3039)",
+              "after": "(19-3032 through 19-3039)",
+              "notice_item": 4
+            },
+            "21-1013": {
+              "before": "(19-3031 through 19-3039)",
+              "after": "(19-3032 through 19-3039)",
+              "notice_item": 4
+            },
+            "47-5044": {
+              "before": "core, ore, or rock",
+              "after": "coal, ore, or rock",
+              "notice_item": 11
+            }
+          },
+          "replacements_sha256": "b67b9516dde83f76e0bfe8e0cfa2f7674c9207dd5cf293d1de600740bf27b08f",
+          "sha256_scope": "Normalized replacements object encoded as compact sorted-key JSON",
+          "taxonomy_edition": "SOC 2018",
+          "eligible_population": "Detailed SOC 2018 occupations named by notice items 2, 4 and 11",
+          "effective_start": null,
+          "effective_end": null,
+          "date_reason": "The notice dates its posting by month and gives no program-specific effective interval.",
+          "source_authority": "U.S. Bureau of Labor Statistics on behalf of the SOC Policy Committee",
+          "lineage_ids": [
+            "bls_soc_2018",
+            "soc_definitions"
+          ]
+        }
+      },
+      "soc_direct_match_titles": {
+        "path": "soc_2018_direct_match_title_file.xlsx",
+        "sha256": "3c31ae833aeb960dbe366c358fe57cf9b05cd5ca693dc89d5ba709ec4f42606d",
+        "release": "SOC 2018 Direct Match Title file (April 15, 2020)",
+        "release_date_locator": "https://www.bls.gov/soc/2018/soc_2018_direct_match_title_file.pdf",
+        "taxonomy_edition": "SOC 2018",
+        "locator": "https://www.bls.gov/soc/2018/soc_2018_direct_match_title_file.xlsx",
+        "acquisition_uri": "https://huggingface.co/spaces/butterswords/nlc-explorer/resolve/03287bcd0a8ccedf996aa5c475b66c9eec84ba07/Assets/Professions/soc_2018_direct_match_title_file.xlsx",
+        "eligible_population": "Detailed SOC 2018 occupations represented in the title workbook",
+        "release_date": "2020-04-15",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "The header of the BLS companion PDF dates this update. It gives no program-specific effective interval.",
+        "source_authority": "U.S. Bureau of Labor Statistics",
+        "lineage_ids": [
+          "bls_soc_2018"
+        ]
+      }
+    }
+  },
+  "onet": {
+    "sources": {
+      "onet_archive": {
+        "path": "db_25_1_text.zip",
+        "sha256": "24c0097bc8eab49acc5e70863f65e81d36a582cfc40369a2587489912cc8c922",
+        "release": "25.1",
+        "taxonomy_edition": "O*NET-SOC 2019",
+        "locator": "https://www.onetcenter.org/dl_files/database/db_25_1_text.zip",
+        "dictionary_locator": "https://www.onetcenter.org/dictionary/25.1/text/",
+        "release_date_locator": "https://www.onetcenter.org/db_releases.html",
+        "eligible_population": "O*NET-SOC 2019 occupations in release 25.1, with numeric data for the occupations covered by each content table",
+        "release_date": "2020-11",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "month",
+        "date_reason": "The archive Read Me and release notice identify the release month. They give no program-specific effective interval. Dates printed in the content tables are retained as supplied.",
+        "source_authority": "U.S. Department of Labor Employment and Training Administration, O*NET database",
+        "lineage_ids": [
+          "onet_soc_2019"
+        ],
+        "license": "CC BY 4.0",
+        "license_locator": "https://www.onetcenter.org/license_db.html",
+        "license_evidence": "The Read Me bundled with release 25.1 names Creative Commons Attribution 4.0 International."
+      },
+      "onet_soc_crosswalk": {
+        "path": "2019_to_SOC_Crosswalk.csv",
+        "sha256": "506fff0a3ca0d26137b9389322413022a4348bead559c4dd24edeb2cea86aa89",
+        "release": "O*NET-SOC 2019 to SOC 2018 publisher crosswalk",
+        "taxonomy_edition": "O*NET-SOC 2019",
+        "target_taxonomy_edition": "SOC 2018",
+        "locator": "https://www.onetcenter.org/taxonomy/2019/soc.html",
+        "acquisition_uri": "https://www.onetcenter.org/taxonomy/2019/soc/2019_to_SOC_Crosswalk.csv?fmt=csv",
+        "eligible_population": "Occupations in the published O*NET-SOC 2019 to SOC 2018 crosswalk",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The publisher's crosswalk listing and CSV give no release or effective dates. The archive release date applies to the O*NET database.",
+        "source_authority": "National Center for O*NET Development, O*NET Resource Center sponsored by U.S. Department of Labor Employment and Training Administration",
+        "lineage_ids": [
+          "onet_soc_2019",
+          "bls_soc_2018"
+        ],
+        "license": "CC BY 4.0",
+        "license_locator": "https://www.onetcenter.org/license.html",
+        "license_evidence": "The O*NET Resource Center site license applies to its publisher crosswalk listing and directly hosted CSV."
+      }
+    }
+  },
+  "census": {
+    "sources": {
+      "census_workbook": {
+        "path": "2018-occupation-code-list-and-crosswalk.xlsx",
+        "sha256": "fca2818d691c32777a4cd733a9ab77c8c5bd47adcacd7ac3aa149bebd45b5f7f",
+        "release": "2018 Census Occupation Code List with Crosswalk",
+        "eligible_population": "Published categories of the 2018 Census Occupation Code List",
+        "lineage_ids": [
+          "census_occ_2018"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": "2019-09-26",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "The workbook overview and summary give the publication date. Program-specific effective intervals must be confirmed separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "workbook_modified_date": "2025-11-20",
+        "workbook_modified_date_precision": "day",
+        "workbook_modified_date_evidence": "The workbook core properties and Census download directory identify the revision date of the pinned workbook.",
+        "acquisition_uri": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx"
+      },
+      "census_categories": {
+        "path": "census_occ_2018.csv",
+        "sha256": "a5a2c9b7958db114920068ef21aed205d5793c7cef99f012183c191eb813c2f7",
+        "release": "2018 Census Occupation Code List (classification-codes normalized snapshot)",
+        "acquisition_uri": "classification-codes/data/census_occ_2018.csv",
+        "eligible_population": "All 570 published Census OCC 2018 categories, including special categories",
+        "lineage_ids": [
+          "census_workbook"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot gives no release date or program-specific effective interval. The upstream workbook records its publication date separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "normalization_receipt": "classification-codes/MANIFEST.md"
+      },
+      "census_soc_crosswalk": {
+        "path": "census_occ_2018_to_soc_2018.csv",
+        "sha256": "a2355a4d470dfae408571d2a7c650558004c4193e9a73118ba54c57a164a3267",
+        "release": "2018 Census occupation to SOC 2018 candidate expansion (classification-codes normalized snapshot)",
+        "acquisition_uri": "classification-codes/data/census_occ_2018_to_soc_2018.csv",
+        "target_taxonomy_edition": "SOC 2018",
+        "eligible_population": "Detailed SOC 2018 occupations assigned to published Census OCC 2018 categories",
+        "lineage_ids": [
+          "census_workbook",
+          "census_categories",
+          "bls_soc_2018"
+        ],
+        "taxonomy_edition": "Census OCC 2018",
+        "locator": "https://www2.census.gov/programs-surveys/demo/guidance/industry-occupation/2018-occupation-code-list-and-crosswalk.xlsx",
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "The normalized snapshot gives no release date or program-specific effective interval. The upstream workbook records its publication date separately.",
+        "effective_date_locator": "https://www.census.gov/topics/employment/industry-occupation/about/occupation.html",
+        "source_authority": "U.S. Census Bureau",
+        "normalization_receipt": "classification-codes/MANIFEST.md"
+      }
+    },
+    "observation_coverage": {
+      "status": "unavailable",
+      "observation_count": null,
+      "weight": null,
+      "reason": "Stage 9 has no assigned observation access. Confirm the survey coding edition and any category collapses in Stage 12."
+    }
+  },
+  "evidence": {
+    "authorities": {
+      "protocol": {
+        "commit": "bfc7fb132448422370e4f672050aaae78d0b60ec",
+        "path": "specs/evaluation-protocol.md",
+        "sha256": "0cfed36713459f22821c7f3f9a3b7e1bd9b6c479ea22ce4320dc6297fa7712c6"
+      },
+      "stage38": {
+        "commit": "5567a3b0ac39d1a0e573b9bbf1a75526f9a6670e",
+        "path": "specs/findings/stage-38-oews-soc-staffing.md",
+        "sha256": "a0690b1822a7711ff77e3fb2878e0f4953b60dec3cf43e735f04690aec879cfe"
+      },
+      "stage11": {
+        "commit": "ea9ca23ba6cec7fb1faceba827f415f59118381f",
+        "path": "specs/findings/stage-11-cps-job-change-flows.md",
+        "sha256": "f8525b4592bb8acd5348b51604be07e1aac31fe3f6c3f5bd41eb2161ed1963a4"
+      },
+      "stage35": {
+        "commit": "74f2e3f7d3fb7b4391d5b46ef3ee22e7458ca103",
+        "path": "specs/findings/stage-35-oflc-lca-soc-job-title-pilot.md",
+        "sha256": "53edff628c3abcb1e5e3f7bba0f442458df1db36acb50675c0570a8b75768a15"
+      }
+    },
+    "sources": {
+      "soc_catalog": {
+        "consumer": "retrieval",
+        "policy": "public_taxonomy",
+        "eligible_population": "Published SOC 2018 hierarchy",
+        "role_basis": "Public identity and ancestry reference.",
+        "release": "stage4_v11_20261013_r2",
+        "upstream_ids": [
+          "bls_soc_2018"
+        ],
+        "derived_fields": [
+          "soc_node_id"
+        ],
+        "authorities": [
+          "stage38"
+        ],
+        "roles": [
+          "reference",
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge",
+          "reference": "published"
+        },
+        "taxonomy_edition": "SOC 2018",
+        "release_date": "2026-10-13",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "manifest": {
+          "path": "data/derived/codes/stage4_v11_20261013_r2/outputs.json",
+          "sha256": "15b958467f22a06efcfa4fbd968e1e4c9a37ab490a3ec1d670709ca6fcfe9c3a"
+        },
+        "members": {
+          "soc_nodes.parquet": "7a2259678719b1fc9d5c0cf3809023d6a87bdb4d6aed4b788e2f266e0586d356"
+        },
+        "locator": "data/derived/codes/stage4_v11_20261013_r2/outputs.json",
+        "upstream_partitions": [
+          {
+            "source_id": "bls_soc_2018",
+            "release": "2018",
+            "partition": null
+          }
+        ],
+        "consumers": [
+          "retrieval",
+          "relatedness",
+          "worker_prediction"
+        ]
+      },
+      "oflc_titles": {
+        "consumer": "retrieval",
+        "policy": "title_only",
+        "eligible_population": "Main case workbook, LCA H-1B, H-1B1 and E-3 final determinations",
+        "role_basis": "Potential title-only input. Workbook retention and blinded annotation on proposed hold pending owner decision.",
+        "release": "OFLC LCA FY2025 Q4 cumulative",
+        "upstream_ids": [
+          "oflc_lca_disclosure"
+        ],
+        "derived_fields": [
+          "JOB_TITLE"
+        ],
+        "authorities": [
+          "stage35"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": "2025-12-19",
+        "effective_start": "2024-10-01",
+        "effective_end": "2025-09-30",
+        "date_precision": "day",
+        "date_reason": "Effective interval is the final determination window, not a native SOC edition assignment.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "locator": "specs/findings/stage-35-oflc-lca-soc-job-title-pilot.md",
+        "overlap_dimensions": [
+          "case",
+          "employer",
+          "template"
+        ],
+        "artifact_pin_reason": "No workbook checksum or authorized intake; producer decision pending.",
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": [
+          {
+            "source_id": "oflc_lca_disclosure",
+            "release": "OFLC LCA FY2025 Q4 cumulative",
+            "partition": null
+          }
+        ]
+      },
+      "job_duties": {
+        "consumer": "retrieval",
+        "policy": "unassigned",
+        "eligible_population": "Real jobs with duties and independently judged acceptable codes",
+        "role_basis": "Independent duty-backed evidence and assignments unresolved.",
+        "release": "unassigned",
+        "upstream_ids": [],
+        "derived_fields": [],
+        "authorities": [],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "No release day or program-specific effective interval verified.",
+        "source_authority": "Occupation study inventory",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "locator": null,
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": []
+      },
+      "onet_related": {
+        "consumer": "relatedness",
+        "policy": "reference_only",
+        "eligible_population": "923 O*NET-SOC data-level occupations in the 26.3 Related Occupations release",
+        "role_basis": "Shared O*NET program reference. The named file first appeared in 26.3. Its work-content, knowledge and title inputs share a source family with the 25.1 profiles.",
+        "release": "26.3",
+        "upstream_ids": [
+          "onet_program"
+        ],
+        "derived_fields": [
+          "O*NET-SOC Code",
+          "Related O*NET-SOC Code",
+          "Relatedness Tier",
+          "Index"
+        ],
+        "authorities": [],
+        "roles": [
+          "reference",
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge",
+          "reference": "published"
+        },
+        "taxonomy_edition": "O*NET-SOC 2019",
+        "release_date": "2022-05",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "month",
+        "date_reason": "Publisher release month. No program-specific effective interval is documented.",
+        "source_authority": "U.S. Department of Labor Employment and Training Administration, O*NET database",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_source:onet_program"
+        ],
+        "locator": "https://www.onetcenter.org/dictionary/26.3/text/related_occupations.html",
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": [
+          {
+            "source_id": "onet_program",
+            "release": "26.3",
+            "partition": null
+          }
+        ],
+        "release_history_locator": "https://www.onetcenter.org/dictionary/26.3/text/appendix_updates.html",
+        "study_payload_assignment": "unassigned",
+        "study_payload_sha256": null,
+        "release_archive_locator": "https://www.onetcenter.org/db_releases.html",
+        "reference_member": {
+          "name": "Related Occupations.txt",
+          "locator": "https://www.onetcenter.org/dl_files/database/db_26_3_text/Related%20Occupations.txt",
+          "sha256": "5c64770f6c23b2f7fd6c779f042e2633a1bfabab741a8d7d974f346aafbceb43",
+          "size_bytes": 716310,
+          "data_rows": 18460
+        }
+      },
+      "work_content": {
+        "consumer": "relatedness",
+        "policy": "unassigned",
+        "eligible_population": "Independent work-content judgments",
+        "role_basis": "No independently assigned development or judging source.",
+        "release": "unassigned",
+        "upstream_ids": [],
+        "derived_fields": [],
+        "authorities": [],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "No release day or program-specific effective interval verified.",
+        "source_authority": "Occupation study inventory",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "locator": null,
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": []
+      },
+      "oews_naics3": {
+        "consumer": "relatedness",
+        "policy": "evaluation_only",
+        "eligible_population": "May 2025 national default-scope NAICS 2022 3-digit industries by detailed SOC 2018",
+        "role_basis": "Evaluation only. Owner admission pending.",
+        "release": "stage38_may2025_20261207_r1",
+        "upstream_ids": [
+          "may2025_oews_national",
+          "soc_catalog"
+        ],
+        "derived_fields": [
+          "numeric employment",
+          "published percent RSE"
+        ],
+        "authorities": [
+          "protocol",
+          "stage38"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": "SOC 2018",
+        "release_date": "2026-12-07",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "manifest": {
+          "path": "data/derived/oews/soc-staffing/stage38_may2025_20261207_r1/outputs.json",
+          "sha256": "4bf4195c9cfcd63fde25d382e06ef19c586b6ba320f3680cc1a2820adc176b9a"
+        },
+        "members": {
+          "staffing_targets_naics3.parquet": "aeaffcf0a457db9b12d4712867dd1f83d9ece54f554e11987d42a52befd88b6e",
+          "cell_inventory_naics3.parquet": "96b62586e1319c4329b26f720bb1bd7d2cc8d6be7505b5c7fb1c48083d15c4a4",
+          "report.json": "47f193e76c8fa46e8be18d79d7031eb929784748319162f6bda6c30f09fc28cd"
+        },
+        "locator": "data/derived/oews/soc-staffing/stage38_may2025_20261207_r1/outputs.json",
+        "excluded_uses": [
+          "training",
+          "negative_mining",
+          "curriculum",
+          "tuning",
+          "calibration",
+          "model_selection"
+        ],
+        "upstream_release": "May 2025 OEWS national industry-specific and by ownership",
+        "upstream_release_date": "2026-05-15",
+        "upstream_archive_sha256": "3ef0e42fab1b42a7dac8a3a9b3e7024f5d7a07eff308bff5fc91808061ec08e1",
+        "upstream_partitions": [
+          {
+            "source_id": "may2025_oews_national",
+            "release": "May 2025",
+            "partition": null
+          },
+          {
+            "source_id": "soc_catalog",
+            "release": "stage4_v11_20261013_r2",
+            "partition": "published"
+          }
+        ]
+      },
+      "oews_naics4": {
+        "consumer": "relatedness",
+        "policy": "diagnostic_only",
+        "eligible_population": "May 2025 national default-scope NAICS 2022 4-digit industries by detailed SOC 2018",
+        "role_basis": "Four-digit coverage diagnostic only.",
+        "release": "stage38_may2025_20261207_r1",
+        "upstream_ids": [
+          "may2025_oews_national",
+          "soc_catalog"
+        ],
+        "derived_fields": [
+          "numeric employment",
+          "published percent RSE"
+        ],
+        "authorities": [
+          "protocol",
+          "stage38"
+        ],
+        "roles": [
+          "diagnostic",
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge",
+          "diagnostic": "published"
+        },
+        "taxonomy_edition": "SOC 2018",
+        "release_date": "2026-12-07",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "manifest": {
+          "path": "data/derived/oews/soc-staffing/stage38_may2025_20261207_r1/outputs.json",
+          "sha256": "4bf4195c9cfcd63fde25d382e06ef19c586b6ba320f3680cc1a2820adc176b9a"
+        },
+        "members": {
+          "staffing_targets_naics4.parquet": "f159c69697714f718538e3d34f63bc0a7d36d642420baf2f69ea4958b160a110",
+          "cell_inventory_naics4.parquet": "3d205ce8f7f36d7bdee88afcb1bc30ca06978d57d59989843bb90b3c38169dce",
+          "report.json": "47f193e76c8fa46e8be18d79d7031eb929784748319162f6bda6c30f09fc28cd"
+        },
+        "locator": "data/derived/oews/soc-staffing/stage38_may2025_20261207_r1/outputs.json",
+        "excluded_uses": [
+          "training",
+          "negative_mining",
+          "curriculum",
+          "tuning",
+          "calibration",
+          "model_selection"
+        ],
+        "upstream_release": "May 2025 OEWS national industry-specific and by ownership",
+        "upstream_release_date": "2026-05-15",
+        "upstream_archive_sha256": "3ef0e42fab1b42a7dac8a3a9b3e7024f5d7a07eff308bff5fc91808061ec08e1",
+        "upstream_partitions": [
+          {
+            "source_id": "may2025_oews_national",
+            "release": "May 2025",
+            "partition": null
+          },
+          {
+            "source_id": "soc_catalog",
+            "release": "stage4_v11_20261013_r2",
+            "partition": "published"
+          }
+        ]
+      },
+      "acs_staffing": {
+        "consumer": "relatedness",
+        "policy": "other_consumer",
+        "eligible_population": "Pooled 2023–2024 ACS civilian employed, strict observed",
+        "role_basis": "Rank retained occupations within industry. Judge-only family approval, consumer admission pending.",
+        "release": "stage9_acs_targets_20261126_r5",
+        "upstream_ids": [
+          "acs_2023_2024_pums"
+        ],
+        "derived_fields": [
+          "forward_share"
+        ],
+        "authorities": [
+          "protocol"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": "2026-11-26",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_survey:ACS_PUMS"
+        ],
+        "manifest": {
+          "path": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+          "sha256": "674b8ab76a231d3c7751a7828df7554be5d3d62368b0b9e4ad37486db9484c26"
+        },
+        "members": {
+          "targets_observed.parquet": "172dbb991f8d83c4133a218ea1e70d70864d72c0f9fc0ee99f7e69495869ba14",
+          "target_support.parquet": "765bec4eb6033ea1d04ba1eb69b5f0483ceae349355b9fc89fba12686d28dde4",
+          "report.json": "28be9855a917167e9ef0a7b57f98ac042f3850e327f3645c3398e31a17bb588e"
+        },
+        "locator": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+        "product_sha256": "52407c90b0462ad4ea53b53139303d9c13837cfc2402fc763787ae8e7b7bdf79",
+        "upstream_partitions": [
+          {
+            "source_id": "acs_2023_2024_pums",
+            "release": "2023–2024",
+            "partition": null
+          }
+        ]
+      },
+      "acs_workplace_industry": {
+        "consumer": "relatedness",
+        "policy": "other_consumer",
+        "eligible_population": "Pooled 2023–2024 ACS civilian employed, strict observed",
+        "role_basis": "Rank retained industries within workplace PUMA. Judge-only family approval, consumer admission pending.",
+        "release": "stage9_acs_targets_20261126_r5",
+        "upstream_ids": [
+          "acs_2023_2024_pums"
+        ],
+        "derived_fields": [
+          "forward_share"
+        ],
+        "authorities": [
+          "protocol"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": "2026-11-26",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_survey:ACS_PUMS"
+        ],
+        "manifest": {
+          "path": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+          "sha256": "674b8ab76a231d3c7751a7828df7554be5d3d62368b0b9e4ad37486db9484c26"
+        },
+        "members": {
+          "targets_observed.parquet": "172dbb991f8d83c4133a218ea1e70d70864d72c0f9fc0ee99f7e69495869ba14",
+          "target_support.parquet": "765bec4eb6033ea1d04ba1eb69b5f0483ceae349355b9fc89fba12686d28dde4",
+          "report.json": "28be9855a917167e9ef0a7b57f98ac042f3850e327f3645c3398e31a17bb588e"
+        },
+        "locator": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+        "product_sha256": "62dc8d653f76d49ea49c50f0051bc03e1a7f20cba41f3f4a81e0fb19b47d8b48",
+        "upstream_partitions": [
+          {
+            "source_id": "acs_2023_2024_pums",
+            "release": "2023–2024",
+            "partition": null
+          }
+        ]
+      },
+      "acs_workplace_occupation": {
+        "consumer": "relatedness",
+        "policy": "other_consumer",
+        "eligible_population": "Pooled 2023–2024 ACS civilian employed, strict observed",
+        "role_basis": "Rank retained occupations within workplace PUMA. Judge-only family approval, consumer admission pending.",
+        "release": "stage9_acs_targets_20261126_r5",
+        "upstream_ids": [
+          "acs_2023_2024_pums"
+        ],
+        "derived_fields": [
+          "forward_share"
+        ],
+        "authorities": [
+          "protocol"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": "2026-11-26",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_survey:ACS_PUMS"
+        ],
+        "manifest": {
+          "path": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+          "sha256": "674b8ab76a231d3c7751a7828df7554be5d3d62368b0b9e4ad37486db9484c26"
+        },
+        "members": {
+          "targets_observed.parquet": "172dbb991f8d83c4133a218ea1e70d70864d72c0f9fc0ee99f7e69495869ba14",
+          "target_support.parquet": "765bec4eb6033ea1d04ba1eb69b5f0483ceae349355b9fc89fba12686d28dde4",
+          "report.json": "28be9855a917167e9ef0a7b57f98ac042f3850e327f3645c3398e31a17bb588e"
+        },
+        "locator": "data/derived/acs/targets/stage9_acs_targets_20261126_r5/outputs.json",
+        "product_sha256": "ae8af6931ba0fa3c4bc985b7ffc22a0c21f20788d9156729dd1a78f13f97e7f9",
+        "upstream_partitions": [
+          {
+            "source_id": "acs_2023_2024_pums",
+            "release": "2023–2024",
+            "partition": null
+          }
+        ]
+      },
+      "acs_wages": {
+        "consumer": "worker_prediction",
+        "policy": "other_consumer",
+        "eligible_population": "Stage 17 ACS wage panel earners",
+        "role_basis": "Separate selecting and sealed judging partitions for naics-embedder wage panel. Occupation study assignment unresolved.",
+        "release": "stage17_acs_wage_microdata_20261119_r1",
+        "upstream_ids": [
+          "acs_pums_wage_persons"
+        ],
+        "derived_fields": [
+          "wage microdata"
+        ],
+        "authorities": [
+          "protocol"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": null,
+        "release_date": "2026-11-19",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_survey:ACS_PUMS"
+        ],
+        "manifest": {
+          "path": "data/derived/acs/wage-microdata/stage17_acs_wage_microdata_20261119_r1/outputs.json",
+          "sha256": "6cb253e2e5c2e48a5b31d2790a0378636d3b6ef9197cfb2d33cca2813ac201d1"
+        },
+        "members": {
+          "acs_wage_persons.parquet": "a94471492dc91aebe3a3436e8d738d399520791b0eace6f01a719fad10fd5ff2"
+        },
+        "locator": "data/derived/acs/wage-microdata/stage17_acs_wage_microdata_20261119_r1/outputs.json",
+        "upstream_partitions": [
+          {
+            "source_id": "acs_pums_wage_persons",
+            "release": null,
+            "partition": null
+          }
+        ]
+      },
+      "cps_flows": {
+        "consumer": "worker_prediction",
+        "policy": "descriptive_only",
+        "eligible_population": "Ten CPS flow groups across industry and occupation",
+        "role_basis": "Published monthly EE/UE strict and sensitivity and ASEC retrospective sensitivity.",
+        "release": "stage11_cps_job_flows_20261124_r1",
+        "upstream_ids": [
+          "cps_linked_pairs",
+          "cps_asec"
+        ],
+        "derived_fields": [
+          "directed flow estimates"
+        ],
+        "authorities": [
+          "protocol",
+          "stage11"
+        ],
+        "roles": [
+          "descriptive",
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge",
+          "descriptive": "published"
+        },
+        "taxonomy_edition": "Census occupation 2018 / industry 2022",
+        "release_date": "2026-11-24",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_links:stage11_original_and_replay"
+        ],
+        "manifest": {
+          "path": "data/derived/cps/job-flows/stage11_cps_job_flows_20261124_r1/outputs.json",
+          "sha256": "0c815cbeb701bceeb3e1b13dac3678c8142e89bda4c48aa26d4524e79b77e69e"
+        },
+        "members": {
+          "cps_job_flows.parquet": "02f734d3777d9ea904d1076b6f59d997a910b520090bed62822265d4c96c25ff",
+          "cps_flow_diagnostics.parquet": "e892f6faf93888e066e82dc7e448818f0b12faaa0d8717391e7a09c5d0573e7c",
+          "cps_flow_support.parquet": "e20cb667e2227e45155a8c11614239a4696433008511142acd101013224133bd",
+          "cps_flow_replicates.parquet": "2d7a371a284ee3013d5dbbcb077f9465aa12a8a730d9cbcef9fcb928faeec633",
+          "cps_category_units.parquet": "541bdfe17da6acbd36c5047fc2a97b2d9e9ef926ff583da1d32c69dc3d3ed3d8"
+        },
+        "locator": "data/derived/cps/job-flows/stage11_cps_job_flows_20261124_r1/outputs.json",
+        "upstream_partitions": [
+          {
+            "source_id": "cps_linked_pairs",
+            "release": "stage11_cps_job_flows_20261124_r1",
+            "partition": "published"
+          },
+          {
+            "source_id": "cps_asec",
+            "release": null,
+            "partition": null
+          }
+        ]
+      },
+      "cps_linked_pairs": {
+        "consumer": "worker_prediction",
+        "policy": "unassigned",
+        "eligible_population": "549,515 linked pairs, includes links outside employed-origin population",
+        "role_basis": "Person-level prediction has no assignment. Outcome, weights and population require verification.",
+        "release": "stage11_cps_job_flows_20261124_r1",
+        "upstream_ids": [
+          "cps_monthly",
+          "cps_asec"
+        ],
+        "derived_fields": [
+          "linked pair identifiers"
+        ],
+        "authorities": [
+          "protocol",
+          "stage11"
+        ],
+        "roles": [
+          "training",
+          "development",
+          "calibration",
+          "sealed_judge"
+        ],
+        "partitions": {
+          "training": "pending:training",
+          "development": "pending:development",
+          "calibration": "pending:calibration",
+          "sealed_judge": "pending:sealed_judge"
+        },
+        "taxonomy_edition": "Census occupation 2018 / industry 2022",
+        "release_date": "2026-11-24",
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": "day",
+        "date_reason": "Source does not document a program-specific effective interval.",
+        "source_authority": "embedding-data",
+        "lineage_complete": false,
+        "known_overlap": [
+          "shared_links:stage11_original_and_replay"
+        ],
+        "manifest": {
+          "path": "data/derived/cps/job-flows/stage11_cps_job_flows_20261124_r1/outputs.json",
+          "sha256": "0c815cbeb701bceeb3e1b13dac3678c8142e89bda4c48aa26d4524e79b77e69e"
+        },
+        "members": {
+          "cps_linked_pairs.parquet": "9f1f3db191d52b259abcd931acccf71ded8e90f439239b51a87fec4d98491807"
+        },
+        "locator": "data/derived/cps/job-flows/stage11_cps_job_flows_20261124_r1/outputs.json",
+        "upstream_partitions": [
+          {
+            "source_id": "cps_monthly",
+            "release": null,
+            "partition": null
+          },
+          {
+            "source_id": "cps_asec",
+            "release": null,
+            "partition": null
+          }
+        ]
+      },
+      "oews_independent_development": {
+        "consumer": "relatedness",
+        "policy": "unassigned",
+        "eligible_population": "Independent work-content development cases for the national staffing comparison.",
+        "role_basis": "Independent development assignment for the Stage 38 three-digit evaluation comparison is unresolved.",
+        "release": "unassigned",
+        "upstream_ids": [],
+        "derived_fields": [],
+        "authorities": [],
+        "roles": [
+          "development"
+        ],
+        "partitions": {
+          "development": "pending:development"
+        },
+        "taxonomy_edition": null,
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "No release day or program-specific effective interval verified.",
+        "source_authority": "Occupation study inventory",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "locator": null,
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": [],
+        "comparison_source_id": "oews_naics3"
+      }
+    }
+  }
+}
