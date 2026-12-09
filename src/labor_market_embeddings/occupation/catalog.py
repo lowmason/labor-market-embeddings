@@ -10,6 +10,8 @@ from pathlib import Path
 import fastexcel
 import polars as pl
 
+from ..retrieval.admission import metadata_digest
+
 _LEVEL_COUNTS = {"major": 23, "minor": 98, "broad": 459, "detailed": 867}
 _PARENT_LEVEL = {"major": None, "minor": "major", "broad": "minor", "detailed": "broad"}
 _CONTENT_SCHEMA = {
@@ -17,6 +19,7 @@ _CONTENT_SCHEMA = {
     "text": pl.String,
     "source_id": pl.String,
     "release": pl.String,
+    "source_release": pl.String,
     "native_code": pl.String,
     "source_row": pl.UInt32,
     "source_text": pl.String,
@@ -115,6 +118,8 @@ def _definitions(
 ) -> Iterator[tuple[str, int, str, str, str | None, str | None]]:
     rows = _sheet(payload, header_row=7).select("SOC Code", "SOC Definition", "source_row")
     replacements = errata.get("replacements", {})
+    if errata and metadata_digest(replacements) != errata.get("replacements_sha256"):
+        raise ValueError("SHA-256 mismatch for SOC definition errata replacements")
     pending = set(replacements)
     for code, definition, row in rows.iter_rows():
         if not definition or not definition.strip():
@@ -167,15 +172,23 @@ def load_catalog(
     _reconcile_structure(nodes, payloads["soc_structure"])
 
     definitions = sources["soc_definitions"]
-    titles = sources["soc_direct_match_titles"]
+    definition_release = definitions["release"]
+    errata = definitions.get("errata", {})
+    derived_release = (
+        f"{definition_release} + BLS {errata['release_date']} errata" if errata else definition_release
+    )
     rows = [
-        (field, value, "soc_definitions", definitions["release"], code, row, source_text, correction_id)
+        (
+            field, value, "soc_definitions", derived_release, definition_release,
+            code, row, source_text, correction_id,
+        )
         for code, row, field, value, source_text, correction_id in _definitions(
-            payloads["soc_definitions"], definitions.get("errata", {})
+            payloads["soc_definitions"], errata
         )
     ]
+    title_release = sources["soc_direct_match_titles"]["release"]
     rows.extend(
-        (field, value, "soc_direct_match_titles", titles["release"], code, row, None, None)
+        (field, value, "soc_direct_match_titles", title_release, title_release, code, row, None, None)
         for code, row, field, value in _titles(payloads["soc_direct_match_titles"])
     )
     content = pl.DataFrame(rows, schema=_CONTENT_SCHEMA, orient="row")

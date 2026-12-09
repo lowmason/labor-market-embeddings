@@ -81,7 +81,19 @@
               "after": "coal, ore, or rock",
               "notice_item": 11
             }
-          }
+          },
+          "replacements_sha256": "b67b9516dde83f76e0bfe8e0cfa2f7674c9207dd5cf293d1de600740bf27b08f",
+          "sha256_scope": "Normalized replacements object encoded as compact sorted-key JSON",
+          "taxonomy_edition": "SOC 2018",
+          "eligible_population": "Detailed SOC 2018 occupations named by notice items 2, 4 and 11",
+          "effective_start": null,
+          "effective_end": null,
+          "date_reason": "The notice dates its posting by month and gives no program-specific effective interval.",
+          "source_authority": "U.S. Bureau of Labor Statistics on behalf of the SOC Policy Committee",
+          "lineage_ids": [
+            "bls_soc_2018",
+            "soc_definitions"
+          ]
         }
       },
       "soc_direct_match_titles": {

@@ -1,33 +1,50 @@
 import hashlib
 import json
+from pathlib import Path
 
 import polars as pl
 import pytest
 
 from labor_market_embeddings.occupation.catalog import load_catalog
+from labor_market_embeddings.retrieval.admission import metadata_digest
 
 
 @pytest.fixture
-def catalog_case(tmp_path, monkeypatch):
+def catalog_case(tmp_path, monkeypatch, request):
     producer = tmp_path / "producer"
     references = tmp_path / "references"
     producer.mkdir()
     references.mkdir()
 
-    levels = {"major": 23, "minor": 98, "broad": 459, "detailed": 867}
-    rows = [
-        (f"{index:02}-0000", "major", None) for index in range(1, levels["major"] + 1)
-    ]
-    rows[0] = ("29-0000", "major", None)
-    for level, special, parent in (
-        ("minor", "29-1200", "29-0000"),
-        ("broad", "29-1210", "29-1200"),
-        ("detailed", "29-1221", "29-1210"),
-    ):
-        rows.append((special, level, parent))
-        rows.extend(
-            (f"{level}-{index:04}", level, parent) for index in range(1, levels[level])
+    published = getattr(request, "param", False)
+    if published:
+        reference = (
+            Path(__file__).resolve().parents[2]
+            / "artifacts/occupation/reference-inputs/soc_2018.csv"
         )
+        if not reference.exists():
+            pytest.skip("Pinned public SOC 2018 structure has not been staged")
+        snapshot = reference.read_bytes()
+        assert hashlib.sha256(snapshot).hexdigest() == (
+            "61b156bef08783f1bae6d9adaa3f2ad0fa7a3742c6685262ff34c5b2c85a9b39"
+        )
+        (references / "structure.csv").write_bytes(snapshot)
+        rows = pl.read_csv(reference).select("code", "level", "parent_code").rows()
+    else:
+        levels = {"major": 23, "minor": 98, "broad": 459, "detailed": 867}
+        rows = [
+            (f"{index:02}-0000", "major", None) for index in range(1, levels["major"] + 1)
+        ]
+        rows[0] = ("29-0000", "major", None)
+        for level, special, parent in (
+            ("minor", "29-1200", "29-0000"),
+            ("broad", "29-1210", "29-1200"),
+            ("detailed", "29-1221", "29-1210"),
+        ):
+            rows.append((special, level, parent))
+            rows.extend(
+                (f"{level}-{index:04}", level, parent) for index in range(1, levels[level])
+            )
     node_ids = {code: f"id-{index}" for index, (code, _, _) in enumerate(rows)}
     nodes = pl.DataFrame(
         {
@@ -47,9 +64,10 @@ def catalog_case(tmp_path, monkeypatch):
             "edge_type": "hierarchy",
         }
     ).write_parquet(producer / "soc_edges.parquet")
-    pl.DataFrame(
-        rows, schema=["code", "level", "parent_code"], orient="row"
-    ).write_csv(references / "structure.csv")
+    if not published:
+        pl.DataFrame(
+            rows, schema=["code", "level", "parent_code"], orient="row"
+        ).write_csv(references / "structure.csv")
 
     def sha256(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -165,9 +183,12 @@ def test_catalog_rejects_wrong_member_size_with_valid_digest(catalog_case, name)
 
 
 def _set_definition_correction(config, code, before):
+    replacements = {code: {"before": before, "after": "clinic managers"}}
     config["sources"]["soc_definitions"]["errata"] = {
         "source_id": "bls_soc_2018_errata_2020",
-        "replacements": {code: {"before": before, "after": "clinic managers"}},
+        "release_date": "2020-04",
+        "replacements": replacements,
+        "replacements_sha256": metadata_digest(replacements),
     }
 
 
@@ -272,3 +293,31 @@ def test_catalog_rejects_wrong_member_digest_with_valid_size(catalog_case, name)
     config["producer_manifest"]["sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
     with pytest.raises(ValueError, match=rf"SHA-256 mismatch.*{name}"):
         load_catalog(producer_root, reference_root, config)
+
+
+def test_catalog_uses_a_derived_release_and_preserves_workbook_release(catalog_case):
+    producer_root, reference_root, config, _, _ = catalog_case
+    _set_definition_correction(config, "29-1221", "hospital administrators")
+    _, content = load_catalog(producer_root, reference_root, config)
+    corrected = content.filter(pl.col("correction_id").is_not_null())
+    assert corrected["release"].unique().to_list() == ["fixture-release + BLS 2020-04 errata"]
+    assert corrected["source_release"].unique().to_list() == ["fixture-release"]
+
+
+def test_catalog_rejects_unpinned_errata_replacements(catalog_case):
+    producer_root, reference_root, config, _, _ = catalog_case
+    _set_definition_correction(config, "29-1221", "hospital administrators")
+    errata = config["sources"]["soc_definitions"]["errata"]
+    errata["replacements"]["29-1221"]["after"] = "different text"
+    with pytest.raises(ValueError, match="SHA-256 mismatch for SOC definition errata"):
+        load_catalog(producer_root, reference_root, config)
+
+
+@pytest.mark.parametrize("catalog_case", [True], indirect=True)
+def test_catalog_replays_full_published_hierarchy(catalog_case):
+    producer_root, reference_root, config, _, _ = catalog_case
+    nodes, _ = load_catalog(producer_root, reference_root, config)
+    structure = pl.read_csv(reference_root / "structure.csv").select(
+        pl.col("code").alias("soc_code"), "level", "parent_code"
+    )
+    assert nodes.select(structure.columns).equals(structure.sort("soc_code"))
