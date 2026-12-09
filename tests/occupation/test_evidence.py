@@ -383,7 +383,15 @@ def test_public_catalog_and_independent_development_scopes(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing_manifest", "bad_manifest", "missing_authority", "bad_authority"]
+    "fault",
+    [
+        "missing_manifest",
+        "bad_manifest",
+        "missing_authority",
+        "bad_authority",
+        "absent_pin",
+        "absent_source_authority",
+    ],
 )
 def test_published_roles_require_verified_evidence(tmp_path, fault):
     config = published_fixture(tmp_path)
@@ -391,6 +399,11 @@ def test_published_roles_require_verified_evidence(tmp_path, fault):
         (tmp_path / "outputs.json").unlink()
     elif fault == "bad_manifest":
         (tmp_path / "outputs.json").write_text("{}")
+    elif fault == "absent_pin":
+        config["authorities"].clear()
+    elif fault == "absent_source_authority":
+        for source in config["sources"].values():
+            source["authorities"] = []
     elif fault == "missing_authority":
         for a in config["authorities"].values():
             a["commit"] = "1" * 40

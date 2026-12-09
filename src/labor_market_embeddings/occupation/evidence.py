@@ -177,7 +177,12 @@ def _evaluate(row, policies, complete, decision):
             row["manifest"] or role != "reference" or row["policy"] == "public_taxonomy"
         ) and row["manifest_status"] != "verified":
             blockers.append("missing_verified_manifest")
-        if any(a["status"] != "verified" for a in row["authority_receipts"]):
+        needs_producer = (
+            role in {"diagnostic", "descriptive"} or row["policy"] == "public_taxonomy"
+        )
+        if (needs_producer and not row["authority_receipts"]) or any(
+            a["status"] != "verified" for a in row["authority_receipts"]
+        ):
             blockers.append("unverified_authority")
         if blockers:
             return "unresolved", blockers
@@ -234,7 +239,9 @@ def inventory_evidence(producer_root: Path, config: dict) -> list[dict]:
 
     @cache
     def authority(key):
-        pin = config["authorities"][key]
+        pin = config.get("authorities", {}).get(key)
+        if not pin:
+            return {"authority_id": key, "status": "missing"}
         return {**pin, "status": _receipt(producer_root, pin)[0]}
 
     def scoped(source, field, consumer, role):
