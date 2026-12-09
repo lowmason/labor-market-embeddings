@@ -187,6 +187,35 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Augmentation** Retain Stage 1's hierarchy-plus-industry ridge as the reference and report zero growth alongside it. On 888 stable industries across seven annual origins, adapted text reduced equal-industry RMSE by 0.0390% for known industries and 0.0668% for withheld groups. Each gain could reverse when one origin was omitted. The best known-industry width improved on ridge by 1.05% on the same origins, below the 2% threshold and behind zero growth. Stage 1 remains inconclusive. [Primary results](findings/labor-market-embeddings-stage-1-findings.md#forecast-performance) · [Transfer results](findings/labor-market-embeddings-stage-1-findings.md#transfer-recent-coverage-and-strata) · [Known-industry follow-ups](findings/labor-market-embeddings-stage-1-findings.md#known-industry-follow-ups)
   - **Reopening criteria** Identify changed information, target, population or a measurable compression benefit. Before proposing a fitting stage for owner approval, verify evidence assignments and origin availability under V1, name a matched-information reference, and establish that fresh evaluation data can resolve a prespecified margin for known industries and withheld four-digit groups. A real-time claim requires historical as-of release files. [Industry specification](industry/industry-spec.md#6-distinguish-economic-replacement-augmentation-and-transfer)
 
+> Resume decision (2026-12-09): The owner approved adding Stages 27–29 as explicit industry training stages, run before Stage 9 in the order 29, 27, then 28 when its gates clear. They are numbered after Stage 26 because plans and findings cite Stages 9–26 by number. The owner approved this distinct fitting test under the Stage 8 reopening criteria. The owner has not yet accepted the 284 synthetic gaps for `R-SYN-FIT`.
+
+- [ ] Stage 27: Train a codebook-derived retrieval encoder
+  - **Objective** Determine whether training on permitted codebook-derived text improves the frozen encoder on public diagnostics, and produce a checkpoint that later fitting can start from.
+  - **Spec** §§1–2, V2.
+  - **Gap closed** §2 codebook-derived adaptation arm.
+  - **Consumes** Stage 4 candidate manifest and references [plan 18, Handoff](plans/completed/18-industry-owner-text-retrieval-benchmark.md#handoff-to-later-stages), the Stage 5 adaptation runner [plan 19, Handoff](plans/completed/19-industry-naics-shortlist-comparison.md#handoff-to-later-stages), the permitted `R-CODEBOOK-REF` disposition, and an `R-CODEBOOK-DIAGNOSTIC-DEV` development role (pending). This stage drafts the role request, and its scoring waits for the decision. [Stage 3 dispositions](findings/labor-market-embeddings-stage-3-findings.md#retrieval-dispositions)
+  - **Produces** A codebook-trained checkpoint with its fit receipt, a diagnostic scorecard and `specs/findings/labor-market-embeddings-stage-27-findings.md`.
+  - **Exit** A paired, multi-seed comparison against the frozen encoder and the lexical references on Census index validation phrases. The finding limits its claim to Census coding-index retrieval, not owner text.
+  - **ROUTING** brainstorming
+
+- [ ] Stage 28: Compare base and codebook-pretrained starts for synthetic fitting
+  - **Objective** Determine whether codebook pretraining improves an encoder fine-tuned on the synthetic descriptions at an equal fitting budget.
+  - **Spec** §§1–2, V2, V5.
+  - **Gap closed** §2 synthetic adaptation arm. Promotes the deferred item [Stage 5 synthetic encoder fitting](deferred_items.md#19-industry-naics-shortlist-comparison--2026-12-08).
+  - **Consumes** The Stage 27 checkpoint, the `R-CODEBOOK-DIAGNOSTIC-DEV` role, and an `R-SYN-FIT` admission: the owner's study-specific acceptance of the 284 gaps, plus ITA and applicable Census overlap clearance on the exact training lineage. [Fitting conditions](industry/stage-5-shortlist-protocol.md#private-producer-decisions)
+  - **Produces** Base→synthetic and codebook→synthetic endpoints with fit receipts, and `specs/findings/labor-market-embeddings-stage-28-findings.md`.
+  - **Exit** A four-arm diagnostic comparison (frozen, codebook, base→synthetic, codebook→synthetic) that names the start offered as Stage 5's `adapted_synthetic` candidate. Owner-text claims stay with the Stage 5 deferred items.
+  - **ROUTING** brainstorming
+
+- [ ] Stage 29: Behavioral industry vectors for national growth
+  - **Objective** Determine whether industry vectors learned from origin-available place-by-industry employment improve the national forecast over the one-hot and hierarchy references.
+  - **Spec** §6, V1, V4.
+  - **Gap closed** §6 behavioral-data question that Stage 8 left to owner approval.
+  - **Consumes** Stage 1 panel, splits and reference [plan 1, Handoff](plans/completed/1-national-naics-employment-growth.md#handoff-to-later-stages), the qualified Stage 2 QCEW archives [plan 2, Handoff](plans/completed/2-state-naics-employment-growth.md#handoff-to-later-stages), and the Stage 8 reopening criteria.
+  - **Produces** A scorecard, a decision and `specs/findings/labor-market-embeddings-stage-29-findings.md`.
+  - **Exit** Known-industry and withheld-group losses for the reference, the reference plus raw place shares (matched information), the reference plus learned vectors, and zero growth, with the margin fixed before scoring. The finding records how the design meets each Stage 8 reopening criterion, or which one it cannot meet.
+  - **ROUTING** brainstorming
+
 ## Occupation
 
 ### Occupation gap analysis
