@@ -152,6 +152,8 @@ def test_transitive_oews_exclusion(tmp_path):
         "dev_partition",
         "dev_release",
         "dev_pin",
+        "shared_survey",
+        "dev_ancestry",
         "unknown_dev",
         "incomplete_dev",
         "wrong_dev_release",
@@ -225,6 +227,8 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         dev["partition"] = "pending:development"
     if missing == "dev_release":
         dev["release"] = "unassigned"
+    if missing == "dev_ancestry":
+        dev["lineage_ids"] = ["unrecorded"]
     dev["consumer"] = s["consumer"]
     dev["role"] = "development"
     dev.update(
@@ -267,6 +271,11 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         ],
         "admissions": {"development": dev["receipt"]},
     }
+    if missing == "shared_survey":
+        s["upstream_ids"] = ["survey"]
+        s["upstream_partitions"] = config["sources"]["independent"][
+            "upstream_partitions"
+        ]
     if missing == "unknown_dev":
         del config["sources"]["independent"]
     if missing == "unknown_survey":
@@ -305,6 +314,8 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         s["partitions"]["sealed_judge"] = receipt["partition"] = "pending:sealed_judge"
     elif missing and missing not in {
         "receipt_hash",
+        "shared_survey",
+        "dev_ancestry",
         "unknown_dev",
         "incomplete_dev",
         "wrong_dev_release",
