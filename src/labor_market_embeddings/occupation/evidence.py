@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 from functools import cache
+from itertools import product
 from pathlib import Path
 
 _ROLES = {"training", "development", "calibration", "sealed_judge"}
@@ -214,10 +215,11 @@ def inventory_evidence(producer_root: Path, config: dict) -> list[dict]:
         manifest = source.get("manifest")
         members = source.get("members", {})
         status = _manifest(producer_root, manifest, members)
-        for role in source["roles"]:
+        consumers = source.get("consumers", [source["consumer"]])
+        for consumer, role in product(consumers, source["roles"]):
             partition = source.get("partitions", {}).get(role, f"pending:{role}")
             scope = dict(
-                consumer=source["consumer"],
+                consumer=consumer,
                 source_id=key,
                 release=source["release"],
                 partition=partition,

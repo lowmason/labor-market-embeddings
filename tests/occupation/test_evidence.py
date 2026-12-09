@@ -239,6 +239,8 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         s["admissions"]["sealed_judge"]["sha256"] = "1" * 64
     row = inventory(tmp_path, config)[0]
     assert (row["disposition"] == "eligible") == (missing is None)
+    if missing == "member":
+        assert row["manifest_status"] == "member_mismatch"
     if missing == "exposed":
         assert "employer:A" in row["known_overlap"]
     if missing is None:
@@ -258,3 +260,22 @@ def test_rejects_non_manifest_reads(tmp_path, path):
     config["sources"]["soc_catalog"]["manifest"]["path"] = path
     with pytest.raises(ValueError, match="manifest|outputs.json"):
         inventory(tmp_path, config)
+
+
+def test_public_catalog_and_independent_development_scopes(tmp_path):
+    rows = inventory(tmp_path, production())
+    public = {
+        r["consumer"]
+        for r in rows
+        if r["source_id"] == "soc_catalog" and r["disposition"] == "reference_only"
+    }
+    assert public == {"retrieval", "relatedness", "worker_prediction"}
+    [development] = [r for r in rows if r.get("comparison_source_id") == "oews_naics3"]
+    assert (
+        development["consumer"] == "relatedness"
+        and development["role"] == "development"
+    )
+    assert (
+        development["disposition"] == "unresolved"
+        and development["partition"] == "pending:development"
+    )

@@ -317,6 +317,11 @@
             "release": "2018",
             "partition": null
           }
+        ],
+        "consumers": [
+          "retrieval",
+          "relatedness",
+          "worker_prediction"
         ]
       },
       "oflc_titles": {
@@ -992,6 +997,36 @@
             "partition": null
           }
         ]
+      },
+      "oews_independent_development": {
+        "consumer": "relatedness",
+        "policy": "unassigned",
+        "eligible_population": "Independent work-content development cases for the national staffing comparison.",
+        "role_basis": "Independent development assignment for the Stage 38 three-digit evaluation comparison is unresolved.",
+        "release": "unassigned",
+        "upstream_ids": [],
+        "derived_fields": [],
+        "authorities": [],
+        "roles": [
+          "development"
+        ],
+        "partitions": {
+          "development": "pending:development"
+        },
+        "taxonomy_edition": null,
+        "release_date": null,
+        "effective_start": null,
+        "effective_end": null,
+        "date_precision": null,
+        "date_reason": "No release day or program-specific effective interval verified.",
+        "source_authority": "Occupation study inventory",
+        "lineage_complete": false,
+        "known_overlap": [],
+        "locator": null,
+        "manifest": null,
+        "members": {},
+        "upstream_partitions": [],
+        "comparison_source_id": "oews_naics3"
       }
     }
   }
