@@ -19,6 +19,8 @@ _CONTENT_SCHEMA = {
     "release": pl.String,
     "native_code": pl.String,
     "source_row": pl.UInt32,
+    "source_text": pl.String,
+    "correction_id": pl.String,
 }
 _EXCLUSION = re.compile(r"(?:^|(?<=[.!?])\s+)(Excludes\b.*?(?:\.(?=\s|$)|$))", re.DOTALL)
 _EXAMPLES = re.compile(r"^\s*Illustrative Examples?\s*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -35,13 +37,17 @@ def _producer_tables(root: Path, pin: dict) -> tuple[pl.DataFrame, pl.DataFrame]
     manifest_path = root / pin["path"]
     members = json.loads(_verified_bytes(manifest_path, pin["sha256"]))
     nodes_name, edges_name = "soc_nodes.parquet", "soc_edges.parquet"
-    tables = []
+    verified_members = []
     for name in (nodes_name, edges_name):
         if name not in members:
             raise ValueError(f"{manifest_path} has no pin for {name}")
-        payload = _verified_bytes(manifest_path.parent / name, members[name]["sha256"])
-        tables.append(pl.read_parquet(io.BytesIO(payload)))
-    return tables[0], tables[1]
+        path = manifest_path.parent / name
+        payload = _verified_bytes(path, members[name]["sha256"])
+        if len(payload) != members[name]["size"]:
+            raise ValueError(f"Size mismatch for {path}")
+        verified_members.append(payload)
+    nodes, edges = (pl.read_parquet(io.BytesIO(payload)) for payload in verified_members)
+    return nodes, edges
 
 
 def _validate_nodes(nodes: pl.DataFrame) -> None:
@@ -104,16 +110,31 @@ def _sheet(payload: bytes, header_row: int) -> pl.DataFrame:
     )
 
 
-def _definitions(payload: bytes) -> Iterator[tuple[str, int, str, str]]:
+def _definitions(
+    payload: bytes, errata: dict
+) -> Iterator[tuple[str, int, str, str, str | None, str | None]]:
     rows = _sheet(payload, header_row=7).select("SOC Code", "SOC Definition", "source_row")
+    replacements = errata.get("replacements", {})
+    pending = set(replacements)
     for code, definition, row in rows.iter_rows():
         if not definition or not definition.strip():
             continue
-        yield code, row, "definition", definition
+        source_text = correction_id = None
+        if code in replacements:
+            replacement = replacements[code]
+            if code not in pending or definition.count(replacement["before"]) != 1:
+                raise ValueError(f"SOC definition errata expected one exact match for {code}")
+            pending.remove(code)
+            source_text = definition
+            correction_id = errata["source_id"]
+            definition = definition.replace(replacement["before"], replacement["after"])
+        yield code, row, "definition", definition, source_text, correction_id
         for match in _EXCLUSION.finditer(definition):
-            yield code, row, "exclusion", match[1]
+            yield code, row, "exclusion", match[1], source_text, correction_id
         for match in _EXAMPLES.finditer(definition):
-            yield code, row, "example", match[1]
+            yield code, row, "example", match[1], source_text, correction_id
+    if pending:
+        raise ValueError(f"SOC definition errata have no workbook rows for {', '.join(sorted(pending))}")
 
 
 def _titles(payload: bytes) -> Iterator[tuple[str, int, str, str]]:
@@ -145,16 +166,18 @@ def load_catalog(
         payloads[source_id] = _verified_bytes(path, source["sha256"])
     _reconcile_structure(nodes, payloads["soc_structure"])
 
-    rows = []
-    for source_id, read_rows in (
-        ("soc_definitions", _definitions),
-        ("soc_direct_match_titles", _titles),
-    ):
-        release = sources[source_id]["release"]
-        rows.extend(
-            (field, value, source_id, release, code, row)
-            for code, row, field, value in read_rows(payloads[source_id])
+    definitions = sources["soc_definitions"]
+    titles = sources["soc_direct_match_titles"]
+    rows = [
+        (field, value, "soc_definitions", definitions["release"], code, row, source_text, correction_id)
+        for code, row, field, value, source_text, correction_id in _definitions(
+            payloads["soc_definitions"], definitions.get("errata", {})
         )
+    ]
+    rows.extend(
+        (field, value, "soc_direct_match_titles", titles["release"], code, row, None, None)
+        for code, row, field, value in _titles(payloads["soc_direct_match_titles"])
+    )
     content = pl.DataFrame(rows, schema=_CONTENT_SCHEMA, orient="row")
     detailed_codes = nodes.filter(pl.col("level") == "detailed")["soc_code"]
     content = content.with_columns(

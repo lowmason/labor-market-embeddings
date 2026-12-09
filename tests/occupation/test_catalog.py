@@ -148,3 +148,113 @@ def test_catalog_rejects_mismatched_detached_manifest(catalog_case):
     manifest.write_bytes(manifest.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="outputs.json"):
         load_catalog(producer_root, reference_root, config)
+
+
+@pytest.mark.parametrize("name", ["soc_nodes.parquet", "soc_edges.parquet"])
+def test_catalog_rejects_wrong_member_size_with_valid_digest(catalog_case, name):
+    producer_root, reference_root, config, _, _ = catalog_case
+    manifest = producer_root / "outputs.json"
+    members = json.loads(manifest.read_bytes())
+    members[name]["size"] += 1
+    manifest.write_text(json.dumps(members))
+    config["producer_manifest"]["sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match=rf"[Ss]ize mismatch.*{name}"):
+        load_catalog(producer_root, reference_root, config)
+
+
+def _set_definition_correction(config, code, before):
+    config["sources"]["soc_definitions"]["errata"] = {
+        "source_id": "bls_soc_2018_errata_2020",
+        "replacements": {code: {"before": before, "after": "clinic managers"}},
+    }
+
+
+def test_catalog_applies_errata_before_extracting_exclusion(catalog_case):
+    producer_root, reference_root, config, _, definition_text = catalog_case
+    _set_definition_correction(config, "29-1221", "hospital administrators")
+
+    _, content = load_catalog(producer_root, reference_root, config)
+
+    corrected = content.filter(pl.col("correction_id").is_not_null())
+    assert corrected.select("field", "text", "source_text", "correction_id").rows() == [
+        (
+            "definition",
+            "Treat children. Excludes clinic managers.",
+            definition_text,
+            "bls_soc_2018_errata_2020",
+        ),
+        (
+            "exclusion",
+            "Excludes clinic managers.",
+            definition_text,
+            "bls_soc_2018_errata_2020",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "before"),
+    [
+        ("29-1221", "stale expected text"),
+        ("29-1221", " "),
+        ("99-9999", "hospital administrators"),
+    ],
+)
+def test_catalog_rejects_errata_that_do_not_match_exactly_once(catalog_case, code, before):
+    producer_root, reference_root, config, _, _ = catalog_case
+    _set_definition_correction(config, code, before)
+    with pytest.raises(ValueError, match=rf"errata.*{code}"):
+        load_catalog(producer_root, reference_root, config)
+
+
+def _write_producer_member(root, config, name, table):
+    path = root / name
+    table.write_parquet(path)
+    manifest = root / "outputs.json"
+    members = json.loads(manifest.read_bytes())
+    members[name] = {"size": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    manifest.write_text(json.dumps(members))
+    config["producer_manifest"]["sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("problem", "error"),
+    [
+        ("two-parents", "multiple parent edges"),
+        ("wrong-level", "one immediate parent"),
+        ("wrong-ancestry", "differ from the pinned"),
+    ],
+)
+def test_catalog_rejects_invalid_hierarchy(catalog_case, problem, error):
+    producer_root, reference_root, config, _, _ = catalog_case
+    nodes = pl.read_parquet(producer_root / "soc_nodes.parquet")
+    node_ids = dict(nodes.select("code", "node_id").iter_rows())
+    edges = pl.read_parquet(producer_root / "soc_edges.parquet")
+    child = pl.col("child_id") == node_ids["29-1221"]
+    if problem == "two-parents":
+        edges = pl.concat([edges, edges.filter(child)])
+    else:
+        code = "29-1200" if problem == "wrong-level" else "broad-0001"
+        edges = edges.with_columns(
+            parent_id=pl.when(child).then(pl.lit(node_ids[code])).otherwise(pl.col("parent_id"))
+        )
+    _write_producer_member(producer_root, config, "soc_edges.parquet", edges)
+    with pytest.raises(ValueError, match=error):
+        load_catalog(producer_root, reference_root, config)
+
+
+def test_catalog_rejects_wrong_level_counts(catalog_case):
+    producer_root, reference_root, config, _, _ = catalog_case
+    name = "soc_nodes.parquet"
+    nodes = pl.read_parquet(producer_root / name).filter(pl.col("code") != "detailed-0001")
+    _write_producer_member(producer_root, config, name, nodes)
+    with pytest.raises(ValueError, match="Unexpected SOC 2018 level counts"):
+        load_catalog(producer_root, reference_root, config)
+
+
+def test_catalog_rejects_unpinned_reference_bytes(catalog_case):
+    producer_root, reference_root, config, _, _ = catalog_case
+    path = reference_root / config["sources"]["soc_definitions"]["path"]
+    path.write_bytes(path.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match="SHA-256 mismatch.*definitions.xlsx"):
+        load_catalog(producer_root, reference_root, config)
