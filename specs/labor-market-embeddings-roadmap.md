@@ -168,6 +168,8 @@ The synthesis puts source qualification first. The order below follows that prio
   - **Exit** Compare size-adjusted lift, regularized factors and a typed graph on common evidence, isolating tree, text and observed edges. Report paired top-rank performance and eligible anchor/partner coverage. A cold-start claim needs withheld incident edges. Record the missing independent criterion if proposing mobility, supply-chain or substitution claims.
   - **ROUTING** brainstorming
 
+> Resume decision (2026-12-08): The owner approved proceeding with Stage 8 while Stage 7 stays open pending a qualified shared-employer judge, a frozen comparison protocol and an authorized independent fitting source with the required support and overlap evidence.
+
 - [ ] Stage 8: Decide whether a new national economic study is warranted
   - **Objective** Determine what could change the national decision and whether the available panel can resolve it.
   - **Spec** §6, V1, V4.
