@@ -137,7 +137,9 @@ def test_catalog_preserves_ancestry_and_content_fields(catalog_case):
 def test_catalog_rejects_mismatched_member(catalog_case):
     producer_root, reference_root, config, _, _ = catalog_case
     member = producer_root / "soc_nodes.parquet"
-    member.write_bytes(member.read_bytes() + b"changed")
+    unsigned_payload = bytearray(member.read_bytes())
+    unsigned_payload[0] ^= 1
+    member.write_bytes(unsigned_payload)
     with pytest.raises(ValueError, match="soc_nodes.parquet"):
         load_catalog(producer_root, reference_root, config)
 
