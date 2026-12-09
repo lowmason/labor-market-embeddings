@@ -120,7 +120,7 @@ def _independent(root, development, consumer, sources, lineage, resolve):
     ):
         return False
     upstream = approval.get("lineage_ids")
-    if not isinstance(upstream, list) or not upstream:
+    if not isinstance(upstream, list):
         return False
     source_id = approval["source_id"]
     dev_lineage = _lineage(sources, source_id)

@@ -154,6 +154,10 @@ def test_transitive_oews_exclusion(tmp_path):
         "dev_pin",
         "shared_survey",
         "dev_ancestry",
+        "primary",
+        "missing_primary_lineage",
+        "nonlist_primary_lineage",
+        "undeclared_parent",
         "unknown_dev",
         "incomplete_dev",
         "wrong_dev_release",
@@ -229,6 +233,12 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         dev["release"] = "unassigned"
     if missing == "dev_ancestry":
         dev["lineage_ids"] = ["unrecorded"]
+    if missing in {"primary", "undeclared_parent"}:
+        dev["lineage_ids"] = []
+    elif missing == "missing_primary_lineage":
+        del dev["lineage_ids"]
+    elif missing == "nonlist_primary_lineage":
+        dev["lineage_ids"] = ""
     dev["consumer"] = s["consumer"]
     dev["role"] = "development"
     dev.update(
@@ -271,6 +281,8 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         ],
         "admissions": {"development": dev["receipt"]},
     }
+    if missing in {"primary", "missing_primary_lineage", "nonlist_primary_lineage"}:
+        config["sources"]["independent"].update(upstream_ids=[], upstream_partitions=[])
     if missing == "shared_survey":
         s["upstream_ids"] = ["survey"]
         s["upstream_partitions"] = config["sources"]["independent"][
@@ -316,6 +328,10 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
         "receipt_hash",
         "shared_survey",
         "dev_ancestry",
+        "primary",
+        "missing_primary_lineage",
+        "nonlist_primary_lineage",
+        "undeclared_parent",
         "unknown_dev",
         "incomplete_dev",
         "wrong_dev_release",
@@ -333,7 +349,7 @@ def test_signed_freeze_and_exposure_are_separate_from_manifest(tmp_path, missing
     if missing == "receipt_hash":
         s["admissions"]["sealed_judge"]["sha256"] = "1" * 64
     row = inventory(tmp_path, config)[0]
-    assert (row["disposition"] == "eligible") == (missing is None)
+    assert (row["disposition"] == "eligible") == (missing in {None, "primary"})
     if missing == "lineage":
         assert "incomplete_lineage" in row["blockers"]
     if missing == "scope" or missing == "pending_partition":
